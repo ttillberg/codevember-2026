@@ -37,7 +37,9 @@ const BIRCH_FLARE = 0.45;
 function trunkGeometry(radial: number, rings: number, fl = 1) {
   const pos: number[] = [], nrm: number[] = [], uvs: number[] = [], idx: number[] = [];
   const ys: number[] = [];
-  for (let j = 0; j <= rings; j++) ys.push(-0.25 + (HEIGHT + 0.25) * Math.pow(j / rings, 2.6));
+  // ring 0 extends deep below ground so wide root flares never float on steep hillsides,
+  // while keeping the remaining rings packed around the visible foot (0..2 m)
+  for (let j = 0; j <= rings; j++) ys.push(j === 0 ? -0.65 : -0.05 + (HEIGHT + 0.05) * Math.pow((j - 1) / (rings - 1), 2.6));
   for (let j = 0; j <= rings; j++) {
     const y = ys[j];
     for (let i = 0; i <= radial; i++) {

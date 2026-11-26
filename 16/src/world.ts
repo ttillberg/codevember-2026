@@ -79,19 +79,22 @@ function mound(x: number, z: number) {
  * into the trunks' feet. */
 // the hillside: falling to the right of the way to the sun (main.ts's lightDir, (0.45, 0.16, -0.88), flat on
 // the ground: (0.455, -0.89); its right hand: (0.89, 0.455)), by SLOPE a metre
-const SLOPE = 0.06;
+const SLOPE = 0.11;
 const SLOPE_DIR = [0.89, 0.455];
 /** The lie of the land under the moss's own swells: what the moss does not see (it grows by the local relief). */
 export function land(x: number, z: number) {
-  // the lie of the land, very discreet: the wood on a gentle hillside that falls away to your right as you
-  // go toward the sun (across the light, north to south), a few percent, slow swells on it, now and then a low rise
-  const slope = -SLOPE * (x * SLOPE_DIR[0] + z * SLOPE_DIR[1]) + fbm3(x * 0.012, 5, z * 0.012, 2, 21) * 0.6;
-  const hill = THREE.MathUtils.smoothstep(fbm3(x * 0.07, 6, z * 0.07, 2, 22), 0.08, 0.4) * 0.5;
-  return slope + hill;
+  // rolling Nordic woodland hills: a broad sweeping hillside, big ridges and valleys (~40–50 m across),
+  // medium mossy knolls (~12–15 m), and near-scale swells (~3–4 m) you actually climb up and look down from
+  const slope = -SLOPE * (x * SLOPE_DIR[0] + z * SLOPE_DIR[1]);
+  const ridges = fbm3(x * 0.022, 5, z * 0.022, 2, 21) * 2.8;
+  const knolls = fbm3(x * 0.068, 6, z * 0.068, 2, 22) * 1.45
+    + THREE.MathUtils.smoothstep(fbm3(x * 0.095, 7, z * 0.095, 2, 23), 0.0, 0.45) * 1.35;
+  const swells = fbm3(x * 0.26, 3, z * 0.26, 2, 13) * 0.36;
+  return slope + ridges + knolls + swells;
 }
 export function rawBaseHeight(x: number, z: number) {
-  // broad swells plus hummocks: moss carpets are never flat
-  return fbm3(x * 0.6, 0, z * 0.6, 3, 11) * 0.12 + fbm3(x * 2.2, 1, z * 2.2, 3, 12) * 0.045 + land(x, z);
+  // mossy cushions and hummocks riding over the hills
+  return fbm3(x * 0.55, 0, z * 0.55, 3, 11) * 0.16 + fbm3(x * 2.2, 1, z * 2.2, 3, 12) * 0.055 + land(x, z);
 }
 
 // Rainwater puddles: shallow level basins carved into the moss carpet on a coarse grid, away from trunks and
@@ -119,7 +122,7 @@ export function puddleNorm(p: Puddle, x: number, z: number) {
 }
 export function puddleInCell(ix: number, iz: number): Puddle | null {
   const r = mulberry32((Math.imul(ix, 0x4cf5ad43) ^ Math.imul(iz, 0x27d4eb2d) ^ 0x900d) >>> 0);
-  if (r() > 0.48) return null;
+  if (r() > 0.65) return null;
   const x = (ix + 0.24 + 0.52 * r()) * PUDDLE_CELL, z = (iz + 0.24 + 0.52 * r()) * PUDDLE_CELL;
   const rx = 0.52 + 0.62 * r();
   const rz = rx * (0.62 + 0.36 * r());
@@ -132,6 +135,10 @@ export function puddleInCell(ix: number, iz: number): Puddle | null {
   const maxR = Math.max(rx, rz) * 1.28;
   // keep clear of where you start (the opening fungi and fern stand there)
   if (Math.hypot(x, z) < 1.2 + maxR) return null;
+  // puddles collect in flatter hollows and valley bottoms, never on steep hillsides
+  const gx = (land(x + 1, z) - land(x - 1, z)) * 0.5;
+  const gz = (land(x, z + 1) - land(x, z - 1)) * 0.5;
+  if (Math.hypot(gx, gz) > 0.16) return null;
   // keep clear of trunks and their root mounds
   const tix = Math.floor(x / TREE_CELL), tiz = Math.floor(z / TREE_CELL);
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -308,9 +315,8 @@ function chunkGeometry(cx: number, cz: number, step: number) {
   geo.setAttribute('speciesW', new THREE.InterleavedBufferAttribute(ib, 4, 0));
   geo.setAttribute('speciesW2', new THREE.InterleavedBufferAttribute(ib, 1, 4));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  // radius: half the diagonal, plus the swells, the moss and the fronds standing on it
-  // (centred at the ground's height there: the land rises and falls now)
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CHUNK / 2, baseHeight(x0 + CHUNK / 2, z0 + CHUNK / 2), z0 + CHUNK / 2), CHUNK * 0.71 + 0.3);
+  // radius: half the diagonal, padded for steeper hills, swells, moss and fronds standing on it
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CHUNK / 2, baseHeight(x0 + CHUNK / 2, z0 + CHUNK / 2), z0 + CHUNK / 2), CHUNK * 0.71 + 0.75);
   return { geo, moss, species, count };
 }
 
