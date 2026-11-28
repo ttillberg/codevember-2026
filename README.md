@@ -36,7 +36,7 @@ Live: https://ttillberg.github.io/codevember-2026/
 | 25 | Veil | — | — |
 | 26 | Anamorph | [View](https://ttillberg.github.io/codevember-2026/26/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/26) |
 | 27 | Burrow | [View](https://ttillberg.github.io/codevember-2026/27/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/27) |
-| 28 | Hive | — | — |
+| 28 | Hive | [View](https://ttillberg.github.io/codevember-2026/28/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/28) |
 | 29 | Portal | — | — |
 | 30 | Dissolve | — | — |
 <!-- days:end -->
