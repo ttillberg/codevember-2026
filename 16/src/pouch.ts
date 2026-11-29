@@ -1,23 +1,17 @@
 // The active mushroom in hand, bottom right: shows the rendered 3D specimen you are about to sow or fling
-// instead of a paper packet. Swapping (1 to 9, or the mouse wheel) drops the current mushroom out of view
-// and pops up the next one; it bobs subtly as you walk and kicks upward on each throw. Tapping it opens the
-// fungarium. Shift + digit plants a specimen directly at the sight.
+// instead of a paper packet. Swapping (1 to 9, or the mouse wheel) updates in place with a gentle pop, and
+// each throw gives a quick upward kick. Tapping it opens the fungarium. Shift + digit plants directly at sight.
 import type { FungusKind } from './fungi';
 import { SPECIES, type Species } from './fungarium';
-import { COARSE } from './perf';
-
-const DOWN = 0.14, UP = 0.22; // seconds to drop out of view, and to pop back up
 
 export class Pouch {
   private el: HTMLElement;
   private hold: HTMLElement;
   private pic: HTMLElement;
   private nameEl: HTMLElement;
-  private kbdEl: HTMLElement;
   private thumbs = new Map<FungusKind, string>();
   private wheelAt = 0;
   private shown: FungusKind;
-  private drop = 0; // 0 in hand .. 1 out of view
   private kickT = 0;
   private lastTransform = '';
   selected: FungusKind = 'funnel';
@@ -29,12 +23,11 @@ export class Pouch {
     this.el.innerHTML = `
       <button class="hold" type="button" aria-label="Active mushroom; tap to open the fungarium and pick another species">
         <span class="specimen"><span class="pic"></span></span>
-        <span class="caption"><kbd></kbd><b></b></span>
+        <span class="caption"><b></b><span class="range"><kbd>1</kbd><span class="dash">-</span><kbd>9</kbd></span></span>
       </button>`;
     this.hold = this.el.querySelector('.hold')!;
     this.pic = this.el.querySelector('.pic')!;
     this.nameEl = this.el.querySelector('.caption b')!;
-    this.kbdEl = this.el.querySelector('.caption kbd')!;
     this.hold.addEventListener('click', () => this.onOpen());
     document.body.appendChild(this.el);
     this.paint();
@@ -85,25 +78,21 @@ export class Pouch {
     const url = this.thumbs.get(s.kind);
     this.pic.style.backgroundImage = url ? `url(${url})` : '';
     this.pic.classList.toggle('ready', !!url);
-    this.nameEl.textContent = s.en;
-    this.kbdEl.textContent = String((i + 1) % 10);
+    this.nameEl.textContent = `${i + 1} - ${s.en}`;
   }
 
-  /** Every frame: the swap, the bob while walking (`phase` the gait, `walking` 0..1), the throw's kick. */
-  update(dt: number, phase: number, walking: number) {
+  /** Every frame: instant swap in place (gentle pop, never disappears off-screen) and throw kick. */
+  update(dt: number, _phase = 0, _walking = 0) {
     if (this.shown !== this.selected) {
-      this.drop = Math.min(1, this.drop + dt / DOWN);
-      if (this.drop >= 1) { this.shown = this.selected; this.paint(); }
-    } else this.drop = Math.max(0, this.drop - dt / UP);
-    const d = this.shown !== this.selected ? this.drop * this.drop : this.drop ** 3;
+      this.shown = this.selected;
+      this.paint();
+      this.kickT = Math.max(this.kickT, 0.55);
+    }
     this.kickT = Math.max(0, this.kickT - dt * 3.2);
     const k = Math.sin(Math.min(1, this.kickT) * Math.PI) * this.kickT;
-    // Phones skip the subtle 2px walk-bobbing DOM transform mutation every frame (still animates on swap & throw kick)
-    const bobW = COARSE ? 0 : walking;
-    const bx = Math.sin(phase) * 2.5 * bobW, by = Math.abs(Math.cos(phase)) * 2.5 * bobW;
-    const tf = d === 0 && k === 0 && bobW === 0
+    const tf = k === 0
       ? 'translate3d(0,0,0)'
-      : `translate3d(${bx.toFixed(2)}px, calc(${(d * 115).toFixed(2)}% + ${(by - k * 16).toFixed(2)}px), 0) rotate(${(k * 5 + bx * 0.35).toFixed(2)}deg)`;
+      : `translate3d(0, ${(-k * 14).toFixed(2)}px, 0) rotate(${(k * 4).toFixed(2)}deg)`;
     if (tf !== this.lastTransform) {
       this.lastTransform = tf;
       this.hold.style.transform = tf;

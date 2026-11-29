@@ -21,15 +21,15 @@ import { COARSE } from './perf';
 
 const coarse = COARSE;
 const CELL = 1.0;
-const RANGE = coarse ? 3.5 : 6;
+const RANGE = coarse ? 4.5 : 6;
 const DROP = RANGE + 1.5;
 
 type Kind = 'LEAF' | 'SORREL' | 'GRASS' | 'FLOWER' | 'CUP' | 'CUSHION' | 'STONE';
 const MAX: Record<Kind, number> = {
-  LEAF: coarse ? 3500 : 9000, SORREL: coarse ? 3500 : 9000,
-  GRASS: coarse ? 2400 : 12000,
-  FLOWER: coarse ? 600 : 2800,
-  CUP: coarse ? 1600 : 5000, CUSHION: coarse ? 500 : 1500, STONE: coarse ? 300 : 800,
+  LEAF: coarse ? 5500 : 9000, SORREL: coarse ? 5500 : 9000,
+  GRASS: coarse ? 5500 : 12000,
+  FLOWER: coarse ? 1200 : 2800,
+  CUP: coarse ? 2500 : 5000, CUSHION: coarse ? 800 : 1500, STONE: coarse ? 500 : 800,
 };
 // levels of detail for the lumps: near they were angular, 320 triangles in all. The shape is a noise of
 // the direction from the middle, so every level is the same stone. Sorted again as you move.
@@ -428,9 +428,10 @@ export class Floor {
         const dstD = datas[0].array as Float32Array;
         let count = 0;
         for (const c of this.cells.values()) {
+          if (count >= cap) break;
           const m = c[kind].m, d = c[kind].d;
           const take = Math.min(m.length / 16, cap - count);
-          if (take <= 0) break;
+          if (take <= 0) continue;
           const mLen = take * 16, dLen = take * 4;
           const mOff = count * 16, dOff = count * 4;
           for (let k = 0; k < mLen; k++) dstM[mOff + k] = m[k];

@@ -52,9 +52,9 @@ canvas:active { cursor: grabbing; }
 body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 @keyframes fire { 0% { transform: scale(0.6); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
 .clean .target { display: none; }
-/* top right, phones only: controls help (rightmost), mute to its left */
+/* top right: controls help ? (rightmost), mute to its left, identify reticle to mute's left on desktop */
 .help {
-  display: none; position: fixed; z-index: 6;
+  display: grid; position: fixed; z-index: 6;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
@@ -65,12 +65,11 @@ body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 }
 .help:active { transform: scale(0.94); }
 .help.on { background: #f4f4f2; color: #14100a; }
-body.touch .help { display: grid; }
 .clean .help { display: none; }
-/* top right (desktop): botanical field-scanner annotations toggle (left of mute; hidden on mobile) */
+/* top right (desktop): botanical field-scanner annotations toggle (left of mute & help; hidden on mobile) */
 .scan {
   display: grid; position: fixed; z-index: 6;
-  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 44px);
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 88px);
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -80,23 +79,22 @@ body.touch .help { display: grid; }
 .scan:active { transform: scale(0.94); }
 .scan.on { background: #f4f4f2; color: #14100a; }
 body.touch .scan, .clean .scan { display: none; }
-/* top right: circular heading-up woodland minimap, directly beneath the top-right round buttons */
+/* right edge, vertically centered: transparent circular heading-up woodland radar */
 .minimap {
   position: fixed; z-index: 4;
-  top: calc(max(24px, env(safe-area-inset-top)) + 44px); right: max(24px, env(safe-area-inset-right));
-  width: 124px; height: 124px; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
-  background: rgba(16, 13, 8, 0.56); cursor: pointer;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(244, 244, 242, 0.24);
-  transition: opacity 0.8s ease, transform 0.22s cubic-bezier(0.3, 1.4, 0.5, 1), box-shadow 0.2s;
+  top: 50%; right: -46px;
+  width: 248px; height: 248px; padding: 0; border: 0; border-radius: 50%; overflow: visible;
+  background: transparent; cursor: pointer;
+  box-shadow: none;
+  transform: translateY(-50%);
+  transition: opacity 0.8s ease, transform 0.22s cubic-bezier(0.3, 1.4, 0.5, 1);
 }
 .minimap canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
-.minimap:hover { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(244, 244, 242, 0.42); }
-.minimap:active { transform: scale(0.96); }
+.minimap:active { transform: translateY(-50%) scale(0.99); }
 @media (max-width: 640px) {
   .minimap {
-    top: calc(max(16px, env(safe-area-inset-top)) + 42px); right: max(16px, env(safe-area-inset-right));
-    width: 94px; height: 94px;
+    right: -32px;
+    width: 168px; height: 168px;
   }
 }
 .clean .minimap { display: none; }
@@ -105,10 +103,10 @@ body.touch .scan, .clean .scan { display: none; }
   position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3; pointer-events: none;
 }
 .clean .scan-hud, body.loading .scan-hud { display: none; }
-/* top right: the sound on or off, the gyro's round button; on a phone it sits left of the gyro and help */
+/* top right: sound on/off sits left of the ? help button */
 .mute {
   display: grid; position: fixed; z-index: 6;
-  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 44px);
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -119,34 +117,40 @@ body.touch .scan, .clean .scan { display: none; }
 .mute .off, .mute.muted .on { display: none; }
 .mute.muted .off { display: inline; }
 .mute.muted { opacity: 0.7; }
-body.touch .mute { right: calc(max(24px, env(safe-area-inset-right)) + 44px); }
 @media (max-width: 640px) {
   .help { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
-  .mute { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
-  body.touch .mute { right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
-  .scan { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  .mute { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  .scan { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
 }
 .clean .mute { display: none; }
 
-/* phones only: frosted touch controls card (at start and from the ? button) */
+/* frosted controls card (auto-shown at start on phones; opened from ? on both desktop and phones) */
 .veil {
-  display: none; position: fixed; inset: 0; z-index: 5; place-items: center; box-sizing: border-box; padding: 72px 24px;
+  display: grid; position: fixed; inset: 0; z-index: 5; place-items: center; box-sizing: border-box; padding: 72px 24px;
   color: #f4f4f2; pointer-events: none; opacity: 0; visibility: hidden;
   background: rgba(10, 8, 5, 0.35);
   transition: opacity 0.45s ease-out, visibility 0s 0.45s;
 }
-body.touch .veil { display: grid; }
-body.touch .veil.open { opacity: 1; visibility: visible; pointer-events: auto; cursor: pointer; transition: opacity 0.45s ease-out; }
+.veil.open { opacity: 1; visibility: visible; pointer-events: auto; cursor: pointer; transition: opacity 0.45s ease-out; }
 @keyframes controls-in { from { opacity: 0; transform: translateY(10px); } }
 .veil .card {
-  display: flex; flex-direction: column; align-items: center; gap: 12px;
-  width: 248px; box-sizing: border-box; padding: 28px 24px 22px; border-radius: 36px;
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: 248px; box-sizing: border-box; padding: 28px 24px 24px; border-radius: 36px;
   text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
   background: rgba(20, 16, 10, 0.56);
   -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(244, 244, 242, 0.14);
   transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
 }
+.veil .card-close {
+  position: absolute; top: 14px; right: 14px; display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: rgba(244, 244, 242, 0.1); color: rgba(244, 244, 242, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.25);
+  transition: background 0.18s, color 0.18s, transform 0.2s;
+}
+.veil .card-close:hover { background: rgba(244, 244, 242, 0.22); color: #f4f4f2; }
+.veil .card-close:active { transform: scale(0.92); }
 @supports (corner-shape: squircle) { .veil .card { corner-shape: squircle; border-radius: 56px; } }
 .veil.open .card { animation: controls-in 0.6s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .veil:not(.open) .card { transform: scale(0.94); }
@@ -163,10 +167,30 @@ body.touch .veil.open { opacity: 1; visibility: visible; pointer-events: auto; c
 }
 .veil .card li { display: flex; align-items: center; gap: 10px; }
 .veil .card li svg { flex: none; }
+.veil .card kbd {
+  display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 18px; padding: 0 5px; box-sizing: border-box;
+  border: 0.75px solid rgba(244, 244, 242, 0.55); border-radius: 4px; background: rgba(20, 16, 10, 0.22);
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.05em; color: #f4f4f2; flex: none;
+}
+.veil .card .wasd {
+  display: inline-grid; grid-template-columns: repeat(3, 22px); grid-template-areas: ". w ." "a s d"; gap: 3px;
+  font-style: normal; flex: none; margin: 0; opacity: 1;
+}
+.veil .card .wasd kbd, .veil .card kbd.sq { width: 22px; padding: 0; }
+.veil .card .range { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; width: 72px; flex: none; }
+.veil .card .range .dash { opacity: 0.7; }
+.veil .card .wasd kbd:nth-child(1) { grid-area: w; }
+.veil .card .wasd kbd:nth-child(2) { grid-area: a; }
+.veil .card .wasd kbd:nth-child(3) { grid-area: s; }
+.veil .card .wasd kbd:nth-child(4) { grid-area: d; }
+.veil .card li:has(.wasd) { align-items: flex-end; }
+.veil .card li:has(.wasd) span { line-height: 18px; }
+body:not(.touch) .veil .card { width: 296px; }
 .veil .card em {
   margin-top: 10px; font-style: normal; font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em;
   text-transform: uppercase; opacity: 0.55;
 }
+.veil .card em:empty { display: none; }
 .clean .veil { display: none; }
 
 /* the fungarium: "den lilla boken" — compact pocket field guide with woven olive cloth spine, stacked warm cream graph pages, clean 3x3 index, and 1/9..9/9 species cards */
@@ -389,54 +413,62 @@ body.touch .veil.open { opacity: 1; visibility: visible; pointer-events: auto; c
 }
 /* ?clean: the scene alone */
 .clean .plate { display: none; }
-/* active mushroom in hand, bottom right: the rendered 3D specimen itself with a quiet caption underneath */
+/* active mushroom in hand, bottom right: oversized specimen rising out of the bottom-right corner (foot & right edge tucked under the fold) */
 .pouch {
-  position: fixed; z-index: 3; right: max(20px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+  position: fixed; z-index: 3; right: 0; bottom: 0;
   pointer-events: none;
 }
 .pouch .hold {
-  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: none;
-  cursor: pointer; pointer-events: auto; transform-origin: 50% 100%; -webkit-tap-highlight-color: transparent;
+  position: relative; display: flex; flex-direction: column; align-items: flex-end; padding: 0; border: 0; background: none;
+  cursor: pointer; pointer-events: auto; transform-origin: 80% 100%; -webkit-tap-highlight-color: transparent;
   color: #f4f4f2; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
 .pouch .specimen {
-  display: grid; place-items: center; width: 112px; height: 112px;
-  transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1);
+  display: grid; place-items: center; width: 232px; height: 232px;
+  margin-right: -54px; margin-bottom: -78px;
+  transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-.pouch .hold:hover .specimen { transform: translateY(-3px) scale(1.06); }
-.pouch .hold:active .specimen { transform: scale(0.95); }
+.pouch .hold:hover .specimen { transform: translate(-5px, -10px) scale(1.04); }
+.pouch .hold:active .specimen { transform: translate(0, 2px) scale(0.96); }
 .pouch .pic {
-  width: 100%; height: 100%; background: center / contain no-repeat;
-  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.65));
+  width: 100%; height: 100%; background: center bottom / contain no-repeat;
+  transform: rotate(-11deg); transform-origin: 65% 88%;
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.7));
   opacity: 0; transition: opacity 0.35s ease;
 }
 .pouch .pic.ready { opacity: 1; }
 .pouch .caption {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 140px;
-  padding: 4px 9px 4px 7px; border-radius: 999px;
-  background: rgba(20, 16, 10, 0.42);
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.16);
+  position: absolute; z-index: 1; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  padding: 0; background: none; box-shadow: none;
 }
 .pouch .caption b {
-  font: 600 9.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(244, 244, 242, 0.92);
+  font: 500 12px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.01em; text-transform: capitalize;
+  white-space: nowrap; color: rgba(244, 244, 242, 0.94);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.72), 0 0 2px rgba(0, 0, 0, 0.5);
+}
+.pouch .caption .range {
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.pouch .caption .dash {
+  font: 500 10px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(244, 244, 242, 0.65);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 .pouch .caption kbd {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
-  border: 0.75px solid rgba(244, 244, 242, 0.45); border-radius: 3.5px;
-  font: 600 8px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(244, 244, 242, 0.75);
+  display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;
+  border: 0.85px solid rgba(244, 244, 242, 0.65); border-radius: 4px; background: rgba(20, 16, 10, 0.28);
+  font: 600 9.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: #f4f4f2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
-body.touch .pouch .caption kbd { display: none; }
-body.touch .pouch .caption { padding: 4px 9px; }
+body.touch .pouch .caption .range { display: none; }
 @media (max-width: 640px) {
-  .pouch { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); }
-  .pouch .specimen { width: 84px; height: 84px; }
+  .pouch .specimen { width: 178px; height: 178px; margin-right: -42px; margin-bottom: -60px; }
+  .pouch .caption { right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 .clean .pouch { display: none; }
 @media (min-width: 900px) and (min-height: 600px) {
-  .pouch { right: 28px; bottom: 22px; }
-  .pouch .specimen { width: 126px; height: 126px; }
+  .pouch .specimen { width: 284px; height: 284px; margin-right: -68px; margin-bottom: -96px; }
+  .pouch .caption { right: 24px; bottom: 22px; }
 }
 
 /* desktop: the pointer lock, bottom centre, a pill with the crosshair (as day 08's); locked, esc to unlock in its place */
@@ -463,31 +495,31 @@ body.locked .unlock { display: inline-flex; }
 body.locked canvas, body.locked canvas:active { cursor: none; }
 body.touch .lockpill, body.touch .unlock, .clean .lockpill, .clean .unlock { display: none; }
 
-/* desktop: the keys, bottom left; thin outlined caps, small and dim until hovered. None on a phone */
+/* desktop: the keys, bottom left; packed vertically along the left edge, thin outlined caps, dim until hovered. None on a phone */
 .keymap {
   position: fixed; z-index: 2; left: max(24px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom));
-  display: flex; flex-wrap: wrap; gap: 6px 14px; max-width: calc(50% - 140px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   color: #f4f4f2; opacity: 0.55; transition: opacity 0.25s; user-select: none; -webkit-user-select: none;
   font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
 }
 .keymap:hover { opacity: 0.95; }
-.keymap span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.keymap span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .keymap kbd {
   display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
   border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(20, 16, 10, 0.18);
   font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em;
 }
-.keymap kbd:last-of-type { margin-right: 4px; }
+.keymap kbd:last-of-type { margin-right: 3px; }
 .keymap kbd.wide { padding: 0 6px; }
+.keymap kbd.full { width: 49px; padding: 0; } /* matches 3×15px + 2×2px of A S D so labels align */
 /* W over S, A S D in a row, as on the keyboard */
-.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; margin-right: 4px; font-style: normal; }
+.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; margin-right: 3px; font-style: normal; }
 .keymap .wasd kbd { margin: 0; }
 .keymap .wasd kbd:nth-child(1) { grid-area: w; }
 .keymap .wasd kbd:nth-child(2) { grid-area: a; }
 .keymap .wasd kbd:nth-child(3) { grid-area: s; }
 .keymap .wasd kbd:nth-child(4) { grid-area: d; }
-.keymap { align-items: flex-end; }
-.keymap span:has(.wasd) { align-items: flex-end; }
+.keymap span:has(.wasd) { align-items: flex-end; margin-bottom: 2px; }
 .keymap em { font-style: normal; line-height: 15px; } /* on the A S D row */
 body.touch .keymap, .clean .keymap { display: none; }
 @media (max-width: 899px) { .keymap { display: none; } }

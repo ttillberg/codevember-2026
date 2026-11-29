@@ -12,7 +12,7 @@ export interface Species { kind: FungusKind; sv: string; en: string; latin: stri
 
 export const SPECIES: Species[] = [
   {
-    kind: 'funnel', sv: 'Trattkantarell', en: 'Yellowfoot', latin: 'Craterellus tubaeformis', seed: 11, scale: 1.1,
+    kind: 'funnel', sv: 'Trattkantarell', en: 'Yellow foot', latin: 'Craterellus tubaeformis', seed: 11, scale: 1.1,
     note: 'A trumpet-shaped chanterelle that often grows in clusters in mossy spruce forests.',
   },
   {
@@ -248,7 +248,7 @@ export class Fungarium {
   /** One crisp high-res grown specimen per species, drawn once for the cover, 3x3 index, and active mushroom picker. */
   private thumbnails() {
     const r = this.renderer!;
-    const size = matchMedia('(pointer: coarse)').matches ? 200 : 320;
+    const size = matchMedia('(pointer: coarse)').matches ? 260 : 420;
     r.setPixelRatio(1);
     r.setSize(size, size, false);
     this.camera.aspect = 1;

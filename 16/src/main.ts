@@ -22,7 +22,6 @@ import { Dust } from './dust';
 import { Floor } from './floor';
 import { Boulders } from './boulders';
 import { Foliage } from './foliage';
-import { Slingshot } from './slingshot';
 import { Forest } from './forest';
 import { soundboard } from './soundboard';
 import { reference } from './reference';
@@ -172,9 +171,6 @@ fxScene.add(dust.mesh);
 // and glowing motes, fewer and bigger, rising in the light (the splash's gold orbs)
 const motes = new Dust(share, { motes: true, count: coarse ? 60 : 140, box: new THREE.Vector3(9, 2.4, 9) });
 fxScene.add(motes.mesh);
-// the slingshot in hand, drawn over the finished picture
-const sling = new Slingshot();
-let slingKind = '';
 // where a cluster stands: its foot down in the moss, stems coming up through it
 const fungusFoot = (x: number, z: number) => { const g = groundHeight(x, z); return g + 0.03 * mossAt(x, g, z); };
 
@@ -421,7 +417,6 @@ function resize() {
   spores.setSize(px.x, px.y, camera.fov);
   dust.setSize(px.x, px.y, camera.fov);
   motes.setSize(px.x, px.y, camera.fov);
-  sling.setSize(px.x, px.y, camera.fov, camera.aspect);
   (dewMaterial as THREE.ShaderMaterial).uniforms.uPx.value = px.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 addEventListener('resize', resize);
@@ -521,7 +516,30 @@ showMute();
 
 // botanical field-scanner annotations overlay (reticle toggle top right, or I, or ?scan)
 const annotations = new Annotations({ fungi, floor: floorBits, ferns, trees, oaks, boulders, puddles, squirrels, ants }, params.has('scan'));
-const minimap = new Minimap({ fungi, trees, oaks, boulders, puddles, squirrels });
+const minimap = new Minimap({
+  fungi, trees, oaks, boulders, puddles, squirrels,
+  onTeleport: (wx, wz) => {
+    const [tx, tz] = trees.collide(wx, wz, 0.08);
+    const [ox, oz] = oaks.collide(tx, tz, 0.08);
+    let [cx, cz] = boulders.collide(ox, oz, 0.08);
+    for (const c of ferns.crowns) {
+      const dx = cx - c.x, dz = cz - c.z, d = Math.hypot(dx, dz), min = 0.08;
+      if (d < min && d > 1e-6) { cx = c.x + (dx / d) * min; cz = c.z + (dz / d) * min; }
+    }
+    me.climb = null;
+    me.hop = 0; me.vy = 0; me.speed = 0; me.side = 0;
+    me.x = cx; me.z = cz;
+    const g = groundHeight(cx, cz);
+    const pd = puddleAt(cx, cz);
+    const surf = Math.max(g + 0.055 * mossAt(cx, g, cz), pd && pd.u < 1 ? pd.puddle.y : -Infinity);
+    me.y = surf + 0.11;
+    me.dipV = -0.14;
+    shadowCentre.set(Infinity, 0, 0);
+    const wet = !pd ? 0 : pd.u < 1.0 ? 1 : 1 - THREE.MathUtils.smoothstep(pd.u, 1.0, 1.15);
+    forest.step(1.1, me.crouch, true, wet);
+    if (wet > 0.4) puddles.splash(cx, cz, clock.elapsedTime, 1.0);
+  },
+});
 const scanButton = document.querySelector<HTMLButtonElement>('.scan')!;
 const showScan = () => { scanButton.classList.toggle('on', annotations.enabled); scanButton.setAttribute('aria-pressed', String(annotations.enabled)); };
 const toggleScan = () => { annotations.toggle(); showScan(); };
@@ -531,39 +549,50 @@ showScan();
 const touch = params.has('touch') || coarse;
 if (touch) document.body.classList.add('touch');
 
-// phones only: frosted touch controls card + ? help toggle (describing Day 16's touch gestures)
+// frosted controls modal + ? help button (auto-opens at start on phones; opened via ? on desktop with full shortcut list)
 const helpButton = document.querySelector<HTMLButtonElement>('.help')!;
 const veil = document.querySelector<HTMLElement>('.veil')!;
 let helpOpen = false;
-let showTouchHelp = (_on: boolean, _first = false) => {};
-if (touch) {
-  const icon = (w: number, h: number, box: string, body: string) =>
-    `<svg width="${w}" height="${h}" viewBox="${box}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-  const headphones =
-    '<svg width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 13.6V11.6a7.5 7.5 0 0 1 15 0v2" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round"/><g fill="currentColor"><rect x="3" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="5.2" y="12.4" width="2.7" height="8.6" rx="1.35"/><rect x="17.9" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="16.1" y="12.4" width="2.7" height="8.6" rx="1.35"/></g></svg>';
-  veil.innerHTML = `<div class="card">
-    ${headphones}
-    <b>Headphones recommended</b><i lang="ja">ヘッドホン推奨</i>
-    <ul>
-      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3" fill="currentColor" stroke="none" /><path d="M4.5 6.5 1 10l3.5 3.5M23.5 6.5 27 10l-3.5 3.5" />')}Drag to look</li>
-      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><circle cx="14" cy="10" r="8" />')}Hold to walk &amp; steer</li>
-      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="6" r="3.5" fill="currentColor" stroke="none" /><path d="M9.5 13.5 14 17.5l4.5-4" />')}Hold low to back away</li>
-      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><path d="M14 2v2.5M14 15.5V18M6 10h2.5M19.5 10H22" />')}Tap to sow / fling</li>
-    </ul>
-    <em></em>
-  </div>`;
-  const foot = veil.querySelector('em')!;
-  showTouchHelp = (on: boolean, first = false) => {
-    helpOpen = on;
-    if (on) foot.textContent = first ? 'Tap to begin' : 'Tap to close';
-    veil.classList.toggle('open', on);
-    helpButton.classList.toggle('on', on);
-    helpButton.setAttribute('aria-expanded', String(on));
-  };
-  helpButton.addEventListener('click', () => { showTouchHelp(!helpOpen); helpButton.blur(); });
-  veil.addEventListener('pointerdown', (e) => e.stopPropagation());
-  veil.addEventListener('click', (e) => { e.stopPropagation(); showTouchHelp(false); });
-}
+const icon = (w: number, h: number, box: string, body: string) =>
+  `<svg width="${w}" height="${h}" viewBox="${box}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const headphones =
+  '<svg width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 13.6V11.6a7.5 7.5 0 0 1 15 0v2" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round"/><g fill="currentColor"><rect x="3" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="5.2" y="12.4" width="2.7" height="8.6" rx="1.35"/><rect x="17.9" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="16.1" y="12.4" width="2.7" height="8.6" rx="1.35"/></g></svg>';
+const controlsList = touch
+  ? `<li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3" fill="currentColor" stroke="none" /><path d="M4.5 6.5 1 10l3.5 3.5M23.5 6.5 27 10l-3.5 3.5" />')}Drag to look</li>
+     <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><circle cx="14" cy="10" r="8" />')}Hold to walk &amp; steer</li>
+     <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="6" r="3.5" fill="currentColor" stroke="none" /><path d="M9.5 13.5 14 17.5l4.5-4" />')}Hold low to back away</li>
+     <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><path d="M14 2v2.5M14 15.5V18M6 10h2.5M19.5 10H22" />')}Tap to sow / fling</li>`
+  : `<li><i class="wasd"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></i><span>Walk &amp; turn</span></li>
+     <li><kbd>Shift</kbd>Run</li>
+     <li><kbd>Click / Hold</kbd>Sow &amp; fling</li>
+     <li><span class="range"><kbd class="sq">1</kbd><span class="dash">-</span><kbd class="sq">9</kbd></span>Pick species</li>
+     <li><kbd>Space</kbd>Jump</li>
+     <li><kbd>C</kbd>Crouch</li>
+     <li><kbd>F</kbd>Fungarium</li>
+     <li><kbd>I</kbd>Identify species</li>`;
+veil.innerHTML = `<div class="card">
+  <button class="card-close" type="button" aria-label="Close controls"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+  ${headphones}
+  <b>Headphones recommended</b><i lang="ja">ヘッドホン推奨</i>
+  <ul>${controlsList}</ul>
+  <em></em>
+</div>`;
+const foot = veil.querySelector('em')!;
+const closeBtn = veil.querySelector<HTMLButtonElement>('.card-close')!;
+const showTouchHelp = (on: boolean, first = false) => {
+  helpOpen = on;
+  if (on) foot.textContent = first ? 'Tap to begin' : '';
+  veil.classList.toggle('open', on);
+  helpButton.classList.toggle('on', on);
+  helpButton.setAttribute('aria-expanded', String(on));
+};
+helpButton.addEventListener('click', () => { showTouchHelp(!helpOpen); helpButton.blur(); });
+closeBtn.addEventListener('click', (e) => { e.stopPropagation(); showTouchHelp(false); closeBtn.blur(); });
+veil.addEventListener('pointerdown', (e) => e.stopPropagation());
+veil.addEventListener('click', (e) => { e.stopPropagation(); showTouchHelp(false); });
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && helpOpen) { e.preventDefault(); showTouchHelp(false); }
+});
 addEventListener('keydown', (e) => { if (!fungarium.isOpen) keys.add(e.code); });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => { keys.clear(); holding = false; down = false; });
@@ -672,9 +701,10 @@ function throwTo(hit: THREE.Vector3, far: boolean) {
     hit.y = groundHeight(hit.x, hit.z);
   }
   pouch.kick();
-  // the slingshot lets fly either way; flung, the pinch leaves from its pouch, sown, it is let go in front of you
-  sling.fire();
-  const from = far ? sling.pouchWorld(camera) : camera.position.clone().add(new THREE.Vector3(0, -0.03, 0)).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.15);
+  // flung shots leave from the mushroom held in the right hand; close sowings release just ahead of the eye
+  const from = far
+    ? camera.localToWorld(new THREE.Vector3(0.045, -0.055, -0.17))
+    : camera.position.clone().add(new THREE.Vector3(0, -0.03, 0)).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.15);
   const kind = throwKind;
   const land = (p: THREE.Vector3, size: number) => {
     const hitSq = squirrels.dustNear(p, 1.05, new THREE.Color(SPORE_CAP_COL[kind]));
@@ -1210,10 +1240,6 @@ renderer.setAnimationLoop(() => {
     renderer.setRenderTarget(null);
     composer.render();
   }
-  sling.visible = !fungarium.isOpen && !document.body.classList.contains('clean');
-  if (throwKind !== slingKind) { slingKind = throwKind; sling.swap(); } // other spores: down and up with them
-  sling.update(dt, camera, lightDir, charging, me.bob, Math.min(1, Math.hypot(me.speed, me.side) / 0.2), look.yaw, look.pitch);
-  sling.render(renderer);
   const tRnd = performance.now() - tr0;
   if (!fungarium.isOpen && !document.body.classList.contains('clean')) {
     annotations.update(dt, camera);
