@@ -48,5 +48,18 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench input[type="range"] { width: 100%; margin: 0; accent-color: #1c1c1c; }
 @media (max-width: 640px) { .bench { max-height: 45vh; width: 220px; } }
 
+.bench .refs button { border-style: dashed; }
+/* folded away: only the button that opens it again */
+.bench .fold { display: block; margin: 0 0 8px auto; border: 0; padding: 4px 8px; }
+.bench.shut { width: auto; padding: 6px; }
+.bench.shut .fold { margin: 0; }
+.bench.shut > :not(.fold) { display: none; }
+
+/* a reference photograph beside the bee (dev): the photograph in the left half, the scene in the right */
+.refpane { position: fixed; z-index: 1; left: 0; top: 0; width: 50vw; height: 100vh; display: none; background: #fff; }
+.refpane img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ref .refpane { display: block; }
+.ref canvas { width: 50vw; margin-left: 50vw; }
+
 /* ?clean: the scene alone */
 .clean .plate, .clean .bench { display: none; }

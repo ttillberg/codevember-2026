@@ -16,8 +16,12 @@
 # The rest pose: standing, wings spread flat, mouth shut, tongue folded away.
 #
 # In the file: one mesh, a primitive per material (body, wing, eye, all white, the tone is in COLOR_0, linear),
-# `_FUR` a float per vertex (how much hair grows there, 1 on the thorax), and the targets, by name:
+# the hair as `_FUR` (a float per vertex, how long it grows there, 1 on the thorax), `_FURCOL` (its colour: the
+# shell is dark nearly everywhere and the page grows the gold on it), `_COMB` (which way it lies) and `_SOFT`
+# (plush, or fine hair the shell shows through), the wings' place in their pictures (TEXCOORD_0; the pictures
+# are bee-wing*.png beside the glb, see wing_maps), and the targets, by name:
 #   leg_{f,m,h}{l,r}_{fwd,back,lift}   a leg swung about its hip, or its foot picked up       legs_tuck  flight
+#   pollen                             a load on each hind leg
 #   wing_{l,r}_{up,down,twist,fold}    the stroke, the pitch of the blade, folded over the back
 #   abdomen_{down,up,left,right,stretch}
 #   head_{left,right,up,down,tilt_l,tilt_r}   antenna_{l,r}_{up,down,out}   mandibles_open   tongue_out
@@ -59,10 +63,19 @@ def lin(h):
     return np.array([x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c])
 
 
-AMBER, DARK, BROWN = lin('#d98a1e'), lin('#1e1510'), lin('#3a2716')
-THORAX, HEAD, PALE = lin('#7a5a22'), lin('#2a1d12'), lin('#d9c48a')
-LEG, TARSUS, EYE_C = lin('#231811'), lin('#5a3a18'), lin('#120c0a')
-MEMBRANE, VEIN = lin('#e8dcc0'), lin('#4a3018')
+# the shell under the hair is dark nearly everywhere: the gold of a bee is its fur
+AMBER, DARK, BROWN = lin('#b06a1c'), lin('#0c0806'), lin('#33221a')
+SKIN, HEAD = lin('#1d140e'), lin('#1a120c')
+LEG, TARSUS, EYE_C = lin('#17100b'), lin('#7a4a1c'), lin('#170d09')
+MEMBRANE, WING_ROOT, VEIN, POLLEN = lin('#ffffff'), lin('#e2b877'), lin('#5e3a1c'), lin('#f0b818')
+# the hair, by where it grows
+GOLD, PALE, STRAW = lin('#f2ac2a'), lin('#ecd48a'), lin('#e2c060')
+DUSK, RUST = lin('#4a3620'), lin('#b8742a')
+BAND = lin('#6e5428')              # the shell under the pale bands of the rear plates, so they read from afar
+COMB = np.array([0.0, -0.3, -0.7])  # which way hair lies unless told otherwise: back and down. Its length is how flat.
+# Which part a vertex is of, in its first texture coordinate, for the coats the page paints: the abdomen's plates
+# (the second coordinate is then which plate and how far along it), the thorax, the head. 0 is none.
+PART_ABDOMEN, PART_THORAX, PART_HEAD = 1, 2, 3
 
 
 # ---- small maths -----------------------------------------------------------------------------------------------------------
@@ -172,10 +185,14 @@ def limb(a, b, r0, r1, bulge=0.0, n=7, sides=8, flat=None, up=Y):
 
 class Model:
     def __init__(self):
-        self.v, self.f, self.col, self.fur, self.mat, self.bone, self.n = [], [], [], [], [], [], 0
+        self.v, self.f, self.col, self.fur, self.furcol, self.comb, self.mat, self.bone, self.n = [], [], [], [], [], [], [], [], 0
+        self.uv, self.soft = [], []
 
-    def add(self, shell, bone, col, fur=0.0, mat=BODY, turn=None, at=None, sgn=1):
-        """a shell, turned and moved into place, mirrored to the right side for sgn -1; returns its vertex range"""
+    def add(self, shell, bone, col, fur=0.0, furcol=GOLD, comb=COMB, soft=0.0, mat=BODY, uv=None, turn=None, at=None, sgn=1):
+        """a shell, turned and moved into place, mirrored to the right side for sgn -1; returns its vertex range.
+        `fur` is how long the hair on it is (0 to 1), `furcol` its colour, `comb` which way it lies and how flat,
+        and `soft` what kind it is: 1 is plush, thick on the ground and wavy, that hides the shell; 0 is a thin
+        stand of fine hairs that the polished shell shows through"""
         v, f = np.array(shell.v, float), shell.f
         if turn is not None:
             v = v @ turn.T
@@ -189,13 +206,18 @@ class Model:
         self.mat += [mat] * len(f)
         self.col.append(np.broadcast_to(np.asarray(col, float), (k, 3)).copy())
         self.fur.append(np.broadcast_to(np.asarray(fur, float), (k,)).copy())
+        self.furcol.append(np.broadcast_to(np.asarray(furcol, float), (k, 3)).copy())
+        self.comb.append(np.broadcast_to(np.asarray(comb, float) * V(sgn, 1, 1), (k, 3)).copy())
+        self.uv.append(np.broadcast_to(np.asarray((0, 0) if uv is None else uv, float), (k, 2)).copy())
+        self.soft.append(np.broadcast_to(np.asarray(soft, float), (k,)).copy())
         self.bone.append(np.full(k, bone))
         self.n += k
         return slice(self.n - k, self.n)
 
     def done(self):
         self.v, self.col = np.concatenate(self.v), np.concatenate(self.col)
-        self.fur, self.bone = np.concatenate(self.fur), np.concatenate(self.bone)
+        self.fur, self.furcol, self.bone = np.concatenate(self.fur), np.concatenate(self.furcol), np.concatenate(self.bone)
+        self.comb, self.uv, self.soft = np.concatenate(self.comb), np.concatenate(self.uv), np.concatenate(self.soft)
 
 
 class Rig:
@@ -229,20 +251,34 @@ def posed(rig, model, turns):
 # ---- thorax ----------------------------------------------------------------------------------------------------------------
 def thorax(m, rig):
     root = rig.bone('root', V(0, 0, 0))
-    m.add(ball(V(0.225, 0.215, 0.255), 12, 22), root, THORAX, fur=1, at=V(0, 0.005, 0))
-    m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, THORAX * 0.8, fur=0.9, at=V(0, 0.115, -0.2))       # scutellum
-    m.add(ball(V(0.16, 0.15, 0.10), 7, 14), root, BROWN, fur=0.7, at=V(0, -0.03, -0.19))             # propodeum
+    r = V(0.225, 0.225, 0.255)
+    shell = ball(r, 12, 22)
+    high, fore = shell.v[:, 1] / r[1], shell.v[:, 2] / r[2]
+    # The back is black and polished and shows: on it only a thin stand of very fine hair. Round it, on the
+    # flanks, the collar, the rear and underneath, the long soft plush.
+    back = np.clip((high - 0.1) / 0.5, 0, 1) * np.clip((0.95 - np.abs(fore - 0.1)) / 0.4, 0, 1)
+    back = (back * back * (3 - 2 * back))[:, None]
+    under = np.clip(-high * 1.4 - 0.3, 0, 1)[:, None]               # and it pales towards the belly
+    tone = (GOLD * (1 - under) + PALE * under) * (1 - 0.35 * back)
+    # and it is thickest on the flanks and underneath, between the wings and the legs: over 1 is longer and more of it
+    low = np.clip((0.35 - high) / 0.6, 0, 1)
+    # The first texture coordinate says which part this is, for the coat the page paints on it (see PART).
+    m.add(shell, root, DARK, fur=1 - 0.35 * back[:, 0] + 0.45 * low, furcol=tone, soft=1 - back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
+    m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2))       # scutellum
+    m.add(ball(V(0.17, 0.16, 0.10), 7, 14), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum
     m.add(loft(V(0, -0.01, 0.19) + np.outer(np.linspace(0, 1, 4), V(0, 0, 0.1)), 0.075, sides=10), root, DARK)   # neck
     m.add(loft(V(0, -0.03, -0.2) + np.outer(np.linspace(0, 1, 4), V(0, 0, -0.1)), 0.05, sides=10), root, DARK)   # waist
     for sgn in (1, -1):
-        m.add(ball(V(0.024, 0.016, 0.03), 4, 8), root, BROWN, at=V(0.15, 0.158, 0.04), sgn=sgn)       # tegula
+        m.add(ball(V(0.028, 0.018, 0.036), 4, 8), root, DARK, at=V(0.155, 0.165, 0.04), sgn=sgn)      # tegula
 
 
 # ---- abdomen ---------------------------------------------------------------------------------------------------------------
-ABD_BOUNDS = (0, 0.16, 0.34, 0.52, 0.69, 0.84, 1.0)      # the six plates, along the axis
-ABD_P0, ABD_C, ABD_P1 = V(0, -0.03, -0.25), V(0, 0.0, -0.62), V(0, -0.13, -1.0)
-abd_radius = spline((0, 0.05, 0.15, 0.3, 0.45, 0.6, 0.75, 0.88, 0.96, 1.0),
-                    (0.05, 0.10, 0.18, 0.222, 0.228, 0.21, 0.17, 0.11, 0.055, 0.012))
+ABD_BOUNDS = (0, 0.15, 0.33, 0.51, 0.68, 0.84, 1.0)      # the six plates, along the axis
+ABD_P0, ABD_C, ABD_P1 = V(0, -0.04, -0.225), V(0, 0.0, -0.74), V(0, -0.14, -1.30)
+# A leaf, not an egg and not a cone: narrow at the waist, swelling steadily to its widest a good third along, then
+# a long taper, only just rounded, to the point at the sting. And not round in section: see the belly, below.
+abd_radius = spline((0, 0.05, 0.12, 0.22, 0.34, 0.46, 0.58, 0.70, 0.82, 0.92, 1.0),
+                    (0.05, 0.105, 0.165, 0.225, 0.256, 0.25, 0.22, 0.175, 0.12, 0.062, 0.012))
 
 
 def abd_axis(s):
@@ -259,8 +295,8 @@ def abdomen(m, rig):
         bone = rig.bone(name, abd_axis(s0), parent)
         parent = name
         # tucked under the plate before, then the plate, swelling a little to a lip at its rear edge
-        s = np.concatenate([[s0 - 0.1, s0 - 0.03], np.linspace(s0, s1, 6), [s1 + 0.002]]) if k else \
-            np.concatenate([np.linspace(s0, s1, 7), [s1 + 0.002]])
+        s = np.concatenate([[s0 - 0.1, s0 - 0.03], np.linspace(s0, s1, 10), [s1 + 0.002]]) if k else \
+            np.concatenate([np.linspace(s0, s1, 9), [s1 + 0.002]])
         u = np.clip((s - s0) / (s1 - s0), 0, 1)
         r = abd_radius(np.clip(s, 0, 1)) * (1 + 0.045 * u)
         if k:
@@ -269,73 +305,92 @@ def abdomen(m, rig):
         if k < 5:
             r[-1] *= 0.9
         shell = loft(abd_axis(s), r * 1.06, r, sides=24)
-        uu = np.clip((np.interp(shell.t, np.linspace(0, 1, len(s)), s) - s0) / (s1 - s0), 0, 1)
+        along = np.interp(shell.t, np.linspace(0, 1, len(s)), s)
+        uu = np.clip((along - s0) / (s1 - s0), 0, 1)
         belly = np.clip(-np.sin(shell.a), 0, 1)[:, None]            # 1 underneath
+        # the back is arched and the belly nearly flat
+        mid = abd_axis(along)[:, 1]
+        shell.v[:, 1] = mid + (shell.v[:, 1] - mid) * np.where(shell.v[:, 1] < mid, 0.72, 1.08)
+        # a plate: a band of pale hair across its front, bare and dark behind. The first three are amber under the hair.
+        band = (uu < (0.5, 0.5, 0.45, 0.4, 0.4, 0.4)[k])[:, None]
+        # The first plate is under the same plush as the rear of the thorax; the rest are polished, with fine hair.
         if k == 0:
-            col = np.where((uu < 0.35)[:, None], BROWN, AMBER)
-        elif k < 3:
-            col = np.where((uu > 0.66)[:, None], DARK, AMBER)
-        elif k < 5:
-            col = np.where((uu < 0.24)[:, None], PALE, DARK)
+            col, fur, furcol, soft = AMBER * 0.75, 0.5, GOLD, 0.8
         else:
-            col = np.broadcast_to(DARK, (len(uu), 3))
+            col = np.where(band, AMBER if k < 3 else BAND, DARK)
+            fur = np.where(band[:, 0], 0.36 if k < 5 else 0.25, 0.1)
+            furcol = np.where(band, PALE, DUSK)
+            soft = np.where(band[:, 0], 0.2, 0.0)
         col = col * (1 - 0.45 * belly)
-        fur = np.where(uu < 0.3, 0.45, 0.15) * (1 - 0.5 * belly[:, 0])
-        m.add(shell, bone, col, fur=fur)
+        # The page draws these plates itself, far finer than a vertex can say (the ragged edge of each band, the
+        # hairs lying on it): it is told which plate and how far along it, in the second texture coordinate, and
+        # the first says that this is abdomen at all. The colours above are what it looks like from afar.
+        where = np.stack([np.full_like(uu, PART_ABDOMEN), k + 0.01 + 0.98 * uu], axis=1)
+        m.add(shell, bone, col, fur=fur * (1 - 0.4 * belly[:, 0]), furcol=furcol, comb=V(0, -0.1, -1.1), soft=soft, uv=where)
 
 
 # ---- head ------------------------------------------------------------------------------------------------------------------
-HEAD_AT, HEAD_TURN, NECK = V(0, -0.015, 0.335), rot(X, 15 * RAD), V(0, 0.0, 0.25)
-ANT_BASE, ANT_SCAPE = V(0.038, 0.01, 0.105), unit(V(0.35, 0.8, 0.5)) * 0.13
+HEAD_AT, HEAD_TURN, NECK = V(0, -0.03, 0.325), rot(X, 18 * RAD), V(0, 0.0, 0.25)
+HEAD_M = HEAD_TURN * 1.1               # the head is drawn at this size and then made a little bigger
+ANT_BASE, ANT_SCAPE = V(0.04, 0.0, 0.11), unit(V(0.3, 0.75, 0.6)) * 0.115
+ANT_WHIP = V(0.09, -0.09, 0.28)        # from the elbow to the tip
 
 
 def head_point(p):
-    return HEAD_TURN @ p + HEAD_AT
+    return HEAD_M @ p + HEAD_AT
 
 
 def head(m, rig):
     """a flat heart seen from the front, the mouth tucked back a little. Built upright at the origin, then placed."""
     bone = rig.bone('head', NECK, 'root')
-    put = dict(turn=HEAD_TURN, at=HEAD_AT)
+    put = dict(turn=HEAD_M, at=HEAD_AT)
     s = np.linspace(0, 1, 15)
-    half_w = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.05, 0.11, 0.165, 0.18, 0.165, 0.125, 0.085, 0.045))(s)
-    depth = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.03, 0.07, 0.10, 0.11, 0.105, 0.09, 0.065, 0.03))(s)
-    skull = loft(np.stack([0 * s, 0.175 - 0.365 * s, 0 * s], 1), half_w, depth, sides=20, up=Z)
-    skull.v[:, 2] = np.where(skull.v[:, 2] < 0, skull.v[:, 2] * 0.6, skull.v[:, 2])        # the back of it is flat
-    face = np.clip(np.sin(skull.a), 0, 1)
-    m.add(skull, bone, HEAD, fur=0.3 + 0.3 * face, **put)
-    m.add(ball(V(0.065, 0.07, 0.035), 5, 10), bone, HEAD * 1.3, fur=0.1, turn=HEAD_TURN, at=head_point(V(0, -0.085, 0.075)))    # clypeus
-    for p in (V(0, 0.165, 0.03), V(0.03, 0.15, 0.018), V(-0.03, 0.15, 0.018)):                # the three simple eyes
+    half_w = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.06, 0.125, 0.18, 0.195, 0.18, 0.14, 0.095, 0.05))(s)
+    depth = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.035, 0.08, 0.115, 0.125, 0.12, 0.10, 0.07, 0.03))(s)
+    skull = loft(np.stack([0 * s, 0.18 - 0.375 * s, 0 * s], 1), half_w, depth, sides=20, up=Z)
+    skull.v[:, 2] = np.where(skull.v[:, 2] < 0, skull.v[:, 2] * 0.55, skull.v[:, 2])       # the back of it is flat
+    # longest on the crown, and short beside the eyes so it does not lie across them
+    beside = np.clip((np.abs(skull.v[:, 0]) - 0.1) / 0.06, 0, 1)
+    # on the face it lies downwards, towards the mouth
+    down = HEAD_TURN @ V(0, -0.9, -0.2)
+    # soft on the crown and the back of the head, finer down the face
+    crown = np.clip(1.5 - 1.6 * skull.t, 0, 1)
+    m.add(skull, bone, HEAD, fur=(0.62 - 0.3 * skull.t) * (1 - 0.8 * beside), furcol=STRAW, comb=down,
+          soft=np.maximum(crown, 0.6), uv=(PART_HEAD, 0), **put)
+    m.add(ball(V(0.065, 0.07, 0.035), 5, 10), bone, HEAD, fur=0.2, furcol=STRAW, comb=down, soft=0.2, uv=(PART_HEAD, 0), turn=HEAD_M,
+          at=head_point(V(0, -0.09, 0.09)))    # clypeus
+    for p in (V(0, 0.17, 0.035), V(0.03, 0.155, 0.022), V(-0.03, 0.155, 0.022)):              # the three simple eyes
         m.add(ball(V(0.013, 0.013, 0.013), 3, 6), bone, EYE_C, mat=EYE, at=head_point(p))
 
     for sgn, side in ((1, 'l'), (-1, 'r')):
-        eye = ball(V(0.052, 0.14, 0.088), 9, 14)
-        eye.v = eye.v @ rot(Z, -12 * RAD).T + V(0.148, 0.03, 0.0)
+        # a long oval let into the side of the head, only just proud of it
+        eye = ball(V(0.046, 0.125, 0.064), 9, 14)
+        eye.v = eye.v @ rot(Z, -10 * RAD).T + V(0.152, 0.035, 0.015)
         m.add(eye, bone, EYE_C, mat=EYE, sgn=sgn, **put)
 
-        # antenna: a stalk up and out of the face, an elbow, a ringed whip forwards
+        # antenna: a thin stalk up and out of the face, an elbow, a thicker ringed whip forwards and down
         elbow = ANT_BASE + ANT_SCAPE
         scape = rig.bone(f'ant_{side}_scape', head_point(ANT_BASE) * V(sgn, 1, 1), 'head')
         flag = rig.bone(f'ant_{side}_flag', head_point(elbow) * V(sgn, 1, 1), f'ant_{side}_scape')
-        m.add(limb(ANT_BASE - unit(ANT_SCAPE) * 0.01, elbow, 0.011, 0.0105, n=5, sides=7), scape, DARK, sgn=sgn, **put)
-        whip = through([elbow, elbow + V(0.07, 0.0, 0.085), elbow + V(0.14, -0.04, 0.16), elbow + V(0.20, -0.11, 0.21)], 31)
+        m.add(limb(ANT_BASE - unit(ANT_SCAPE) * 0.01, elbow, 0.0085, 0.008, n=5, sides=7), scape, DARK, sgn=sgn, **put)
+        whip = through([elbow, elbow + ANT_WHIP * V(0.38, 0.25, 0.36), elbow + ANT_WHIP * V(0.72, 0.6, 0.7), elbow + ANT_WHIP], 31)
         t = np.linspace(0, 1, 31)
-        r = 0.0125 * (1 + 0.10 * np.cos(TAU * 10 * t)) * np.where(t > 0.94, 0.7, 1.0)
+        r = 0.0125 * (1 + 0.08 * np.cos(TAU * 10 * t)) * np.where(t > 0.94, 0.7, 1.0)
         r[0] *= 0.7
         m.add(loft(whip, r, sides=7), flag, DARK, sgn=sgn, **put)
 
-        jaw = rig.bone(f'mand_{side}', head_point(V(0.075, -0.16, 0.03)) * V(sgn, 1, 1), 'head')
-        path = through([V(0.075, -0.16, 0.03), V(0.062, -0.205, 0.055), V(0.03, -0.228, 0.07), V(0.004, -0.23, 0.072)], 7)
-        r = np.interp(np.linspace(0, 1, 7), (0, 0.33, 0.66, 1), (0.022, 0.02, 0.014, 0.005))
-        m.add(loft(path, r, r * 0.6, sides=6, up=Z), jaw, BROWN * 1.6, sgn=sgn, **put)
+        jaw = rig.bone(f'mand_{side}', head_point(V(0.06, -0.17, 0.04)) * V(sgn, 1, 1), 'head')
+        path = through([V(0.06, -0.17, 0.04), V(0.048, -0.19, 0.058), V(0.026, -0.198, 0.066), V(0.004, -0.2, 0.068)], 7)
+        r = np.interp(np.linspace(0, 1, 7), (0, 0.33, 0.66, 1), (0.014, 0.013, 0.009, 0.004))
+        m.add(loft(path, r, r * 0.6, sides=6, up=Z), jaw, DARK * 1.6, sgn=sgn, **put)
 
     # the tongue, folded back under the head, and where it is when it is out: the same shell along two paths
     def tongue(points, radii):
         return loft(through(points, 11), np.interp(np.linspace(0, 1, 11), np.linspace(0, 1, 4), radii), sides=7, up=X)
-    away = tongue([V(0, -0.185, 0.02), V(0, -0.225, -0.01), V(0, -0.24, -0.06), V(0, -0.235, -0.11)], (0.022, 0.018, 0.012, 0.006))
+    away = tongue([V(0, -0.185, 0.02), V(0, -0.2, -0.005), V(0, -0.195, -0.035), V(0, -0.18, -0.06)], (0.02, 0.017, 0.012, 0.006))
     out = tongue([V(0, -0.185, 0.02), V(0, -0.29, 0.035), V(0, -0.40, 0.045), V(0, -0.50, 0.05)], (0.02, 0.016, 0.011, 0.005))
-    rng = m.add(away, bone, lin('#6b3a1a'), **put)
-    return rng, out.v @ HEAD_TURN.T + HEAD_AT
+    rng = m.add(away, bone, lin('#4a2a16'), **put)
+    return rng, out.v @ HEAD_M.T + HEAD_AT
 
 
 # ---- legs ------------------------------------------------------------------------------------------------------------------
@@ -348,10 +403,13 @@ LEGS = {
 SEGMENTS = ('coxa', 'femur', 'tibia', 'basi', 'tarsus')
 # in flight: where each segment after the coxa points (left side). Front legs drawn up, hind legs trailing.
 TUCK = {
-    'f': [(0.35, -0.55, 0.75), (-0.05, -0.65, -0.75), (0.0, -0.85, -0.5), (0.05, -0.9, -0.3)],
-    'm': [(0.55, -0.75, -0.35), (-0.2, -0.7, -0.65), (-0.05, -0.75, -0.65), (0.0, -0.7, -0.7)],
-    'h': [(0.32, -0.5, -0.8), (0.05, -0.6, -0.8), (0.0, -0.6, -0.8), (0.0, -0.5, -0.87)],
+    'f': [(0.30, -0.60, 0.75), (0.10, -0.55, -0.85), (0.05, -0.80, 0.60), (0.05, -0.60, 0.80)],
+    'm': [(0.50, -0.70, -0.50), (0.10, -0.85, 0.50), (0.0, -0.90, 0.40), (0.0, -0.70, 0.70)],
+    'h': [(0.40, -0.60, -0.70), (0.15, -0.97, 0.15), (0.05, -0.90, 0.40), (0.0, -0.75, 0.65)],
 }
+
+
+POLLEN_LOADS = []          # (vertex range, where its vertices are when it is there)
 
 
 def leg(m, rig, key, sgn):
@@ -365,19 +423,31 @@ def leg(m, rig, key, sgn):
         bone = rig.bone(name, a * V(sgn, 1, 1), parent)
         parent = name
         if seg == 'coxa':
-            shell = limb(a + V(0, 0.03, 0), b, 0.042, 0.032, n=5)
+            shell, fur, furcol = limb(a + V(0, 0.03, 0), b, 0.045, 0.036, n=5), 0.85, STRAW
         elif seg == 'femur':
-            shell = limb(a, b, 0.022, 0.021, bulge=0.017 if hind else 0.014)
+            shell, fur, furcol = limb(a, b, 0.036, 0.03, bulge=0.02 if hind else 0.017), 0.42, STRAW * 0.7
         elif seg == 'tibia':
             # the hind one is a blade that widens to the pollen basket
-            shell = limb(a, b, 0.022, 0.052, flat=(0.42, 1.1), n=8) if hind else limb(a, b, 0.018, 0.029)
+            shell = limb(a, b, 0.032, 0.078, flat=(0.36, 1.0), n=8) if hind else limb(a, b, 0.026, 0.04)
+            fur, furcol = 0.34, STRAW * 0.5
         elif seg == 'basi':
-            shell = limb(a, b, 0.046, 0.034, flat=(0.4, 1.0)) if hind else limb(a, b, 0.022, 0.016)
+            shell = limb(a, b, 0.056, 0.044, flat=(0.36, 1.0)) if hind else limb(a, b, 0.026, 0.019)
+            fur, furcol = 0.25, RUST
         else:
             t = np.linspace(0, 1, 13)
-            r = (0.014 - 0.004 * t) * (1 + 0.22 * np.abs(np.sin(TAU * 2 * t)))
-            shell = loft(a + np.outer(t, b - a), r, sides=6)
-        m.add(shell, bone, TARSUS if seg == 'tarsus' else LEG, fur=0.25 if seg in ('femur', 'tibia') else 0.05, sgn=sgn)
+            r = (0.016 - 0.004 * t) * (1 + 0.2 * np.abs(np.sin(TAU * 2 * t)))
+            shell, fur, furcol = loft(a + np.outer(t, b - a), r, sides=6), 0.12, RUST
+        # the hair on a leg lies along it, towards the foot: seen end on, a hair is only a dot
+        m.add(shell, bone, TARSUS if seg == 'tarsus' else LEG, fur=fur, furcol=furcol, comb=unit(b - a) * 1.5,
+              soft=1.0 if seg == 'coxa' else 0.25, sgn=sgn)
+        if hind and seg == 'tibia':
+            # a load of pollen on the outside of the basket: nothing at rest (every vertex at its middle), a ball
+            # in the target. A target only moves, it does not turn, so the ball is laid along the shin as it
+            # hangs in flight, which is where it is seen.
+            centre = a + (b - a) * 0.6 + V(0.045, 0, 0)
+            full = ball(V(0.058, 0.058, 0.088), 6, 10)
+            rng = m.add(SimpleNamespace(v=np.zeros_like(full.v), f=full.f), bone, POLLEN, at=centre, sgn=sgn)
+            POLLEN_LOADS.append((rng, (full.v @ arc(Z, V(*TUCK['h'][1])).T + centre) * V(sgn, 1, 1)))
     tip, ahead = joints[5], unit(joints[5] - joints[4])
     for splay in (-0.6, 0.6):                       # two claws
         d = unit(ahead + np.cross(Y, ahead) * splay + V(0, -0.35, 0))
@@ -420,53 +490,174 @@ def rounded(edge, mid, start=0.78):
 
 
 FORE = wing_frame(V(0.14, 0.165, 0.06), 12 * RAD, 4 * RAD)
-FORE.length = 0.95
+FORE.length, FORE.wide = 1.2, 1.15
 FORE.lead = rounded(spline((0, 0.2, 0.6, 0.85, 1.0), (0.015, 0.04, 0.06, 0.05, 0.03)), -0.07)
 FORE.trail = rounded(spline((0, 0.15, 0.4, 0.65, 0.85, 1.0), (-0.015, -0.05, -0.20, -0.26, -0.23, -0.16)), -0.07)
-# (u along the span, w across from the leading edge to the trailing one) of each vein, and how thick
+# The veins are not modelled, they are painted (wing_maps, below): a net of named points, each (u along the span,
+# w across from the leading edge to the trailing one), and the veins that run through them with how thick they
+# start and end, in cm. This is a honeybee's: the costa and the radius run into the dark stigma on the leading
+# edge, past it the long marginal cell, under that three submarginal cells in a row, then the big discoidal
+# cells, and the outer fifth of the wing has no veins at all.
+FORE.at = V(20, 476)        # where its root is in the picture, in pixels
+FORE.nodes = {
+    'c0': (0.0, 0.06), 'c1': (0.30, 0.05), 'st': (0.60, 0.05), 'st2': (0.665, 0.045),       # costa, stigma
+    'r0': (0.0, 0.24), 'r1': (0.25, 0.15), 'r2': (0.43, 0.11),                              # radius
+    'm0': (0.0, 0.48), 'm1': (0.20, 0.44), 'x': (0.335, 0.455), 'mb': (0.36, 0.45),         # media and cubitus, as one
+    'rs': (0.405, 0.27), 'f': (0.50, 0.30), 'k': (0.555, 0.165),                            # up the basal vein, the fork, Rs's knee
+    's1': (0.63, 0.15), 's2': (0.70, 0.15), 's3': (0.83, 0.135), 'ap': (0.925, 0.05),       # along Rs to the tip of the marginal cell
+    'n1': (0.60, 0.385), 'n2': (0.70, 0.41), 'n3': (0.80, 0.455), 'n4': (0.89, 0.50),       # along the media
+    'u1': (0.46, 0.62), 'u2': (0.58, 0.70), 'u3': (0.70, 0.72), 'u4': (0.79, 0.80),         # along the cubitus
+    'a0': (0.0, 0.74), 'a1': (0.20, 0.81), 'a2': (0.33, 0.83), 'a3': (0.46, 0.875), 'a4': (0.56, 0.875), 'a5': (0.62, 0.98),
+}
 FORE.veins = [
-    ([(0, 0.05), (0.3, 0.03), (0.6, 0.02), (0.8, 0.03)], 0.0075),               # costa
-    ([(0.6, 0.02), (0.68, 0.05), (0.72, 0.03)], 0.012),                          # stigma
-    ([(0, 0.35), (0.3, 0.18), (0.55, 0.13), (0.82, 0.12), (0.93, 0.05)], 0.0045),   # radial
-    ([(0, 0.55), (0.35, 0.42), (0.6, 0.40), (0.82, 0.44)], 0.0045),              # medial
-    ([(0.35, 0.42), (0.5, 0.68), (0.76, 0.72)], 0.004),                          # cubital
-    ([(0, 0.75), (0.3, 0.86), (0.46, 0.97)], 0.004),                             # anal
-    ([(0.55, 0.13), (0.6, 0.40)], 0.0035), ([(0.7, 0.12), (0.72, 0.42)], 0.0035), ([(0.82, 0.12), (0.82, 0.44)], 0.0035),
-    ([(0.6, 0.40), (0.62, 0.70)], 0.0035), ([(0.76, 0.72), (0.82, 0.44)], 0.0035), ([(0.35, 0.42), (0.3, 0.86)], 0.0035),
+    (('c0', 'c1', 'st'), 0.016, 0.013), (('r0', 'r1', 'r2', 'st'), 0.012, 0.011),
+    (('st', 'st2'), 0.025, 0.02), (('st2', 'ap'), 0.007, 0.005),
+    (('m0', 'm1', 'x', 'mb'), 0.011, 0.009), (('mb', 'rs', 'r2'), 0.008, 0.008), (('rs', 'f'), 0.007, 0.007),
+    (('f', 'k', 's1', 's2', 's3', 'ap'), 0.007, 0.005), (('f', 'n1', 'n2', 'n3', 'n4'), 0.007, 0.0025),
+    (('s1', 'n1'), 0.005, 0.005), (('s2', 'n2'), 0.005, 0.005), (('s3', 'n3'), 0.005, 0.005),
+    (('mb', 'u1', 'u2', 'u3', 'u4'), 0.008, 0.0025), (('n1', 'u2'), 0.006, 0.006), (('n2', 'u3'), 0.005, 0.005),
+    (('a0', 'a1', 'a2', 'a3', 'a4', 'a5'), 0.009, 0.004), (('x', 'a2'), 0.006, 0.006), (('u2', 'a4'), 0.006, 0.005),
 ]
 HIND = wing_frame(V(0.13, 0.15, -0.04), 22 * RAD, 2 * RAD)
-HIND.length = 0.64
+HIND.length, HIND.wide = 0.82, 1.15
 HIND.lead = rounded(spline((0, 0.5, 0.9, 1.0), (0.01, 0.03, 0.02, 0.0)), -0.06)
 HIND.trail = rounded(spline((0, 0.2, 0.45, 0.7, 0.9, 1.0), (-0.01, -0.10, -0.17, -0.16, -0.12, -0.09)), -0.06)
+HIND.at = V(20, 180)
+HIND.nodes = {
+    'c0': (0.0, 0.10), 'c1': (0.40, 0.06), 'j': (0.50, 0.06), 'c2': (0.68, 0.06), 'c3': (0.84, 0.10),
+    'm0': (0.0, 0.48), 'm1': (0.28, 0.42), 'x': (0.34, 0.425), 'mb': (0.42, 0.43),
+    'n1': (0.56, 0.36), 'n2': (0.74, 0.40), 'u1': (0.50, 0.63), 'u2': (0.62, 0.74),
+    'a0': (0.0, 0.76), 'a1': (0.24, 0.82), 'a2': (0.36, 0.96),
+}
 HIND.veins = [
-    ([(0, 0.08), (0.4, 0.04), (0.75, 0.05)], 0.006),
-    ([(0, 0.4), (0.4, 0.3), (0.7, 0.35)], 0.004), ([(0, 0.7), (0.3, 0.75), (0.5, 0.95)], 0.004), ([(0.4, 0.3), (0.42, 0.6)], 0.0035),
+    (('c0', 'c1', 'j', 'c2', 'c3'), 0.013, 0.005), (('m0', 'm1', 'x', 'mb'), 0.010, 0.008),
+    (('mb', 'n1', 'n2'), 0.007, 0.0025), (('mb', 'u1', 'u2'), 0.007, 0.0025), (('j', 'n1'), 0.005, 0.005),
+    (('a0', 'a1', 'a2'), 0.008, 0.004), (('x', 'a1'), 0.005, 0.005),
 ]
+
+
+def wing_xy(w, u, across):
+    """a point of the blade in its own plane, in cm: along the span from the root, and across (ahead is up)"""
+    u = np.asarray(u, float)
+    lead, trail = w.lead(u), w.trail(u)
+    return np.stack([u * w.length, (lead + (trail - lead) * np.asarray(across, float)) * w.wide], axis=-1)
 
 
 def wing_point(w, u, across):
-    lead, trail = w.lead(u), w.trail(u)
-    v = lead + (trail - lead) * np.asarray(across, float)
-    return w.root + np.outer(u * w.length, w.span) + np.outer(v, w.chord)
+    xy = wing_xy(w, u, across)
+    return w.root + np.outer(xy[:, 0], w.span) + np.outer(xy[:, 1], w.chord)
+
+
+# ---- the wings' picture ------------------------------------------------------------------------------------------------------
+# Three maps of both blades laid flat, the fore wing above the hind one, at PX pixels to the cm:
+#   bee-wing.png     the colour: a film stained amber at the root and along the veins, the veins brown
+#   bee-wing-n.png   the relief as a normal map: veins stand up, the film climbs to them, wrinkles along the span
+#   bee-wing-m.png   R how clear it is (no light through a vein), G how rough, and how thick the film is where it
+#                    shimmers, in soft patches
+# Nothing is drawn by hand: the veins are the nets above, each point nudged a little by the seed, so SEED is
+# another bee's wings.
+TEX_W, TEX_H, PX, SEED = 1024, 576, 820.0, 28
+
+
+def wing_segments(w, rng):
+    """the veins of one blade as straight bits: (from, to, radius at either end), in the blade's plane, cm"""
+    at = {}
+    for name, (u, across) in w.nodes.items():
+        u = float(np.clip(u + rng.normal(0, 0.006), 0, 0.995)) if u > 0 else 0.0
+        at[name] = wing_xy(w, u, float(np.clip(across + rng.normal(0, 0.008), 0, 1)))
+    lines = [(through(np.array([at[n] for n in names]), 6 * (len(names) - 1) + 1), r0 * 0.55, r1 * 0.55) for names, r0, r1 in w.veins]
+    # and the edge itself: a stout leading edge, a hair of a trailing one, and round the tip between them
+    u = np.sin(np.linspace(0, 1, 60) * math.pi / 2) * 0.997
+    lines += [(wing_xy(w, u, 0.0), 0.005, 0.0025), (wing_xy(w, u, 1.0), 0.002, 0.002),
+              (wing_xy(w, np.full(9, 0.997), np.linspace(0, 1, 9)), 0.0025, 0.002)]
+    segs = []
+    for p, r0, r1 in lines:
+        r = np.linspace(r0, r1, len(p))
+        segs += [(p[i], p[i + 1], r[i], r[i + 1]) for i in range(len(p) - 1)]
+    return segs
+
+
+def smooth_noise(rng, sx, sy):
+    """noise blurred sx pixels along the span and sy across it, of unit spread"""
+    f = np.fft.rfft2(rng.standard_normal((TEX_H, TEX_W)))
+    fy, fx = np.fft.fftfreq(TEX_H)[:, None], np.fft.rfftfreq(TEX_W)[None, :]
+    n = np.fft.irfft2(f * np.exp(-2 * math.pi ** 2 * ((fx * sx) ** 2 + (fy * sy) ** 2)), s=(TEX_H, TEX_W))
+    return n / n.std()
+
+
+def wing_maps():
+    rng = np.random.default_rng(SEED)
+    off = np.full((TEX_H, TEX_W), 0.08)             # how far outside the nearest vein, cm
+    ridge = np.zeros((TEX_H, TEX_W))                # the veins' own roundness
+    stout = np.full((TEX_H, TEX_W), 0.004)          # the radius of the nearest vein
+    for w in (FORE, HIND):
+        for a, b, ra, rb in wing_segments(w, rng):
+            pad = max(ra, rb) + 0.07
+            x0, y0 = np.clip(np.floor((np.minimum(a, b) - pad) * PX + w.at).astype(int), 0, (TEX_W, TEX_H))
+            x1, y1 = np.clip(np.ceil((np.maximum(a, b) + pad) * PX + w.at).astype(int), 0, (TEX_W, TEX_H))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            px, py = np.meshgrid((np.arange(x0, x1) + 0.5 - w.at[0]) / PX, (np.arange(y0, y1) + 0.5 - w.at[1]) / PX)
+            ab = b - a
+            t = np.clip(((px - a[0]) * ab[0] + (py - a[1]) * ab[1]) / (ab @ ab + 1e-12), 0, 1)
+            d = np.hypot(px - a[0] - t * ab[0], py - a[1] - t * ab[1])
+            r = ra + (rb - ra) * t
+            here = (slice(y0, y1), slice(x0, x1))
+            closer = d - r < off[here]
+            off[here] = np.where(closer, d - r, off[here])
+            stout[here] = np.where(closer, r, stout[here])
+            ridge[here] = np.maximum(ridge[here], np.sqrt(np.clip(1 - (d / r) ** 2, 0, 1)) * np.sqrt(r / 0.009))
+
+    vein = np.clip(0.5 - off * PX, 0, 1)[..., None]                 # 1 on a vein, a pixel of soft edge
+    near = np.exp(-np.clip(off, 0, 1) / 0.018)                      # 1 beside a vein, gone a fifth of a mm out
+    yy, xx = np.mgrid[0:TEX_H, 0:TEX_W]
+    along = np.where(yy >= 220, (xx - FORE.at[0]) / (PX * FORE.length), (xx - HIND.at[0]) / (PX * HIND.length))
+    root = np.exp(-np.clip(along, 0, 1) / 0.14)
+    cloud = np.clip(0.5 + 0.25 * smooth_noise(rng, 34, 14), 0, 1)
+    wrinkle, speck = smooth_noise(rng, 16, 2.2), smooth_noise(rng, 1.1, 1.1)
+
+    film = lin('#fffaf0') + (lin('#d99a45') - lin('#fffaf0')) * np.clip(root * 0.85 + near * 0.12, 0, 1)[..., None]
+    film = film * (1 - 0.12 * np.clip((along - 0.75) / 0.25, 0, 1))[..., None]        # a little smoke at the tip
+    brown = lin('#6a4320') + (lin('#2a180b') - lin('#6a4320')) * np.clip((stout - 0.002) / 0.006, 0, 1)[..., None]
+    colour = (film * (1 - vein) + brown * vein) ** (1 / 2.2)
+
+    height = ridge * 3.5 + near * 1.4 + wrinkle * 0.22 + np.clip(speck - 1.3, 0, 3) * 0.2      # in pixels
+    gy, gx = np.gradient(height)
+    normal = np.stack([-gx, gy, np.ones_like(gx)], axis=-1)       # glTF's v runs down the picture, hence +gy
+    normal = normal / np.linalg.norm(normal, axis=-1, keepdims=True) * 0.5 + 0.5
+
+    clear = (1 - vein[..., 0]) * (0.99 - 0.25 * root - 0.03 * cloud)
+    rough = 0.55 * vein[..., 0] + (1 - vein[..., 0]) * (0.06 + 0.16 * cloud)
+    for name, rgb, data in (('bee-wing.png', colour, False), ('bee-wing-n.png', normal, True),
+                            ('bee-wing-m.png', np.stack([clear, rough, ridge], axis=-1), True)):
+        img = bpy.data.images.new(name, TEX_W, TEX_H, alpha=False)
+        if data:
+            img.colorspace_settings.name = 'Non-Color'
+        img.pixels.foreach_set(np.concatenate([np.clip(rgb, 0, 1), np.ones((TEX_H, TEX_W, 1))], axis=-1).astype(np.float32).ravel())
+        img.filepath_raw = os.path.join(os.path.dirname(OUT), name)
+        img.file_format = 'PNG'
+        img.save()
+        print('wrote', name, f'{os.path.getsize(img.filepath_raw) / 1024:.0f} kB')
 
 
 def wing(m, rig, w, name, sgn):
     bone = rig.bone(name, w.root * V(sgn, 1, 1), 'root')
-    nu, nv = 20, 7
+    nu, nv = 28, 9
     u = np.sin(np.linspace(0, 1, nu) * math.pi / 2) * 0.997           # closer together at the tip
     v = np.concatenate([wing_point(w, u, j / (nv - 1)) for j in range(nv)])         # index j * nu + i
     f = [(j * nu + i, j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i) for j in range(nv - 1) for i in range(nu - 1)]
-    m.add(SimpleNamespace(v=v, f=f), bone, MEMBRANE, mat=WING, sgn=sgn)
-    for points, r in w.veins:
-        p = through(np.array(points, float), 9 if len(points) > 2 else 4)
-        m.add(loft(wing_point(w, np.clip(p[:, 0], 0, 0.997), p[:, 1]), r, r * 0.55, sides=5, up=w.normal), bone, VEIN, sgn=sgn)
+    # only the film: the veins, its colour and its relief are in the picture, which it wears by these coordinates
+    uv = np.concatenate([(w.at + wing_xy(w, u, j / (nv - 1)) * PX) / V(TEX_W, TEX_H) for j in range(nv)])
+    m.add(SimpleNamespace(v=v, f=f), bone, MEMBRANE, mat=WING, uv=uv, sgn=sgn)
 
 
 def wing_turns(sgn, kind):
     side = 'l' if sgn > 0 else 'r'
     if kind in ('up', 'down'):
-        # both blades about the forewing's root: they are hooked together in flight
-        r = about(rot(Z, (65 if kind == 'up' else -50) * RAD), FORE.root)
+        # both blades about the forewing's root: they are hooked together in flight. The stroke is not straight up
+        # and down: the top of it is up and back over the abdomen, the bottom down and a little ahead
+        r = rot(X, -30 * RAD) @ rot(Z, 70 * RAD) if kind == 'up' else rot(X, 15 * RAD) @ rot(Z, -45 * RAD)
+        r = about(r, FORE.root)
         fore = hind = r
     else:
         # folded: swept straight back over the abdomen, the hind blade under the fore one, tipped up a little to clear it
@@ -474,7 +665,7 @@ def wing_turns(sgn, kind):
             r = rot(Y, yaw * RAD)
             r = rot(r @ w.span, roll * RAD) @ r
             return about(rot(X, pitch * RAD) @ r, w.root)
-        fore, hind = fold(FORE, 76, 0, 2), fold(HIND, 62, 0, 1.5)
+        fore, hind = fold(FORE, 76, 0, 8), fold(HIND, 62, 0, 7)
         if sgn > 0:             # the two pairs cross over the back: the left one lies on top
             fore[1, 3] += 0.012
             hind[1, 3] += 0.012
@@ -510,6 +701,10 @@ def build():
         for sgn in (1, -1):
             tuck.update(leg_turns(key, sgn, 'tuck'))
     target('legs_tuck', tuck)
+    loaded = m.v.copy()
+    for rng, full in POLLEN_LOADS:
+        loaded[rng] = full
+    targets['pollen'] = loaded
 
     for sgn, side in ((1, 'l'), (-1, 'r')):
         for kind in ('up', 'down', 'fold'):
@@ -520,7 +715,8 @@ def build():
         targets[f'wing_{side}_twist'] = m.v + np.outer(np.where(mine, -0.55 * across, 0), FORE.normal * V(sgn, 1, 1))
 
     plates = [f'abd_{k}' for k in range(6)]
-    target('abdomen_down', {p: rot(X, (-16 if k == 0 else -10) * RAD) for k, p in enumerate(plates)})
+    # down is mostly a hinge at the waist, as it hangs in flight, and a little curl along it
+    target('abdomen_down', {p: rot(X, (-34 if k == 0 else -3) * RAD) for k, p in enumerate(plates)})
     target('abdomen_up', {p: rot(X, (10 if k == 0 else 6) * RAD) for k, p in enumerate(plates)})
     target('abdomen_left', {p: rot(Y, -7 * RAD) for p in plates})
     target('abdomen_right', {p: rot(Y, 7 * RAD) for p in plates})
@@ -538,7 +734,7 @@ def build():
     target('head_tilt_r', {'head': rot(Z, 25 * RAD)})
     up = HEAD_TURN @ Y
     scape = HEAD_TURN @ ANT_SCAPE
-    whip = HEAD_TURN @ V(0.20, -0.11, 0.21)
+    whip = HEAD_TURN @ ANT_WHIP
     for sgn, side in ((1, 'l'), (-1, 'r')):
         def antenna(name, a, b, about_up=0.0):
             target(f'antenna_{side}_{name}', {
@@ -571,6 +767,15 @@ def assemble(m, targets):
     me.polygons.foreach_set('use_smooth', [True] * len(me.polygons))
     fur = me.attributes.new('_FUR', 'FLOAT', 'POINT')
     fur.data.foreach_set('value', m.fur)
+    furcol = me.attributes.new('_FURCOL', 'FLOAT_VECTOR', 'POINT')
+    furcol.data.foreach_set('vector', m.furcol.ravel())
+    comb = me.attributes.new('_COMB', 'FLOAT_VECTOR', 'POINT')
+    comb.data.foreach_set('vector', m.comb.ravel())
+    soft = me.attributes.new('_SOFT', 'FLOAT', 'POINT')
+    soft.data.foreach_set('value', m.soft)
+    corner = np.zeros(len(me.loops), dtype=np.int32)
+    me.loops.foreach_get('vertex_index', corner)
+    me.uv_layers.new(name='UVMap').data.foreach_set('uv', m.uv[corner].ravel())
     col = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
     col.data.foreach_set('color', np.concatenate([m.col, np.ones((len(m.col), 1))], axis=1).ravel())
     me.color_attributes.active_color = col
@@ -593,7 +798,7 @@ def export(ob):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=OUT, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
-        export_texcoords=False, export_normals=True, export_tangents=False, export_materials='EXPORT',
+        export_texcoords=True, export_normals=True, export_tangents=False, export_materials='EXPORT',
         export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_active_vertex_color_when_no_material=True,
         export_attributes=True, export_cameras=False, export_lights=False, export_extras=False,
         export_morph=True, export_morph_normal=True, export_morph_tangent=False, export_try_sparse_sk=True,
@@ -606,7 +811,7 @@ def export(ob):
 
 def slim(path):
     """The exporter writes a target's positions sparse (only the vertices it moves) but its normals in full, and
-    46 targets of mostly nothing are most of the file. Rewrite the normals sparse too."""
+    47 targets of mostly nothing are most of the file. Rewrite the normals sparse too."""
     data = open(path, 'rb').read()
     n = struct.unpack('<I', data[12:16])[0]
     gltf, old = json.loads(data[20:20 + n]), data[20 + n + 8:]
@@ -659,11 +864,12 @@ VIEWS = {
     'face': (V(0.5, 0.1, 1.9), V(0, -0.05, 0.3), 70),
     'behind': (V(-2.2, 1.3, -3.0), V(0, -0.05, -0.2), 50),
     # the two reference photographs: from its right and a little ahead, nose up; from its left and a little ahead
-    'ref1': (V(-3.5, -0.2, 1.6), V(0, -0.1, -0.25), 50, 42),
+    'ref1': (V(-3.5, -0.2, 1.6), V(0, -0.2, -0.3), 50, -14),
     'ref2': (V(3.4, 0.35, 1.9), V(0, -0.1, -0.25), 50, -8),
+    'ref3': (V(2.5, 0.7, 2.3), V(0, -0.05, -0.15), 62),         # and standing, from ahead on its left, close
 }
 POSES = {
-    'fly': dict(legs_tuck=1, wing_l_up=1, wing_r_up=1, abdomen_down=0.35, head_down=0.2),
+    'fly': dict(legs_tuck=1, wing_l_up=1, wing_r_up=1, abdomen_down=0.8, head_down=0.2, antenna_l_up=0.8, antenna_r_up=0.8),
     'stroke': dict(legs_tuck=1, wing_l_down=1, wing_r_down=1, wing_l_twist=1, wing_r_twist=1),
     'fold': dict(wing_l_fold=1, wing_r_fold=1),
     'walk': dict(wing_l_fold=1, wing_r_fold=1, leg_fl_fwd=1, leg_mr_fwd=1, leg_hl_fwd=1, leg_fr_back=1, leg_ml_back=1,
@@ -713,13 +919,20 @@ def shoot(cam, name, view):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    wing_maps()
     m, targets = build()
     ob = assemble(m, targets)
     lo, hi = m.v.min(axis=0), m.v.max(axis=0)
     tris = sum(len(f) - 2 for f in m.f)
     print(f'{len(m.v)} vertices, {tris} triangles, {len(targets)} targets')
     print('bounds (x, y, z):', np.round(lo, 3), np.round(hi, 3))
+    export(ob)
     if RENDER:
+        # the renders have no hair: paint its colour on the shell, so the tones can be held against a photograph
+        k = np.clip(m.fur * 1.5, 0, 1)[:, None] * 0.85
+        tone = m.col * (1 - k) + m.furcol * k
+        ob.data.color_attributes['Col'].data.foreach_set('color', np.concatenate([tone, np.ones((len(tone), 1))], axis=1).ravel())
+        ob.data.update()
         cam = setup_render()
         keys = ob.data.shape_keys.key_blocks
         for view in () if REF else ('side', 'front', 'above', 'quarter', 'face'):
@@ -727,7 +940,7 @@ def main():
         for pose, weights in POSES.items():
             for name, w in weights.items():
                 keys[name].value = w
-            views = {'fly': ('quarter', 'front', 'ref1', 'ref2'), 'stroke': ('front',), 'fold': ('above', 'side', 'behind'),
+            views = {'fly': ('quarter', 'front', 'ref1', 'ref2'), 'stroke': ('front',), 'fold': ('above', 'side', 'behind', 'ref3'),
                      'walk': ('above', 'quarter'), 'sting': ('side',), 'feed': ('side',), 'look': ('face',)}[pose]
             for view in views:
                 if REF and not view.startswith('ref'):
@@ -735,7 +948,6 @@ def main():
                 shoot(cam, f'bee-{pose}-{view}', view)
             for name in weights:
                 keys[name].value = 0
-    export(ob)
 
 
 main()
