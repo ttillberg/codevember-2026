@@ -543,66 +543,63 @@ void main() {
   thin = 0.6 * step(0.5, vModel.x) * (1.0 - vData.w);
   #elif defined(BOUGH)
   if (dh >= vFar) discard;
-  // mid/far conifer bough: broken into irregular bottle-brush needle tufts on crooked side-shoots with
-  // genuine sky gaps between clusters and spiky UV-space needle bristles along every tuft edge (no flat
-  // palm-leaf slab and no screen-space TV-static stipple). Pixel-footprint filtering keeps far crowns soft.
+  // mid/far conifer bough: asymmetric alternating bottle-brush side-shoots with crisp UV-space needle
+  // bristles and natural sky gaps (left & right sides use independent seeds + staggered shoot spacing so
+  // boughs seen from directly underneath never look like a mirror-symmetric Rorschach blot).
   float u = vUv.x, a = vUv.y, aa = abs(a);
   float px = length(fwidth(vUv));
-  float detail = 1.0 - smoothstep(0.008, 0.045, px); // crisp individual needle tufts mid-range, softer far off
+  float detail = 1.0 - smoothstep(0.008, 0.055, px);
 
-  // irregular organic outline tapering toward tip and base
-  float env = 0.48 * pow(sin(3.14159 * pow(clamp(u, 0.0, 1.0), 0.78)), 0.58);
-  env *= 0.62 + 0.55 * n21(vec2(u * 6.5, seed)) + 0.22 * n21(vec2(u * 16.0, seed + 4.3));
+  // smooth asymmetry across the bough (signed a everywhere except radial taper) so left & right never mirror
+  vec2 asymUv = vec2(u, a);
+  float sideBlend = smoothstep(-0.04, 0.04, a);
+  float envL = 0.64 + 0.44 * n21(vec2(u * 5.8, seed + 19.3)) + 0.22 * n21(vec2(u * 14.0, seed + 41.7));
+  float envR = 0.64 + 0.44 * n21(vec2(u * 5.8, seed + 3.1))  + 0.22 * n21(vec2(u * 14.0, seed + 8.9));
+  float env = 0.47 * pow(sin(3.14159 * pow(clamp(u, 0.0, 1.0), 0.78)), 0.58) * mix(envL, envR, sideBlend);
   float e = aa / max(env, 1e-3); // 0 along spine .. 1 at outer tip
-  if (e > 1.08) discard;
+  if (e > 1.06) discard;
 
-  // crooked woody central stem (peeking out between gaps)
-  float spineOff = (n21(vec2(u * 5.0, seed + 2.0)) - 0.5) * 0.055;
-  float stemW = mix(0.022, 0.004, u);
+  // crooked woody central stem peeking through between needle shoots
+  float spineOff = (n21(vec2(u * 4.8, seed + 2.0)) - 0.5) * 0.06;
+  float stemW = mix(0.020, 0.004, u);
   float isWood = 1.0 - smoothstep(stemW * 0.4, stemW + px, abs(a - spineOff));
 
-  // angled irregular side-shoot clusters (angled ~40° forward along +u, warped so they never read as a rigid palm comb)
+  // alternating angled side-shoots (~42 deg forward along +u), staggered between left & right sides
   float sideSign = a >= 0.0 ? 1.0 : -1.0;
-  vec2 shootP = vec2(u - aa * 0.62, aa);
-  vec2 warp = (vec2(n21(shootP * 8.0 + seed), n21(shootP * 8.0 + seed + 13.7)) - 0.5) * 0.14;
-  vec2 sp = shootP + warp;
+  float uAng = u - aa * 0.68 + (a >= 0.0 ? 0.0 : 0.055);
+  vec2 warp = (vec2(n21(asymUv * 9.0 + seed), n21(asymUv * 9.0 + seed + 17.3)) - 0.5) * 0.09;
+  vec2 sp = vec2(uAng, a) + warp;
 
-  // irregular clumps of sub-branches with real open gaps between them
-  float clumps = n21(vec2(sp.x * 13.0, sp.y * 5.5) + seed * 1.3) * 0.58
-               + n21(vec2(sp.x * 27.0, sp.y * 14.0) + seed * 2.1) * 0.42;
-  // directional fine needle bristles fanning forward-outward from each shoot
-  vec2 np = vec2(sp.x * 32.0 - sp.y * 18.0, sp.x * 14.0 + sp.y * 85.0);
-  float bristles = n21(np + seed) * 0.55 + n21(np * 2.1 + seed * 3.7) * 0.45;
+  // discrete alternating shoot ribs + natural organic clumping (using signed sp.y so zero mirror symmetry!)
+  float shootWave = 0.5 + 0.5 * sin(sp.x * 46.0 + n21(sp * 11.0 + seed) * 2.4);
+  float shootMask = mix(0.45, 1.0, pow(shootWave, 0.75)) * (0.62 + 0.52 * n21(sp * vec2(16.0, 11.0) + seed * 1.7));
+  // fine spiky conifer needles fanning outward/forward from every side-shoot
+  vec2 np = vec2((u - aa * 0.45) * 58.0, a * 115.0 + u * 24.0 * sideSign);
+  float bristles = n21(np + seed * 1.3) * 0.54 + n21(np * 2.25 + seed * 3.1) * 0.46;
   float fineNeedles = mix(0.5, bristles, detail);
 
-  // combine envelope, shoot clumps, and spiky needle tips so holes open naturally between clusters
-  float density = (1.0 - smoothstep(0.18, 1.02, e)) * 0.65
-                + clumps * 0.55
-                + (fineNeedles - 0.5) * 0.42;
-  // denser near the woody spine, airy and feathery toward outer shoots & tips
-  float thresh = mix(0.46, 0.72, smoothstep(0.05, 0.85, e));
-  // far away, soften the cutout slightly so sub-pixel needle tips don't sparkle
+  // crisp feathery needle silhouette: dense along spine & shoots, spiky needle-bristle fringe at edges
+  float core = (1.0 - smoothstep(0.10, 0.98, e)) * 0.56;
+  float density = core + shootMask * 0.46 + (fineNeedles - 0.5) * 0.58;
+  float thresh = mix(0.48, 0.74, smoothstep(0.05, 0.88, e));
   float cut = density - thresh;
   if (cut < 0.0 && isWood < 0.5) discard;
 
-  // internal 3D tuft shading: deep shadow inside the bough core & cluster undersides, brighter fresh tips
-  float tuftLight = smoothstep(0.0, 0.35, cut) * 0.35 + fineNeedles * 0.35 + smoothstep(0.35, 0.95, e) * 0.3;
-  vec3 deepPine = vec3(0.015, 0.036, 0.014);
-  vec3 freshTip = vec3(0.068, 0.13, 0.038);
+  // natural deep spruce shading (no flat chartreuse interior blobs)
+  float tuftLight = fineNeedles * 0.55 + smoothstep(0.0, 0.28, cut) * 0.2 + smoothstep(0.35, 0.95, e) * 0.25;
+  vec3 deepPine = vec3(0.016, 0.036, 0.014);
+  vec3 freshTip = vec3(0.052, 0.105, 0.030);
   vec3 needleCol = mix(deepPine, freshTip, clamp(tuftLight, 0.0, 1.0));
-  // subtle hint of warm autumn shoot tips (matching boughModel's outer gold softly)
-  float autumn = smoothstep(0.68, 0.92, n21(sp * 9.0 + seed + 7.1)) * smoothstep(0.4, 0.95, e) * 0.28;
-  needleCol = mix(needleCol, vec3(0.34, 0.25, 0.06), autumn);
-  // dark woody twig spine peeking through gaps
-  vec3 woodCol = vec3(0.09, 0.06, 0.038);
-  col = mix(needleCol, woodCol, isWood * (1.0 - smoothstep(0.05, 0.22, cut)));
-  // dead lower boughs weathered grey-brown
+  // subtle autumn golden outer tips (asymmetric per side)
+  float autumn = smoothstep(0.70, 0.93, n21(sp * 10.0 + seed + 7.1)) * smoothstep(0.42, 0.95, e) * 0.26;
+  needleCol = mix(needleCol, vec3(0.32, 0.23, 0.055), autumn);
+  vec3 woodCol = vec3(0.085, 0.058, 0.036);
+  col = mix(needleCol, woodCol, isWood * (1.0 - smoothstep(0.04, 0.18, cut)));
   col = mix(col, vec3(0.08, 0.072, 0.064), vData.w * 0.85);
-  // backlight comes through outer needle bristles and thin cluster margins
-  thin = (1.0 - isWood) * (1.0 - vData.w) * (0.2 + 0.55 * (1.0 - smoothstep(0.0, 0.28, cut))) * (0.35 + 0.65 * smoothstep(0.2, 0.9, e));
-  // break up flat-card normal slightly per needle cluster so light models rounded conifer tufts
-  float nx = (n21(sp * 22.0 + seed + 1.1) - 0.5) * 0.65 * detail;
-  float nz = (n21(sp * 22.0 + seed + 5.7) - 0.5) * 0.65 * detail;
+  // backlight comes softly through outer needle tips
+  thin = (1.0 - isWood) * (1.0 - vData.w) * (0.14 + 0.44 * (1.0 - smoothstep(0.0, 0.22, cut))) * (0.3 + 0.7 * smoothstep(0.25, 0.92, e));
+  float nx = (n21(sp * 26.0 + seed + 1.1) - 0.5) * 0.65 * detail;
+  float nz = (n21(sp * 26.0 + seed + 5.7) - 0.5) * 0.65 * detail;
   vec3 Ntuft = normalize(vNormal + vec3(nx, 0.25 * sideSign * (fineNeedles - 0.5), nz));
   #else
   // birch branch & foliage sprays: part 0 is the dark slender woody limb attached to the trunk;
