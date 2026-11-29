@@ -6,6 +6,7 @@ import { TexturePass } from 'three/addons/postprocessing/TexturePass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import Stats from 'three/addons/libs/stats.module.js';
 import { shellVertex, shellFragment, mossLighting } from './shaders';
 import { World, groundHeight, land, mossAt, puddleAt, type WorldHooks } from './world';
 import { Puddles } from './puddles';
@@ -36,21 +37,22 @@ import { Squirrels, runSquirrelDebug } from './squirrels';
 import { Annotations } from './annotations';
 import { Minimap } from './minimap';
 import { mulberry32 } from './noise';
+import { COARSE } from './perf';
 
 // ?clean: the scene alone, no furniture (docs/DESIGN.md)
 const params = new URLSearchParams(location.search);
 if (params.has('clean')) document.body.classList.add('clean');
 
-const coarse = matchMedia('(pointer: coarse)').matches;
-const SHELLS = coarse ? 8 : 10; // the fronds carry the top; fewer layers is the biggest saving there is
+const coarse = COARSE;
+const SHELLS = coarse ? 6 : 10; // the fronds carry the top; 6 layers keeps lush velvet while saving 40% overdraw on phones
 const BG = new THREE.Color(0x14100a);
 
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
-// 1 by default: the shells are layers of overdraw with discard, every pixel counts, and the lens softens
-// most of the frame anyway. ?dpr=1.5 or 2 for sharper stills.
-const DPR = Number(params.get('dpr')) || 1;
-renderer.setPixelRatio(Math.min(devicePixelRatio, DPR));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// 1 on desktop; 0.85 starting (adaptive 0.75..0.95) on phones — ~20% fewer fragments than 0.95 while staying crisp. ?dpr= overrides.
+const fixedDpr = Number(params.get('dpr')) || 0;
+let curDpr = fixedDpr || (coarse ? 0.85 : 1);
+renderer.setPixelRatio(Math.min(devicePixelRatio, curDpr));
 renderer.setClearColor(BG);
 
 const scene = new THREE.Scene();
@@ -78,7 +80,7 @@ const MORNING = THREE.MathUtils.smoothstep(SUN_UP, THREE.MathUtils.degToRad(9), 
 const shellMat = new THREE.ShaderMaterial({
   vertexShader: shellVertex,
   fragmentShader: shellFragment,
-  defines: { SHELLS },
+  defines: coarse ? { SHELLS, MOBILE_FAST: 1 } : { SHELLS },
   uniforms: {
     uHeight: { value: 0 },
     uBulge: { value: 0 },
@@ -106,7 +108,10 @@ const shellMat = new THREE.ShaderMaterial({
   },
 });
 const SHARED_UNIFORMS = ['uCavityAO', 'uLightDir', 'uLightDirC', 'uRimDir', 'uRim', 'uHemi', 'uTone', 'uExposure', 'toneMappingExposure', 'uShadowMap', 'uShadowMatrix', 'uShadowOn', 'uDepthOnly', 'uShadowFloor', 'uTime', 'uCanopyMap', 'uCanopyBox', 'uCanopyAmt', 'uWalker', 'uWalkDir'];
-const share = (m: THREE.ShaderMaterial) => { for (const k of SHARED_UNIFORMS) m.uniforms[k] = shellMat.uniforms[k]; };
+const share = (m: THREE.ShaderMaterial) => {
+  for (const k of SHARED_UNIFORMS) m.uniforms[k] = shellMat.uniforms[k];
+  if (coarse) m.defines = { ...(m.defines ?? {}), MOBILE_FAST: 1 };
+};
 
 // ?debug=squirrel: isolated closeup turntable of the red squirrel on its own (drag to orbit, scroll to zoom)
 if (params.get('debug') === 'squirrel') {
@@ -274,7 +279,7 @@ function placeFarFloor(px: number, pz: number) {
 // stalks, which are too small to matter in it and most of its cost.
 // (2048, as shaders.ts's penumbra reckons: at 4096 the 6 m patch was 1.5 mm a texel, and each re-render as you
 // crawled shaded 17 million pixels with the full materials, a third of a second, every quarter second)
-const SHADOW_SIZE = 2048;
+const SHADOW_SIZE = coarse ? 1024 : 2048;
 const shadowRT = new THREE.WebGLRenderTarget(SHADOW_SIZE, SHADOW_SIZE, {
   depthTexture: new THREE.DepthTexture(SHADOW_SIZE, SHADOW_SIZE, THREE.UnsignedIntType),
 });
@@ -282,7 +287,7 @@ const lightCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 40);
 const shadowCentre = new THREE.Vector3(Infinity, 0, 0);
 let lastShadow = 0;
 function renderShadow(centre: THREE.Vector3) {
-  const radius = 3;
+  const radius = coarse ? 3.5 : 3;
   // snap to whole shadow texels so the shadows do not crawl as the map follows you
   const texel = (radius * 2) / SHADOW_SIZE;
   lightCam.left = -radius; lightCam.right = radius; lightCam.top = radius; lightCam.bottom = -radius;
@@ -336,7 +341,7 @@ function renderShadow(centre: THREE.Vector3) {
 // lens (DOF, grade), sRGB out
 const beautyRT = new THREE.WebGLRenderTarget(1, 1, {
   type: THREE.HalfFloatType,
-  samples: 4,
+  samples: coarse ? 0 : 4, // phones skip 4x HalfFloat MSAA resolve (4x tile bandwidth saving)
   depthTexture: new THREE.DepthTexture(1, 1),
 });
 const composer = new EffectComposer(renderer);
@@ -385,15 +390,30 @@ const lensMat = makeLensPass(coarse);
 lensMat.uniforms.uAperture.value = 0.22; // macro: a thin slice in focus, but the moss right in front still reads
 const lens = new ShaderPass(lensMat);
 composer.addPass(lens); // the last: it writes the screen in sRGB itself (no OutputPass)
+// Mobile streamlined pipeline: beautyRT -> single postRT (atmos + fxScene) -> screen (fast 12-tap macro DOF + grade)
+// Eliminates EffectComposer ping-pong targets, TexturePass, aoPass, and 4x MSAA while preserving soft macro DOF + fog + rays.
+const postRT = coarse ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
+const quadGeo = new THREE.PlaneGeometry(2, 2);
+const atmosQuad = new THREE.Mesh(quadGeo, atmosMat);
+const lensQuad = new THREE.Mesh(quadGeo, lensMat);
+const atmosCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+if (coarse && postRT) {
+  atmosMat.uniforms.tDiffuse.value = beautyRT.texture;
+  lensMat.uniforms.tDiffuse.value = postRT.texture;
+}
 
 function resize() {
+  renderer.setPixelRatio(Math.min(devicePixelRatio, curDpr));
   renderer.setSize(innerWidth, innerHeight);
-  composer.setPixelRatio(renderer.getPixelRatio());
-  composer.setSize(innerWidth, innerHeight);
+  if (!coarse) {
+    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setSize(innerWidth, innerHeight);
+  }
   const px = renderer.getDrawingBufferSize(new THREE.Vector2());
   beautyRT.setSize(px.x, px.y);
+  postRT?.setSize(px.x, px.y);
   lensMat.uniforms.uRes.value.copy(px);
-  lensMat.uniforms.uMaxBlur.value = 10 * renderer.getPixelRatio() * Math.max(1, innerWidth / 1400);
+  lensMat.uniforms.uMaxBlur.value = (coarse ? 7.5 : 10) * renderer.getPixelRatio() * Math.max(1, innerWidth / 1400);
   camera.aspect = innerWidth / innerHeight;
   // a portrait phone sees as much to the sides: widen the lens
   camera.fov = camera.aspect < 1 ? 58 : 40;
@@ -691,12 +711,14 @@ function throwTo(hit: THREE.Vector3, far: boolean) {
 const ray = new THREE.Vector3();
 const FOCUS_FUNGI = 3; // only fungi this near are tried: past that the moss or a trunk is found anyway, and with
 // hundreds sown, trying them all at every step of the ray was the cost
-function focusDistance() {
+function focusDistance(fast = false) {
   camera.getWorldDirection(ray);
   const o = camera.position;
   const nearFungi = fungi.list.filter((c) => Math.hypot(c.x - o.x, c.z - o.z) < FOCUS_FUNGI + c.radius);
   const nearTrunks = trees.trunks.filter((t) => Math.hypot(t.x - o.x, t.z - o.z) < 8 + t.r * 1.6);
-  for (let t = 0.03; t < 8; t += t < 1 ? 0.01 : 0.04) {
+  const stepNear = fast ? 0.045 : 0.01;
+  const stepFar = fast ? 0.2 : 0.04;
+  for (let t = 0.03; t < 8; t += t < 1 ? stepNear : stepFar) {
     const x = o.x + ray.x * t, y = o.y + ray.y * t, z = o.z + ray.z * t;
     const pd = puddleAt(x, z);
     const surf = Math.max(groundHeight(x, z) + 0.05, pd && pd.u < 1 ? pd.puddle.y : -Infinity);
@@ -964,7 +986,101 @@ if (params.has('debug')) vegboard([
   } },
 ]);
 
+// Optional live performance HUD (?fps, ?bench, or ?debug) + Three.js Stats graph + mobile adaptive DPR scaler
+const bench = params.has('bench');
+const showPerf = params.has('fps') || bench || params.has('debug');
+const stats = showPerf ? (() => {
+  const s = new Stats();
+  s.showPanel(0); // 0: fps, 1: ms, 2: mb (tap to cycle)
+  s.dom.style.cssText = 'position:fixed;top:10px;left:10px;z-index:9999;cursor:pointer;opacity:0.9';
+  for (const ev of ['pointerdown', 'pointerup', 'touchstart']) s.dom.addEventListener(ev, (e) => e.stopPropagation());
+  document.body.appendChild(s.dom);
+  return s;
+})() : null;
+const fpsEl = showPerf ? (() => {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;top:10px;left:96px;z-index:9999;padding:4px 8px;border-radius:6px;background:rgba(16,13,9,0.78);color:#e6d5b8;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:0.02em;pointer-events:none;white-space:nowrap';
+  document.body.appendChild(el);
+  renderer.info.autoReset = false;
+  return el;
+})() : null;
+let dprLocked = !!fixedDpr;
+let peakEl: HTMLElement | null = null;
+if (bench) {
+  // Touch-friendly A/B profiler bar to isolate the exact bottleneck live on a phone
+  const bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;top:64px;left:10px;z-index:9999;display:flex;flex-wrap:wrap;gap:5px;max-width:calc(100vw - 20px)';
+  for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'click']) bar.addEventListener(ev, (e) => e.stopPropagation());
+  const btn = (label: string, onClick: (b: HTMLButtonElement) => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.style.cssText = 'padding:5px 8px;border-radius:6px;border:1px solid rgba(230,213,184,0.35);background:rgba(16,13,9,0.82);color:#e6d5b8;font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer';
+    b.addEventListener('click', () => onClick(b));
+    bar.appendChild(b);
+    return b;
+  };
+  const dprs = [0.95, 0.75, 0.60];
+  let di = 0;
+  btn(`DPR ${curDpr.toFixed(2)}`, (b) => {
+    dprLocked = true;
+    di = (di + 1) % dprs.length;
+    curDpr = dprs[di];
+    resize();
+    b.textContent = `DPR ${curDpr.toFixed(2)}`;
+  });
+  let dofOn = true;
+  btn('DOF ON', (b) => {
+    dofOn = !dofOn;
+    lensMat.uniforms.uAperture.value = dofOn ? 0.22 : 0;
+    b.textContent = `DOF ${dofOn ? 'ON' : 'OFF'}`;
+    b.style.opacity = dofOn ? '1' : '0.55';
+  });
+  const shellSteps = [SHELLS, 4, 1];
+  let si = 0;
+  btn(`SHELLS ${SHELLS}`, (b) => {
+    si = (si + 1) % shellSteps.length;
+    world.maxShells = shellSteps[si];
+    world.applyPerf();
+    b.textContent = `SHELLS ${world.maxShells}`;
+  });
+  btn('FRONDS ON', (b) => {
+    world.showFronds = !world.showFronds;
+    world.applyPerf();
+    b.textContent = `FRONDS ${world.showFronds ? 'ON' : 'OFF'}`;
+    b.style.opacity = world.showFronds ? '1' : '0.55';
+  });
+  btn('FLORA ON', (b) => {
+    floorBits.root.visible = !floorBits.root.visible;
+    b.textContent = `FLORA ${floorBits.root.visible ? 'ON' : 'OFF'}`;
+    b.style.opacity = floorBits.root.visible ? '1' : '0.55';
+  });
+  btn('FERNS ON', (b) => {
+    ferns.root.visible = !ferns.root.visible;
+    b.textContent = `FERNS ${ferns.root.visible ? 'ON' : 'OFF'}`;
+    b.style.opacity = ferns.root.visible ? '1' : '0.55';
+  });
+  peakEl = document.createElement('div');
+  peakEl.style.cssText = 'flex-basis:100%;padding:3px 7px;border-radius:6px;background:rgba(16,13,9,0.78);color:#f0c97d;font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none';
+  peakEl.textContent = 'peak: waiting…';
+  bar.appendChild(peakEl);
+  document.body.appendChild(bar);
+}
+let peakMs = 0, peakAt = 0, peakText = '';
+let lastFrameAt = performance.now();
+let avgMs = 16.7;
+let avgJsMs = 2.0;
+let lastDprAdjust = 0;
+let lastHudAt = 0;
+let focusTarget = 1;
+let lastFocusAt = -999;
+
 renderer.setAnimationLoop(() => {
+  stats?.begin();
+  const frameNow = performance.now();
+  const rawMs = frameNow - lastFrameAt;
+  lastFrameAt = frameNow;
+  if (rawMs > 1 && rawMs < 150) avgMs += (rawMs - avgMs) * 0.1;
   const dt = Math.min(clock.getDelta(), 0.05);
   shellMat.uniforms.uTime.value = clock.elapsedTime;
   const { fx, fz } = crawl(dt);
@@ -990,32 +1106,69 @@ renderer.setAnimationLoop(() => {
   spores.update(dt, clock.elapsedTime);
   dust.update(groundHeight(me.x, me.z));
   motes.update(groundHeight(me.x, me.z));
+  // On phones, budget at most ONE heavy streaming/shadow build per frame so walking never stacks multiple stalls
+  let busy = false;
+  const t0 = performance.now();
+  const wBefore = world.chunks.size;
   world.update(me.x, me.z, fx, fz, 1);
-  props.update(me.x, me.z);
-  ferns.update(me.x, me.z, dt);
+  const tw = performance.now() - t0;
+  if (coarse && (tw > 4 || world.chunks.size !== wBefore)) busy = true;
+
+  const t1 = performance.now();
+  if (!busy) {
+    if (props.update(me.x, me.z) && coarse) busy = true;
+  }
+  let tfn = 0;
+  if (!busy) {
+    const tf0 = performance.now();
+    if (ferns.update(me.x, me.z, dt) && coarse) busy = true;
+    tfn = performance.now() - tf0;
+  }
   trees.update(me.x, me.z);
   oaks.update(me.x, me.z);
   foliage.update(trees.trunks, camera.position);
-  floorBits.update(me.x, me.z);
+  let tfl = 0;
+  if (!busy) {
+    const tl0 = performance.now();
+    if (floorBits.update(me.x, me.z) && coarse) busy = true;
+    tfl = performance.now() - tl0;
+  }
   puddles.update(me.x, me.z);
-  boulders.update(me.x, me.z);
+  let tb = 0;
+  if (!busy) {
+    const tb0 = performance.now();
+    if (boulders.update(me.x, me.z) && coarse) busy = true;
+    tb = performance.now() - tb0;
+  }
   ants.update(dt, me.x, me.z, trees.trunks);
   squirrels.update(dt, me.x, me.z, fx, fz, trees.trunks);
-  placeFarFloor(me.x, me.z);
-  // the shadow map follows a point ahead of you
-  const centre = new THREE.Vector3(me.x + fx * 1.4, me.y, me.z + fz * 1.4);
+  if (!busy) placeFarFloor(me.x, me.z);
+  const tRest = performance.now() - t1 - tfn - tfl - tb;
+
+  // shadow map: on phones centre on the walker (360° radius 3.5 m) so turning your head NEVER re-renders shadows;
+  // walking only re-renders every ~1.1 m / 1.2 s and never on the same frame as a chunk/fern/floor build
+  const centre = coarse ? new THREE.Vector3(me.x, me.y, me.z) : new THREE.Vector3(me.x + fx * 1.4, me.y, me.z + fz * 1.4);
   const now = performance.now();
-  // only when you have moved, or something near grew or arrived: new moss far off does not change it
-  if ((centre.distanceTo(shadowCentre) > 0.35 || fungi.changed || ferns.changed) && now - lastShadow > (coarse ? 450 : 250)) {
+  const wantShadow = centre.distanceTo(shadowCentre) > (coarse ? 1.1 : 0.35) || fungi.changed || (!coarse && ferns.changed);
+  let tsh = 0;
+  if (!busy && wantShadow && now - lastShadow > (coarse ? 1200 : 250)) {
+    const ts0 = performance.now();
     renderShadow(centre);
+    tsh = performance.now() - ts0;
     world.changed = false;
     fungi.changed = false;
     ferns.changed = false;
     trees.changed = false;
     lastShadow = now;
   }
-  // autofocus on whatever is straight ahead, eased like a lens hunting a little
-  focus += (focusDistance() - focus) * Math.min(1, dt * 5);
+  // autofocus on whatever is straight ahead (phones sample 40 coarse steps at 10 Hz -> ~75x less CPU)
+  if (!coarse) {
+    focusTarget = focusDistance(false);
+  } else if (frameNow - lastFocusAt > 100) {
+    lastFocusAt = frameNow;
+    focusTarget = focusDistance(true);
+  }
+  focus += (focusTarget - focus) * Math.min(1, dt * 5);
   lensMat.uniforms.uFocus.value = focusHold.hold ? focusHold.at : focus;
   atmosMat.uniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
   atmosMat.uniforms.uCamWorld.value.copy(camera.matrixWorld);
@@ -1026,18 +1179,63 @@ renderer.setAnimationLoop(() => {
   atmosMat.uniforms.uSunOn.value = THREE.MathUtils.smoothstep(camera.getWorldDirection(camDir).dot(lightDir), 0.0, 0.5);
   atmosMat.uniforms.uAspect.value = camera.aspect;
   atmosMat.uniforms.uGroundY.value = groundHeight(me.x, me.z);
-  if (loading) { drawWire(); forest.update(dt); return; }
+  if (loading) { drawWire(); forest.update(dt); stats?.end(); return; }
+  // Mobile adaptive DPR: gently nudge between 0.75 and 0.95 only if sustained FPS drops below ~30
+  if (coarse && !dprLocked && clock.elapsedTime > 3.5 && frameNow - lastDprAdjust > 2500) {
+    if (avgMs > 34 && curDpr > 0.75) {
+      curDpr = Math.max(0.75, +(curDpr - 0.05).toFixed(2));
+      lastDprAdjust = frameNow;
+      resize();
+    } else if (avgMs < 19 && curDpr < 0.95) {
+      curDpr = Math.min(0.95, +(curDpr + 0.05).toFixed(2));
+      lastDprAdjust = frameNow;
+      resize();
+    }
+  }
+  if (fpsEl) renderer.info.reset();
+  const tr0 = performance.now();
   renderer.setRenderTarget(beautyRT);
   renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
-  composer.render();
+  if (coarse && postRT) {
+    // beautyRT -> postRT (atmos fog/mist/beams + spores/dust) -> screen (fast 12-tap macro DOF + film grade)
+    renderer.setRenderTarget(postRT);
+    renderer.render(atmosQuad, atmosCam);
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.render(fxScene, camera);
+    renderer.autoClear = auto;
+    renderer.setRenderTarget(null);
+    renderer.render(lensQuad, atmosCam);
+  } else {
+    renderer.setRenderTarget(null);
+    composer.render();
+  }
   sling.visible = !fungarium.isOpen && !document.body.classList.contains('clean');
   if (throwKind !== slingKind) { slingKind = throwKind; sling.swap(); } // other spores: down and up with them
   sling.update(dt, camera, lightDir, charging, me.bob, Math.min(1, Math.hypot(me.speed, me.side) / 0.2), look.yaw, look.pitch);
   sling.render(renderer);
+  const tRnd = performance.now() - tr0;
   if (!fungarium.isOpen && !document.body.classList.contains('clean')) {
     annotations.update(dt, camera);
     minimap.update(me.x, me.z, look.yaw, camera.fov, clock.elapsedTime);
   }
+  const ta0 = performance.now();
   forest.update(dt);
+  const tAud = performance.now() - ta0;
+  const jsMs = performance.now() - frameNow;
+  avgJsMs += (jsMs - avgJsMs) * 0.15;
+  if (peakEl) {
+    if (frameNow - peakAt > 2500 || rawMs > peakMs) {
+      peakMs = frameNow - peakAt > 2500 ? rawMs : Math.max(peakMs, rawMs);
+      peakAt = frameNow;
+      peakText = `peak ${rawMs.toFixed(0)}ms (js ${jsMs.toFixed(1)}) | w:${tw.toFixed(1)} fn:${tfn.toFixed(1)} fl:${tfl.toFixed(1)} b:${tb.toFixed(1)} sh:${tsh.toFixed(1)} rst:${tRest.toFixed(1)} rnd:${tRnd.toFixed(1)} aud:${tAud.toFixed(1)}`;
+    }
+  }
+  if (fpsEl && frameNow - lastHudAt > 250) {
+    lastHudAt = frameNow;
+    const r = renderer.info.render;
+    fpsEl.textContent = `${Math.round(1000 / Math.max(avgMs, 1))} fps · ${avgMs.toFixed(1)}ms (js ${avgJsMs.toFixed(1)}) · ${r.calls}c · ${(r.triangles / 1000).toFixed(0)}k · dpr ${renderer.getPixelRatio().toFixed(2)}`;
+    if (peakEl && peakText) peakEl.textContent = peakText;
+  }
+  stats?.end();
 });

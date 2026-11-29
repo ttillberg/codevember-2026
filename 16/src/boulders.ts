@@ -11,12 +11,13 @@ import { buildRock, deadAt, pillowAt, domeAt, type Surface } from './rock';
 import { fbm3, mulberry32 } from './noise';
 import { groundHeight, dressSurface, shellsForShadow, trunkInCell, puddleAt, clearing, SPECIES, TREE_CELL, type WorldHooks } from './world';
 import { oakInCell, OAK_CELL } from './oak';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 const CELL = 7;
 const RANGE = coarse ? 10 : 15;
 const DROP = RANGE + 3;
-const FROND_NEAR = coarse ? 3.5 : 5.5; // fronds on the ones this near
+const FROND_NEAR = coarse ? 0 : 5.5; // fronds on the ones this near (phones rely on moss shells)
 const FROND_DENSITY = coarse ? 1500 : 3500; // per square metre of moss
 const ss = THREE.MathUtils.smoothstep;
 
@@ -91,13 +92,13 @@ export class Boulders {
       surf[i * 3] = 2; surf[i * 3 + 1] = x + 0.4 * y; surf[i * 3 + 2] = z - 0.4 * y;
       fields[i * 4] = deadAt(x, y, z); fields[i * 4 + 1] = pillowAt(x, y, z); fields[i * 4 + 2] = domeAt(x, y, z); fields[i * 4 + 3] = cav[i];
       // moss over the top and down the sides, thinning to bare stone on the steep and under sides, in patches
-      const patch = fbm3(x * 2.4, y * 2.4, z * 2.4, 3, s.seed % 97) * 0.5 + 0.5;
+      const patch = fbm3(x * 2.4, y * 2.4, z * 2.4, coarse ? 2 : 3, s.seed % 97) * 0.5 + 0.5;
       const m = ss(ny, -0.25, 0.45) * ss(patch, 0.18, 0.42);
       moss[i] = m;
       frondW[i] = ss(m, 0.55, 0.85) * ss(ny, 0.05, 0.45);
       if (m > 0.3) mossArea += T.area[i] * s.size * s.size;
       // species: the wood moss's carpet, pincushion domes on the crown, a little reindeer lichen and haircap
-      const f = (k: number, seed: number) => fbm3(x * k, y * k, z * k, 2, seed);
+      const f = (k: number, seed: number) => fbm3(x * k, y * k, z * k, coarse ? 1 : 2, seed);
       w[0] = 1.0;
       w[1] = 0.8 * ss(f(1.6, 61), 0.05, 0.3);
       w[2] = 0.5 * ss(f(2.2, 62), 0.15, 0.35) * ss(ny, 0.3, 0.8);

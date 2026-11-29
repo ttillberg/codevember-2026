@@ -8,11 +8,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mossLighting } from './shaders';
 import { clearing, groundHeight, trunkInCell, TREE_CELL } from './world';
 import { mulberry32 } from './noise';
+import { COARSE } from './perf';
 
 export const OAK_CELL = 36;
 const CELL = OAK_CELL; // one oak at most to a cell this big, and only in a clearing
-const RANGE = 70;
-const MAX = 16;
+const RANGE = COARSE ? 44 : 70;
+const MAX = COARSE ? 5 : 16;
 
 export interface Oak { x: number; z: number; turn: number; s: number }
 

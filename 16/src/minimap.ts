@@ -8,6 +8,7 @@ import type { Boulders } from './boulders';
 import type { Puddles } from './puddles';
 import type { Squirrels } from './squirrels';
 import { land } from './world';
+import { COARSE } from './perf';
 
 export interface MinimapSources {
   fungi: Fungi;
@@ -30,7 +31,7 @@ const FUNGUS_DOT: Record<FungusKind, string> = {
   waxcap: '#a89f92',
 };
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 
 export class Minimap {
   private wrap: HTMLButtonElement;

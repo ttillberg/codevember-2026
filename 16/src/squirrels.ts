@@ -6,8 +6,9 @@ import * as THREE from 'three';
 import { mossLighting } from './shaders';
 import { groundHeight, mossAt, puddleAt } from './world';
 import { trunkFoot, trunkRadius, type Trunk } from './trees';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 const COUNT = coarse ? 1 : 3;
 const FUR_SHELLS = coarse ? 6 : 24;
 const BONE_COUNT = 14;

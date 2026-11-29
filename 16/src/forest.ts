@@ -15,6 +15,7 @@
 // Each bird a few oscillators with frequency and gain envelopes, scheduled at a start time, so they can be
 // rendered offline too.
 import * as THREE from 'three';
+import { COARSE } from './perf';
 
 type Dst = AudioNode;
 type Bird = (ctx: BaseAudioContext, dst: Dst, t: number, noise: AudioBuffer) => void;
@@ -611,21 +612,26 @@ export class Forest {
     this.wet?.gain.setTargetAtTime(this.levels.wet, ctx.currentTime, 0.1);
   }
 
+  private lastListenerAt = 0;
   update(dt: number) {
     const { ctx, out } = this.audio;
     if (!ctx || !out) return;
     if (!this.started) this.start(ctx, out);
-    // the ears are the eye
-    const l = ctx.listener, c = this.camera;
-    c.getWorldDirection(this.f);
-    this.u.set(0, 1, 0).applyQuaternion(c.quaternion);
-    if (l.positionX) {
-      l.positionX.value = c.position.x; l.positionY.value = c.position.y; l.positionZ.value = c.position.z;
-      l.forwardX.value = this.f.x; l.forwardY.value = this.f.y; l.forwardZ.value = this.f.z;
-      l.upX.value = this.u.x; l.upY.value = this.u.y; l.upZ.value = this.u.z;
-    } else {
-      l.setPosition(c.position.x, c.position.y, c.position.z);
-      l.setOrientation(this.f.x, this.f.y, this.f.z, this.u.x, this.u.y, this.u.z);
+    // the ears are the eye (throttled to 20 Hz on phones so rapid touch-turning doesn't hammer WebKit's audio thread)
+    const now = performance.now();
+    if (!COARSE || now - this.lastListenerAt > 50) {
+      this.lastListenerAt = now;
+      const l = ctx.listener, c = this.camera;
+      c.getWorldDirection(this.f);
+      this.u.set(0, 1, 0).applyQuaternion(c.quaternion);
+      if (l.positionX) {
+        l.positionX.value = c.position.x; l.positionY.value = c.position.y; l.positionZ.value = c.position.z;
+        l.forwardX.value = this.f.x; l.forwardY.value = this.f.y; l.forwardZ.value = this.f.z;
+        l.upX.value = this.u.x; l.upY.value = this.u.y; l.upZ.value = this.u.z;
+      } else {
+        l.setPosition(c.position.x, c.position.y, c.position.z);
+        l.setOrientation(this.f.x, this.f.y, this.f.z, this.u.x, this.u.y, this.u.z);
+      }
     }
     // a gust now and then: the roar swells and opens, the needles hiss louder, and it falls away again
     if ((this.gustIn -= dt) <= 0 && this.wind) {

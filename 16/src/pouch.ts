@@ -4,6 +4,7 @@
 // fungarium. Shift + digit plants a specimen directly at the sight.
 import type { FungusKind } from './fungi';
 import { SPECIES, type Species } from './fungarium';
+import { COARSE } from './perf';
 
 const DOWN = 0.14, UP = 0.22; // seconds to drop out of view, and to pop back up
 
@@ -18,6 +19,7 @@ export class Pouch {
   private shown: FungusKind;
   private drop = 0; // 0 in hand .. 1 out of view
   private kickT = 0;
+  private lastTransform = '';
   selected: FungusKind = 'funnel';
 
   constructor(private onSelect: (kind: FungusKind) => void, private onPlant: (s: Species) => void, private blocked: () => boolean, private onOpen: () => void) {
@@ -96,8 +98,15 @@ export class Pouch {
     const d = this.shown !== this.selected ? this.drop * this.drop : this.drop ** 3;
     this.kickT = Math.max(0, this.kickT - dt * 3.2);
     const k = Math.sin(Math.min(1, this.kickT) * Math.PI) * this.kickT;
-    const bx = Math.sin(phase) * 2.5 * walking, by = Math.abs(Math.cos(phase)) * 2.5 * walking;
-    this.hold.style.transform =
-      `translate(${bx.toFixed(2)}px, calc(${(d * 115).toFixed(2)}% + ${(by - k * 16).toFixed(2)}px)) rotate(${(k * 5 + bx * 0.35).toFixed(2)}deg)`;
+    // Phones skip the subtle 2px walk-bobbing DOM transform mutation every frame (still animates on swap & throw kick)
+    const bobW = COARSE ? 0 : walking;
+    const bx = Math.sin(phase) * 2.5 * bobW, by = Math.abs(Math.cos(phase)) * 2.5 * bobW;
+    const tf = d === 0 && k === 0 && bobW === 0
+      ? 'translate3d(0,0,0)'
+      : `translate3d(${bx.toFixed(2)}px, calc(${(d * 115).toFixed(2)}% + ${(by - k * 16).toFixed(2)}px), 0) rotate(${(k * 5 + bx * 0.35).toFixed(2)}deg)`;
+    if (tf !== this.lastTransform) {
+      this.lastTransform = tf;
+      this.hold.style.transform = tf;
+    }
   }
 }

@@ -11,11 +11,34 @@ const fullscreenVertex = /* glsl */ `
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
+const GRADE_GLSL = /* glsl */ `
+  // grade, one look over everything: an autumn dusk on film
+  col *= uBright;
+  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(l), col, uSat);
+  // greens pulled towards olive and calmed: the moss was a loud lime next to the golden ferns
+  float green = max(col.g - max(col.r, col.b), 0.0);
+  col.r += green * uGreen;
+  col = mix(vec3(l), col, 1.0 - uGreen * smoothstep(0.0, 0.12, green));
+  // the grey haze warmed: unsaturated midtones lean amber instead of sitting a flat green-grey
+  float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+  col = mix(col, l * vec3(1.1, 1.0, 0.8), (1.0 - smoothstep(0.03, 0.16, sat)) * smoothstep(0.04, 0.3, l) * uWarm);
+  // split toning: shadows a deep blue-teal, highlights a cream gold
+  col = mix(col, mix(col * vec3(0.86, 0.95, 1.06), col * vec3(1.08, 0.99, 0.86), smoothstep(0.03, 0.45, l)), uSplit);
+  // a soft S: deeper shadows, a rounded shoulder so the sunlit fronds do not burn out to white
+  l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  float lc = l < 0.5 ? 2.0 * l * l * (1.5 - l) + l * 0.25 : l;
+  lc = mix(lc, 0.82 + 0.18 * (1.0 - exp(-(l - 0.72) * 4.0)), step(0.72, l));
+  col *= mix(1.0, lc / max(l, 1e-4), uContrast);
+  col += vec3(0.005, 0.007, 0.009) * uLift; // lifted blacks, like a lens in haze
+  vec2 vg = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+  col *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 1.05, length(vg)));
+`;
+
 export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
   return new THREE.ShaderMaterial({
-    // (16 each: at 24 and 28 they were a quarter of the frame, the beams' field is smooth and the shafts' start jittered,
-    // and the picture is the same to the eye)
-    defines: { SHAFT_STEPS: coarse ? 10 : 16, VOL_STEPS: coarse ? 10 : 16 },
+    // Keep all the fog, ground mist, volumetric sunbeams & shafts intact on mobile while cutting raymarch steps
+    defines: coarse ? { SHAFT_STEPS: 6, VOL_STEPS: 5, MOBILE_FAST: 1 } : { SHAFT_STEPS: 16, VOL_STEPS: 16 },
     uniforms: {
       tDiffuse: { value: null },
       tDepth: { value: depth },
@@ -73,7 +96,11 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
         vec2 q = vec2(dot(wp, A), dot(wp, B));
         vec2 sway = vec2(sin(uTime * 0.35), cos(uTime * 0.27)) * 0.04;
         float big = cNoise(q * 0.9 + 3.0);
+        #ifdef MOBILE_FAST
+        float n = mix(0.5, cNoise(q * 3.2 + sway), 0.72);
+        #else
         float n = cNoise(q * 3.2 + sway) * 0.62 + cNoise(q * 7.5 - sway * 1.7 + 9.0) * 0.38;
+        #endif
         // the crowns' shade where they are, as on the floor: the beams come down through the gaps between the
         // pines' clumps and not through a spruce (a softer level of the map: the air is lit in columns, not specks)
         vec2 g = (wp.xz - (10.0 + (wp.y - 10.0) * 0.3) * L.xz / max(L.y, 0.05) - uCanopyBox.xy) / uCanopyBox.z; // heights squeezed as the map's
@@ -193,7 +220,8 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
 
 export function makeLensPass(coarse = false) {
   return new THREE.ShaderMaterial({
-    defines: { TAPS: coarse ? 24 : 40 },
+    // Phones run a fast 9-tap (4 probe + 8 gather) macro bokeh (~4.5x cheaper than desktop's 46 taps) so foreground moss stays creamy
+    defines: coarse ? { TAPS: 9, PROBES: 4 } : { TAPS: 40, PROBES: 6 },
     uniforms: {
       tDiffuse: { value: null },
       uRes: { value: new THREE.Vector2(1, 1) },
@@ -223,57 +251,44 @@ export function makeLensPass(coarse = false) {
 
       void main() {
         vec4 c0 = texture2D(tDiffuse, vUv);
-        float zc = c0.a;
-        float cc = coc(zc);
-        vec3 acc = c0.rgb;
-        float wsum = 1.0;
-        const int N = TAPS;
-        // how far out a tap can still count: this pixel's own blur, or a blurry thing nearer than it bleeding over
-        // it (a probe of six round it says how blurry the near things about are). Past that every tap weighs 0, so
-        // stop there: in focus that is a few taps, not forty (all forty everywhere were a fifth of the frame)
-        float reach = cc;
-        for (int k = 0; k < 6; k++) {
-          float a = float(k) * 1.0472 + 0.5;
-          vec4 s = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * uMaxBlur * 0.6 / uRes);
-          if (s.a < zc) reach = max(reach, coc(s.a));
+        #ifdef NO_DOF
+        vec3 col = c0.rgb;
+        #else
+        vec3 col = c0.rgb;
+        if (uAperture > 0.001) {
+          float zc = c0.a;
+          float cc = coc(zc);
+          vec3 acc = c0.rgb;
+          float wsum = 1.0;
+          const int N = TAPS;
+          // how far out a tap can still count: this pixel's own blur, or a blurry thing nearer than it bleeding over
+          // it (a probe round it says how blurry the near things about are). Past that every tap weighs 0, so
+          // stop there: in focus that is a few taps, not forty (all forty everywhere were a fifth of the frame)
+          float reach = cc;
+          for (int k = 0; k < PROBES; k++) {
+            float a = float(k) * (6.2831853 / float(PROBES)) + 0.5;
+            vec4 s = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * uMaxBlur * 0.6 / uRes);
+            if (s.a < zc) reach = max(reach, coc(s.a));
+          }
+          reach = min(reach + 1.5, uMaxBlur);
+          for (int i = 1; i < N; i++) {
+            float fi = float(i);
+            float r = sqrt(fi / float(N)) * uMaxBlur;
+            if (r > reach) break;
+            float a = fi * 2.39996323;
+            vec4 s = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * r / uRes);
+            float sc = coc(s.a);
+            // a blurry background must not bleed over a sharp thing in front of it
+            if (s.a > zc) sc = min(sc, cc);
+            float w = smoothstep(r - 1.0, r + 0.5, sc);
+            acc += s.rgb * w;
+            wsum += w;
+          }
+          col = acc / wsum;
         }
-        reach = min(reach + 1.5, uMaxBlur);
-        for (int i = 1; i < N; i++) {
-          float fi = float(i);
-          float r = sqrt(fi / float(N)) * uMaxBlur;
-          if (r > reach) break;
-          float a = fi * 2.39996323;
-          vec4 s = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * r / uRes);
-          float sc = coc(s.a);
-          // a blurry background must not bleed over a sharp thing in front of it
-          if (s.a > zc) sc = min(sc, cc);
-          float w = smoothstep(r - 1.0, r + 0.5, sc);
-          acc += s.rgb * w;
-          wsum += w;
-        }
-        vec3 col = acc / wsum;
+        #endif
 
-        // grade, one look over everything: an autumn dusk on film
-        col *= uBright;
-        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col = mix(vec3(l), col, uSat);
-        // greens pulled towards olive and calmed: the moss was a loud lime next to the golden ferns
-        float green = max(col.g - max(col.r, col.b), 0.0);
-        col.r += green * uGreen;
-        col = mix(vec3(l), col, 1.0 - uGreen * smoothstep(0.0, 0.12, green));
-        // the grey haze warmed: unsaturated midtones lean amber instead of sitting a flat green-grey
-        float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-        col = mix(col, l * vec3(1.1, 1.0, 0.8), (1.0 - smoothstep(0.03, 0.16, sat)) * smoothstep(0.04, 0.3, l) * uWarm);
-        // split toning: shadows a deep blue-teal, highlights a cream gold
-        col = mix(col, mix(col * vec3(0.86, 0.95, 1.06), col * vec3(1.08, 0.99, 0.86), smoothstep(0.03, 0.45, l)), uSplit);
-        // a soft S: deeper shadows, a rounded shoulder so the sunlit fronds do not burn out to white
-        l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        float lc = l < 0.5 ? 2.0 * l * l * (1.5 - l) + l * 0.25 : l;
-        lc = mix(lc, 0.82 + 0.18 * (1.0 - exp(-(l - 0.72) * 4.0)), step(0.72, l));
-        col *= mix(1.0, lc / max(l, 1e-4), uContrast);
-        col += vec3(0.005, 0.007, 0.009) * uLift; // lifted blacks, like a lens in haze
-        vec2 v = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-        col *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 1.05, length(v)));
+        ${GRADE_GLSL}
         gl_FragColor = vec4(col, 1.0);
         // the last pass: out to sRGB on screen itself (an OutputPass after it was a whole screen more, only for this)
         #include <colorspace_fragment>

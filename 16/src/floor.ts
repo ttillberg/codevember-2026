@@ -17,24 +17,25 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32, noise3 } from './noise';
 import { mossLighting } from './shaders';
 import { groundHeight, mossAt, trunkInCell, puddleAt, clearing, TREE_CELL } from './world';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 const CELL = 1.0;
-const RANGE = coarse ? 4.5 : 6;
+const RANGE = coarse ? 3.5 : 6;
 const DROP = RANGE + 1.5;
 
 type Kind = 'LEAF' | 'SORREL' | 'GRASS' | 'FLOWER' | 'CUP' | 'CUSHION' | 'STONE';
 const MAX: Record<Kind, number> = {
-  LEAF: 9000, SORREL: 9000,
-  GRASS: coarse ? 3200 : 12000,
-  FLOWER: coarse ? 800 : 2800,
-  CUP: 5000, CUSHION: 1500, STONE: 800,
+  LEAF: coarse ? 3500 : 9000, SORREL: coarse ? 3500 : 9000,
+  GRASS: coarse ? 2400 : 12000,
+  FLOWER: coarse ? 600 : 2800,
+  CUP: coarse ? 1600 : 5000, CUSHION: coarse ? 500 : 1500, STONE: coarse ? 300 : 800,
 };
 // levels of detail for the lumps: near they were angular, 320 triangles in all. The shape is a noise of
 // the direction from the middle, so every level is the same stone. Sorted again as you move.
 const LUMP_LOD = [1.6, 4.0]; // near up to here, then mid, then far
-const LUMP_DETAIL = [coarse ? 8 : 12, 6, 3]; // (three's detail: 20 (d + 1)² triangles, 3,400 near, 320 far)
-const RESORT = 0.35; // metres moved before the lumps are sorted into their levels again
+const LUMP_DETAIL = [coarse ? 4 : 12, coarse ? 3 : 6, coarse ? 2 : 3]; // (three's detail: 20 (d + 1)² triangles, 3,400 near, 320 far)
+const RESORT = coarse ? 1.2 : 0.35; // metres moved before the lumps are sorted into their levels again
 type Cell = Record<Kind, { m: number[]; d: number[] }>;
 export interface FloorSpot { id: string; x: number; y: number; z: number; name: string; latin: string; r: number }
 
@@ -415,24 +416,49 @@ export class Floor {
     return out;
   }
 
-  private repack(px: number, pz: number) {
+  private repack(px: number, pz: number, onlyMultiLod = false) {
     this.packedAt.set(px, pz);
     for (const kind of Object.keys(this.meshes) as Kind[]) {
       const meshes = this.meshes[kind], datas = this.data[kind];
       const levels = meshes.length;
+      if (onlyMultiLod && levels <= 1) continue;
+      const cap = MAX[kind];
+      if (levels === 1) {
+        const dstM = meshes[0].instanceMatrix.array as Float32Array;
+        const dstD = datas[0].array as Float32Array;
+        let count = 0;
+        for (const c of this.cells.values()) {
+          const m = c[kind].m, d = c[kind].d;
+          const take = Math.min(m.length / 16, cap - count);
+          if (take <= 0) break;
+          const mLen = take * 16, dLen = take * 4;
+          const mOff = count * 16, dOff = count * 4;
+          for (let k = 0; k < mLen; k++) dstM[mOff + k] = m[k];
+          for (let k = 0; k < dLen; k++) dstD[dOff + k] = d[k];
+          count += take;
+        }
+        meshes[0].count = count;
+        meshes[0].instanceMatrix.needsUpdate = true;
+        datas[0].needsUpdate = true;
+        continue;
+      }
       const n = new Array(levels).fill(0);
+      const dstMs = meshes.map((ms) => ms.instanceMatrix.array as Float32Array);
+      const dstDs = datas.map((da) => da.array as Float32Array);
       for (const c of this.cells.values()) {
         const m = c[kind].m, d = c[kind].d;
-        for (let i = 0; i < m.length / 16; i++) {
-          let lv = 0;
-          if (levels > 1) {
-            const dist = Math.hypot(m[i * 16 + 12] - px, m[i * 16 + 14] - pz);
-            lv = dist < LUMP_LOD[0] ? 0 : dist < LUMP_LOD[1] ? 1 : 2;
-          }
-          if (n[lv] >= MAX[kind]) continue;
-          (meshes[lv].instanceMatrix.array as Float32Array).set(m.slice(i * 16, i * 16 + 16), n[lv] * 16);
-          (datas[lv].array as Float32Array).set(d.slice(i * 4, i * 4 + 4), n[lv] * 4);
-          n[lv]++;
+        const len = m.length / 16;
+        for (let i = 0; i < len; i++) {
+          const dist = Math.hypot(m[i * 16 + 12] - px, m[i * 16 + 14] - pz);
+          const lv = dist < LUMP_LOD[0] ? 0 : dist < LUMP_LOD[1] ? 1 : 2;
+          const idx = n[lv];
+          if (idx >= cap) continue;
+          const dstM = dstMs[lv], dstD = dstDs[lv];
+          const srcM = i * 16, dstMO = idx * 16;
+          for (let k = 0; k < 16; k++) dstM[dstMO + k] = m[srcM + k];
+          const srcD = i * 4, dstDO = idx * 4;
+          for (let k = 0; k < 4; k++) dstD[dstDO + k] = d[srcD + k];
+          n[lv] = idx + 1;
         }
       }
       meshes.forEach((mesh, lv) => { mesh.count = n[lv]; mesh.instanceMatrix.needsUpdate = true; datas[lv].needsUpdate = true; });
@@ -462,9 +488,12 @@ export class Floor {
       this.cellSpots.delete(key);
       dirty = true;
     }
-    if (dirty) this.spots = [...this.cellSpots.values()].flat();
-    // (and the lumps sorted into their levels again once you have moved a little)
-    if (dirty || Math.hypot(px - this.packedAt.x, pz - this.packedAt.y) > RESORT) this.repack(px, pz);
+    if (dirty) {
+      this.spots = [...this.cellSpots.values()].flat();
+      this.repack(px, pz, false);
+    } else if (Math.hypot(px - this.packedAt.x, pz - this.packedAt.y) > RESORT) {
+      this.repack(px, pz, true);
+    }
     return placed;
   }
 }
@@ -706,15 +735,29 @@ void main() {
   #endif
   #ifdef CUSHION
   // reindeer lichen: a pale grey-green tangle of fine branches, dark gaps between, the tips paler
+  #ifdef MOBILE_FAST
+  float br = n3(vWorldPos * 850.0);
+  col = mix(vec3(0.5, 0.53, 0.45), vec3(0.7, 0.72, 0.64), smoothstep(0.35, 0.75, br));
+  col *= mix(0.45, 1.0, smoothstep(0.25, 0.5, br)) * mix(0.55, 1.0, smoothstep(-0.1, 0.25, vLocal.y));
+  #else
   float br = n3(vWorldPos * 700.0) * 0.6 + n3(vWorldPos * 1600.0) * 0.4;
   col = mix(vec3(0.5, 0.53, 0.45), vec3(0.7, 0.72, 0.64), smoothstep(0.35, 0.75, br)); // (paler, they shone out like stones)
   col *= mix(0.45, 1.0, smoothstep(0.25, 0.5, br));
   col *= mix(0.55, 1.0, smoothstep(-0.1, 0.25, vLocal.y)); // shaded underneath
   N = normalize(N + (vec3(n3(vWorldPos * 900.0), n3(vWorldPos * 900.0 + 7.0), n3(vWorldPos * 900.0 + 13.0)) - 0.5) * 0.9);
+  #endif
   thin = 0.35;
   #endif
   #ifdef STONE
   // a stone: grey granite, flecked; pale crust lichen in patches; moss on the top
+  #ifdef MOBILE_FAST
+  float sn1 = n3(vWorldPos * 45.0), sn2 = n3(vWorldPos * 450.0);
+  col = vec3(0.46, 0.45, 0.42) * (0.75 + 0.4 * sn1) * (0.85 + 0.3 * step(0.7, sn2));
+  col = mix(col, vec3(0.62, 0.64, 0.56), smoothstep(0.6, 0.68, sn1) * 0.7);
+  float top = smoothstep(-0.25, 0.35, N.y + 0.35 * (sn1 - 0.5));
+  vec3 moss = mix(vec3(0.1, 0.18, 0.04), vec3(0.3, 0.42, 0.1), sn2);
+  col = mix(col, moss, top);
+  #else
   col = vec3(0.46, 0.45, 0.42) * (0.75 + 0.4 * n3(vWorldPos * 60.0));
   col *= 0.85 + 0.3 * step(0.7, n3(vWorldPos * 900.0));
   col = mix(col, vec3(0.62, 0.64, 0.56), smoothstep(0.6, 0.66, n3(vWorldPos * 40.0 + vData.x * 10.0)) * 0.8);
@@ -725,6 +768,7 @@ void main() {
   moss = mix(moss, vec3(0.55, 0.5, 0.15), smoothstep(0.75, 0.95, shoots) * 0.5);
   col = mix(col, moss, top);
   N = normalize(N + (vec3(n3(vWorldPos * 300.0), n3(vWorldPos * 300.0 + 5.0), n3(vWorldPos * 300.0 + 9.0)) - 0.5) * mix(0.5, 1.2, top));
+  #endif
   thin = 0.25 * top;
   wet = 0.3;
   #endif

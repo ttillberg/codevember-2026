@@ -12,8 +12,9 @@ import * as THREE from 'three';
 import { mulberry32 } from './noise';
 import { mossLighting } from './shaders';
 import { trunkFoot, trunkRadius, type Trunk } from './trees';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 const MAX_BOUGH = coarse ? 5500 : 28000, MAX_LEAF = coarse ? 1500 : 6000;
 const HEIGHT = 30; // trees.ts
 const CROWN_TOP = 28; // a spruce's boughs go nearly to the top of its trunk (trees.ts HEIGHT, 30): no bare pole above
@@ -231,9 +232,10 @@ function boughModel(seed: number) {
 }
 
 // near boughs are the model, far ones the card; across a band round NEAR they dissolve into each other
-const NEAR = coarse ? 4.5 : 7.0; // (a model is some 11,000 vertices: a few hundred is plenty)
-const MAX_NEAR = coarse ? 36 : 300;
-const CANOPY_SIZE = 96, CANOPY_PX = coarse ? 256 : 384; // metres, pixels: a quarter metre a pixel
+// On phones keep cards for all boughs (saves up to ~350k needle vertices overhead + matrix-sort stalls)
+const NEAR = coarse ? 0 : 7.0; // (a model is some 11,000 vertices: a few hundred is plenty)
+const MAX_NEAR = coarse ? 1 : 300;
+const CANOPY_SIZE = 96, CANOPY_PX = coarse ? 192 : 384; // metres, pixels: a quarter metre a pixel
 
 export class Foliage {
   readonly root = new THREE.Group();
@@ -290,7 +292,7 @@ export class Foliage {
       const o = i * 16;
       const d = Math.hypot(this.allM[o + 12] - cam.x, this.allM[o + 13] - cam.y, this.allM[o + 14] - cam.z);
       if (d > NEAR - 0.5) { CM.set(this.allM.subarray(o, o + 16), nc * 16); CD.set(this.allD.subarray(i * 4, i * 4 + 4), nc * 4); nc++; }
-      if (d < NEAR + 0.5 && nm < MAX_NEAR) { MM.set(this.allM.subarray(o, o + 16), nm * 16); MD.set(this.allD.subarray(i * 4, i * 4 + 4), nm * 4); nm++; }
+      if (NEAR > 0 && d < NEAR + 0.5 && nm < MAX_NEAR) { MM.set(this.allM.subarray(o, o + 16), nm * 16); MD.set(this.allD.subarray(i * 4, i * 4 + 4), nm * 4); nm++; }
     }
     this.boughs.count = nc; this.model.count = nm;
     this.boughs.instanceMatrix.needsUpdate = this.model.instanceMatrix.needsUpdate = true;
@@ -327,14 +329,18 @@ export class Foliage {
       ctx.fill();
     };
     // (lightly each: thousands overlap, at 0.28 the floor under the wood had gone all one shade)
-    for (let i = 0; i < this.allN; i++) spot(this.allM, i * 16, 0.5, 0, 0.4, 0.09);
+    // On phones draw every 2nd bough at 2x alpha and skip software Canvas2D blur (GPU mipmaps blur it for free)
+    const step = coarse ? 2 : 1;
+    for (let i = 0; i < this.allN; i += step) spot(this.allM, i * 16, 0.5, 0, 0.4, 0.09 * step);
     const LM = this.leaves.instanceMatrix.array as Float32Array;
-    for (let i = 0; i < this.leaves.count; i++) spot(LM, i * 16, 0.65, 0.1, 0.45, 0.06); // birch: thin, light lets through
-    // soften: a blurred copy over itself
+    for (let i = 0; i < this.leaves.count; i += step) spot(LM, i * 16, 0.65, 0.1, 0.45, 0.06 * step); // birch: thin, light lets through
+    // soften: a blurred copy over itself (desktop only — software ctx.filter blur stalls iOS Safari)
     ctx.globalAlpha = 1;
-    ctx.filter = 'blur(1.5px)';
-    ctx.drawImage(this.canopyCanvas, 0, 0);
-    ctx.filter = 'none';
+    if (!coarse) {
+      ctx.filter = 'blur(1.5px)';
+      ctx.drawImage(this.canopyCanvas, 0, 0);
+      ctx.filter = 'none';
+    }
     this.canopyMap.needsUpdate = true;
   }
 
@@ -344,10 +350,11 @@ export class Foliage {
       if (trunks === this.placed) this.drawCanopy(cam);
     }
     if (trunks === this.placed) {
-      if (cam.distanceTo(this.sortedAt) > 0.4) this.sort(cam);
+      if (NEAR > 0 && cam.distanceTo(this.sortedAt) > (coarse ? 1.5 : 0.4)) this.sort(cam);
       return;
     }
-    this.canopyDirty = true;
+    // On phones the 96m canopy map stays valid for 12m of walking; don't force a full redraw on every 3.6m tree cell
+    if (!coarse || !Number.isFinite(this.canopyAt.x)) this.canopyDirty = true;
     this.placed = trunks;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const LD = this.ldata.array as Float32Array;

@@ -7,23 +7,30 @@ import { mulberry32 } from './noise';
 import { mossLighting } from './shaders';
 import { groundHeight, clearing, puddleAt } from './world';
 import { buildDew } from './dew';
+import { COARSE } from './perf';
 
 const CELL = 2.6;
 // placed out to here: with the haze lighter, stands appearing seven metres off were plain to see as you walked
-const RANGE = matchMedia('(pointer: coarse)').matches ? 9 : 12;
+const RANGE = COARSE ? 8 : 12;
 const DROP = RANGE + 2.5;
 const FADE = 0.8; // seconds a stand takes to dissolve in (or a new level of detail to dissolve over the old)
 
 const START = { x: 0.12, z: -0.62 }; // a fern's crown just ahead of where you start
 // level of detail: pinnae per side (close together, overlapping a little), rows along a pinna, rachis rings.
 // Mid ferns get half the pinnae, each wider; far ones are a card per frond, the pinnae cut in its outline.
-const LODS = [
-  { pinnae: 36, rows: 7, segs: 16, widen: 1, card: false },
-  { pinnae: 18, rows: 3, segs: 8, widen: 1.5, card: false },
-  { pinnae: 0, rows: 0, segs: 8, widen: 1, card: true }, // far, in the haze: the whole frond one shape
-];
-const LOD_NEAR = 4.5; // cell centre this close: full detail
-const LOD_MID = 8; // then the middle level up to here, the far one beyond
+const LODS = COARSE
+  ? [
+      { pinnae: 18, rows: 3, segs: 10, widen: 1.5, card: false },
+      { pinnae: 10, rows: 2, segs: 7, widen: 2.1, card: false },
+      { pinnae: 0, rows: 0, segs: 6, widen: 1, card: true },
+    ]
+  : [
+      { pinnae: 36, rows: 7, segs: 16, widen: 1, card: false },
+      { pinnae: 18, rows: 3, segs: 8, widen: 1.5, card: false },
+      { pinnae: 0, rows: 0, segs: 8, widen: 1, card: true }, // far, in the haze: the whole frond one shape
+    ];
+const LOD_NEAR = COARSE ? 2.2 : 4.5; // cell centre this close: full detail
+const LOD_MID = COARSE ? 4.8 : 8; // then the middle level up to here, the far one beyond
 const RACHIS_SIDES = 4;
 type Lod = (typeof LODS)[number];
 

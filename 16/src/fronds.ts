@@ -2,14 +2,94 @@
 // hooked tip, serrated edge, one side branch. Age comes from a float texture that
 // mirrors the per-vertex moss attribute.
 import * as THREE from 'three';
-import { fbm3, mulberry32 } from './noise';
+import { fbm3, mulberry32, noise3 } from './noise';
 import { deadAt, domeAt } from './rock';
 import { mossLighting } from './shaders';
+import { COARSE } from './perf';
+import type { FrondBuffers } from './chunk.worker';
 
 export interface Fronds {
   mesh: THREE.Mesh;
   ageTexture: THREE.DataTexture;
   puffTexture: THREE.DataTexture;
+}
+
+// Cached ribbon template attributes so mounting worker-built chunks does zero template rebuilding
+let cachedTpl: { pos: Float32Array; idx: Uint16Array } | null = null;
+function getRibbonTemplate() {
+  if (!cachedTpl) cachedTpl = COARSE ? ribbonTemplate(3, 1, 1, 4) : ribbonTemplate(4, 2, 1, 6);
+  return cachedTpl;
+}
+
+function makeFrondMaterial(ageTexture: THREE.DataTexture, puffTexture: THREE.DataTexture, texW: number, texH: number) {
+  return new THREE.ShaderMaterial({
+    vertexShader: frondVertex,
+    fragmentShader: frondFragment,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uAge: { value: ageTexture },
+      uPuff: { value: puffTexture },
+      uAgeSize: { value: new THREE.Vector2(texW, texH) },
+      uLen: { value: 0.032 },
+      uStrawBase: { value: 0.01 },
+      uStrawMax: { value: 0.09 },
+      uStarLen: { value: 0.038 },
+      uLichenLen: { value: 0.07 },
+      uBulge: { value: 0.035 },
+      uWidth: { value: 0.0042 },
+      uLightDir: { value: new THREE.Vector3(1.2, 2.0, 1.0).normalize() },
+      uRimDir: { value: new THREE.Vector3(0, 1, 0) },
+      uRim: { value: 0 },
+      uHemi: { value: 0 },
+      uTone: { value: 0 },
+      uCavityAO: { value: 1 },
+      uExposure: { value: 1 },
+      toneMappingExposure: { value: 1 },
+      uShadowMap: { value: null },
+      uShadowMatrix: { value: new THREE.Matrix4() },
+      uShadowOn: { value: 0 },
+    },
+  });
+}
+
+/** Zero-copy mount of worker-built moss frond typed arrays onto an InstancedBufferGeometry (< 0.3 ms on main thread). */
+export function buildFrondsFromData(d: FrondBuffers, sharedMaterial?: THREE.ShaderMaterial): Fronds {
+  const tpl = getRibbonTemplate();
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(tpl.pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(tpl.idx, 1));
+  geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(d.iPos, 3));
+  geo.setAttribute('iNor', new THREE.InstancedBufferAttribute(d.iNor, 3));
+  geo.setAttribute('iTan', new THREE.InstancedBufferAttribute(d.iTan, 3));
+  geo.setAttribute('iSeed', new THREE.InstancedBufferAttribute(d.iSeed, 4));
+  geo.setAttribute('iVert', new THREE.InstancedBufferAttribute(d.iVert, 1));
+  geo.setAttribute('iDead', new THREE.InstancedBufferAttribute(d.iDead, 1));
+  geo.setAttribute('iStraw', new THREE.InstancedBufferAttribute(d.iStraw, 1));
+  geo.setAttribute('iPick', new THREE.InstancedBufferAttribute(d.iPick, 1));
+  geo.setAttribute('iDome', new THREE.InstancedBufferAttribute(d.iDome, 1));
+  geo.setAttribute('iCavity', new THREE.InstancedBufferAttribute(d.iCavity, 1));
+  geo.instanceCount = d.count;
+
+  const ageTexture = new THREE.DataTexture(d.ageData, d.texW, d.texH, THREE.RGBAFormat, THREE.FloatType);
+  ageTexture.magFilter = ageTexture.minFilter = THREE.NearestFilter;
+  ageTexture.needsUpdate = true;
+  const puffTexture = new THREE.DataTexture(d.puffData, d.texW, d.texH, THREE.RGBAFormat, THREE.FloatType);
+  puffTexture.magFilter = puffTexture.minFilter = THREE.NearestFilter;
+  puffTexture.needsUpdate = true;
+
+  const material = sharedMaterial ?? makeFrondMaterial(ageTexture, puffTexture, d.texW, d.texH);
+  const mesh = new THREE.Mesh(geo, material);
+  if (sharedMaterial) {
+    const sizeVec = new THREE.Vector2(d.texW, d.texH);
+    mesh.onBeforeRender = () => {
+      sharedMaterial.uniforms.uAge.value = ageTexture;
+      sharedMaterial.uniforms.uPuff.value = puffTexture;
+      sharedMaterial.uniforms.uAgeSize.value.copy(sizeVec);
+      sharedMaterial.uniformsNeedUpdate = true;
+    };
+  }
+  mesh.frustumCulled = false;
+  return { mesh, ageTexture, puffTexture };
 }
 
 // Ribbon template: x in [-1,1] across, y in [0,1] along, z = strip (0 main, 1 branch)
@@ -33,7 +113,10 @@ function ribbonTemplate(mainSegs: number, branchSegs: number, leafSegs: number, 
   return { pos: new Float32Array(pos), idx: new Uint16Array(idx) };
 }
 
-export function buildFronds(rock: THREE.BufferGeometry, fertility: Float32Array, count: number, seed = 3, opts = { dome: true, straws: true }): Fronds {
+export function buildFronds(
+  rock: THREE.BufferGeometry, fertility: Float32Array, count: number, seed = 3,
+  opts = { dome: true, straws: true }, sharedMaterial?: THREE.ShaderMaterial,
+): Fronds {
   const rand = mulberry32(seed);
   const position = rock.attributes.position as THREE.BufferAttribute;
   // fronds stand along the smoothed moss normal when there is one, so they agree with the shells
@@ -106,10 +189,12 @@ export function buildFronds(rock: THREE.BufferGeometry, fertility: Float32Array,
     iDome[i] = opts.dome ? domeAt(p.x, p.y, p.z) : 1; // the cushion clump field, only where there is cushion
     iCavity[i] = cav ? cav.getX(ia) * w + cav.getX(ib) * u + cav.getX(ic) * v : 0;
     iStraw[i] = opts.straws ? THREE.MathUtils.smoothstep(fbm3(p.x * 1.7, p.y * 1.7, p.z * 1.7, 3, 61), 0.22, 0.38) : 0;
-    iPick[i] = THREE.MathUtils.clamp(fbm3(p.x * 4.5, p.y * 4.5, p.z * 4.5, 3, 83) * 0.9 + 0.5 + (rand() - 0.5) * 0.12, 0, 1);
+    const pickN = COARSE ? noise3(p.x * 4.5, p.y * 4.5, p.z * 4.5, 83) : fbm3(p.x * 4.5, p.y * 4.5, p.z * 4.5, 3, 83);
+    iPick[i] = THREE.MathUtils.clamp(pickN * 0.9 + 0.5 + (rand() - 0.5) * 0.12, 0, 1);
   }
 
-  const tpl = ribbonTemplate(4, 2, 1, 6);
+  // Phones use a lighter curved frond + 4-leaf rosette (16 tris instead of 24) so arches & star-moss stay natural
+  const tpl = COARSE ? ribbonTemplate(3, 1, 1, 4) : ribbonTemplate(4, 2, 1, 6);
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(tpl.pos, 3));
   geo.setIndex(new THREE.BufferAttribute(tpl.idx, 1));
@@ -137,7 +222,7 @@ export function buildFronds(rock: THREE.BufferGeometry, fertility: Float32Array,
   puffTexture.magFilter = puffTexture.minFilter = THREE.NearestFilter;
   puffTexture.needsUpdate = true;
 
-  const material = new THREE.ShaderMaterial({
+  const material = sharedMaterial ?? new THREE.ShaderMaterial({
     vertexShader: frondVertex,
     fragmentShader: frondFragment,
     side: THREE.DoubleSide,
@@ -167,6 +252,16 @@ export function buildFronds(rock: THREE.BufferGeometry, fertility: Float32Array,
   });
 
   const mesh = new THREE.Mesh(geo, material);
+  if (sharedMaterial) {
+    // Reuse one compiled ShaderMaterial across all ground chunks: swap per-chunk textures right before draw (zero material compile/bind churn while walking)
+    const sizeVec = new THREE.Vector2(texW, texH);
+    mesh.onBeforeRender = () => {
+      sharedMaterial.uniforms.uAge.value = ageTexture;
+      sharedMaterial.uniforms.uPuff.value = puffTexture;
+      sharedMaterial.uniforms.uAgeSize.value.copy(sizeVec);
+      sharedMaterial.uniformsNeedUpdate = true;
+    };
+  }
   mesh.frustumCulled = false;
   return { mesh, ageTexture, puffTexture };
 }

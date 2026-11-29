@@ -5,6 +5,7 @@
 import { mulberry32 } from './noise';
 import type { Fungi, FungusKind } from './fungi';
 import { clearing, puddleAt } from './world';
+import { COARSE } from './perf';
 
 // how often each kind stands about in the forest, by weight
 const MIX: [FungusKind, number][] = [['funnel', 0.24], ['finger', 0.2], ['chanterelle', 0.18], ['puffball', 0.16], ['agaric', 0.1], ['porcini', 0.12], ['slippery', 0.1], ['morel', 0.06], ['waxcap', 0.1]];
@@ -16,11 +17,11 @@ function pickKind(k: number): FungusKind {
 }
 
 const CELL = 1.6;
-const RANGE = 5; // cells whose centre is this close are placed
-const DROP = 7; // and taken away past this
+const RANGE = COARSE ? 3.8 : 5; // cells whose centre is this close are placed
+const DROP = RANGE + 2; // and taken away past this
 // the groups out in the wood: only the kinds that are models (drawing one costs no building)
 const GROUP_CELL = 2.5;
-const GROUP_RANGE = matchMedia('(pointer: coarse)').matches ? 8 : 11;
+const GROUP_RANGE = COARSE ? 7 : 11;
 const GROUP_DROP = GROUP_RANGE + 3;
 
 interface Cell { keys: string[] }

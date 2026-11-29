@@ -7,12 +7,12 @@
 import * as THREE from 'three';
 import { mossLighting } from './shaders';
 import { groundHeight, TREE_CELL, trunkInCell, type Trunk } from './world';
+import { COARSE } from './perf';
 
-
-const RANGE = 34; // trunks are placed this far out
-const LOD_DIST = [4.5, 12]; // fine up to here, mid up to the next, far beyond
+const RANGE = COARSE ? 25 : 34; // trunks are placed this far out
+const LOD_DIST = COARSE ? [3.2, 9] : [4.5, 12]; // fine up to here, mid up to the next, far beyond
 const HEIGHT = 30;
-const MAX = 600;
+const MAX = COARSE ? 320 : 600;
 
 export { TREE_CELL, trunkInCell, type Trunk } from './world';
 
@@ -81,7 +81,7 @@ export class Trees {
       const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: birch ? { BIRCH: 1 } : {} });
       setup(mat);
       const fl = birch ? BIRCH_FLARE : 1;
-      return [trunkGeometry(48, 40, fl), trunkGeometry(16, 14, fl), trunkGeometry(8, 3, fl)].map((g) => {
+      return [trunkGeometry(COARSE ? 22 : 48, COARSE ? 16 : 40, fl), trunkGeometry(COARSE ? 12 : 16, COARSE ? 10 : 14, fl), trunkGeometry(COARSE ? 6 : 8, 3, fl)].map((g) => {
         const m = new THREE.InstancedMesh(g, mat, MAX);
         m.count = 0;
         m.frustumCulled = false;
@@ -387,7 +387,8 @@ void main() {
   float px = length(fwidth(vBark));
   float fine = 1.0 - smoothstep(0.002, 0.006, px);
   col = mix(col, mix(vec3(0.74, 0.72, 0.68), col, 0.55), (1.0 - fine) * (1.0 - dark)); // the black marks stay black far off
-  // the relief: a millimetre or two, by finite differences round and up
+  // the relief: a millimetre or two, by finite differences round and up (skipped on phones: 3x cheaper birch bark)
+  #ifndef MOBILE_FAST
   if (fine > 0.01) {
     vec3 c1; float d1;
     float e = 0.0008;
@@ -395,6 +396,7 @@ void main() {
     vec3 T = normalize(cross(N, vec3(0.0, 1.0, 0.0)) + 1e-5), B = cross(T, N);
     N = normalize(N - (T * (hx - h) + B * (hy - h)) / e * 0.0012 * fine);
   }
+  #endif
   // green-grey algae low on the shaded side
   float side = 0.5 + 0.5 * dot(normalize(vec3(vNormal.x, 0.0, vNormal.z) + 1e-4), normalize(vec3(-L.x, 0.0, -L.z)));
   col = mix(col, col * vec3(0.72, 0.8, 0.62), side * (1.0 - smoothstep(0.3, 1.6, b.y)) * smoothstep(0.4, 0.7, n21(vBark * vec2(6.0, 3.0))) * 0.6 * (1.0 - dark));
@@ -441,6 +443,13 @@ void main() {
   float h = ridge * (0.45 + 0.4 * plate + 0.15 * flake) + (1.0 - ridge) * shred * 0.28;
 
   // pixel-width-aware bump normal: deep chasms & rough shredded crevices cast crisp relief without aliasing
+  #ifdef MOBILE_FAST
+  if (midFade > 0.01) {
+    vec2 grad = bevel * ridge * 0.65 * midFade;
+    N = normalize(N - (T0 * grad.x + B0 * grad.y));
+  }
+  float g = 0.5;
+  #else
   if (macroFade > 0.01) {
     float e = max(0.0022, px * 0.65);
     vec2 fx = fissureField(vBark + vec2(e, 0.0), px);
@@ -462,6 +471,7 @@ void main() {
     float gk = mix(0.0038, 0.0011, onPlate) * fineFade; // very craggy in crevices, smooth papery plates
     N = normalize(N - (T0 * gx + B0 * gy) / e * gk);
   }
+  #endif
 
   // ---- colours calibrated to the reference pine bark photo:
   // 1. Deep crevices: textured, weathered charcoal-grey shredded bark (pale grey splinter ridges over near-black cracks)
