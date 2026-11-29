@@ -95,6 +95,7 @@ export function soundboard(forest: Forest, sound: Sound, camera: THREE.Camera) {
   add(throws, 'button', { textContent: 'puff', onclick: () => sound.puff(ahead(), 1) });
   add(throws, 'button', { textContent: 'puff liten', onclick: () => sound.puff(ahead(), 0.45) });
   add(throws, 'button', { textContent: 'plask', onclick: () => sound.plop(ahead(), 1) });
+  add(throws, 'button', { textContent: 'ekorre', onclick: () => sound.chatter(ahead(), 1.2) });
   buttons('Svampar knarrar', FUNGI, (k) => sound.creak(ahead(), k));
 
   // the levels

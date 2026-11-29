@@ -7,7 +7,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { shellVertex, shellFragment, mossLighting } from './shaders';
-import { World, groundHeight, baseHeight, mossAt, puddleAt, type WorldHooks } from './world';
+import { World, groundHeight, land, mossAt, puddleAt, type WorldHooks } from './world';
 import { Puddles } from './puddles';
 import { Props } from './props';
 import { Ferns } from './ferns';
@@ -32,6 +32,7 @@ import { Fungarium, type Species } from './fungarium';
 import { Pouch } from './pouch';
 import { Sound } from './sound';
 import { Ants } from './ants';
+import { Squirrels, runSquirrelDebug } from './squirrels';
 import { mulberry32 } from './noise';
 
 // ?clean: the scene alone, no furniture (docs/DESIGN.md)
@@ -104,6 +105,13 @@ const shellMat = new THREE.ShaderMaterial({
 });
 const SHARED_UNIFORMS = ['uCavityAO', 'uLightDir', 'uLightDirC', 'uRimDir', 'uRim', 'uHemi', 'uTone', 'uExposure', 'toneMappingExposure', 'uShadowMap', 'uShadowMatrix', 'uShadowOn', 'uDepthOnly', 'uShadowFloor', 'uTime', 'uCanopyMap', 'uCanopyBox', 'uCanopyAmt', 'uWalker', 'uWalkDir'];
 const share = (m: THREE.ShaderMaterial) => { for (const k of SHARED_UNIFORMS) m.uniforms[k] = shellMat.uniforms[k]; };
+
+// ?debug=squirrel: isolated closeup turntable of the red squirrel on its own (drag to orbit, scroll to zoom)
+if (params.get('debug') === 'squirrel') {
+  const s = new Sound(camera);
+  runSquirrelDebug(renderer, canvas, share, lightDir, () => s.chatter(new THREE.Vector3(0, 0.12, 0), 1.3));
+  await new Promise(() => {}); // keep isolated debug viewer running without booting the forest
+}
 
 // ---- moss size: day 05's numbers at 175 %
 const BASE = { height: 0.012, bulge: 0.035, len: 0.032, star: 0.038, lichen: 0.07, width: 0.0042 };
@@ -227,9 +235,15 @@ shellMat.uniforms.uCanopyBox.value = foliage.canopyBox;
 // wood ants on trails from a nest in the moss up the trunks
 const ants = new Ants(share, camera);
 scene.add(ants.mesh);
+// shy Eurasian red squirrels foraging on the moss hills and spiralling up spruce trunks
+const squirrels = new Squirrels(share, {
+  chatter: (p, alarm) => sound.chatter(p, alarm),
+  trail: (p) => spores.trail(p),
+});
+scene.add(squirrels.root);
 
-// the floor beyond the chunks: a big plane a hair under the moss, following the swells, recentred as you go
-const farGeo = new THREE.PlaneGeometry(60, 60, 90, 90);
+// the floor beyond the chunks: a big plane under the moss following the hills, recentred as you go
+const farGeo = new THREE.PlaneGeometry(60, 60, 120, 120);
 farGeo.rotateX(-Math.PI / 2);
 const farBase = Float32Array.from((farGeo.attributes.position as THREE.BufferAttribute).array as Float32Array);
 const farFloor = new THREE.Mesh(farGeo, farMat);
@@ -242,8 +256,12 @@ function placeFarFloor(px: number, pz: number) {
   farCentre.set(sx, sz);
   const p = farGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
-    const x = farBase[i * 3] + sx, z = farBase[i * 3 + 2] + sz;
-    p.setXYZ(i, x, baseHeight(x, z) - 0.03, z); // not the hills at the trunks: on this coarse grid they were tents through the trunks' feet
+    const lx = farBase[i * 3], lz = farBase[i * 3 + 2];
+    const x = lx + sx, z = lz + sz;
+    // follow smooth land() (never aliasing the fine moss hummocks on this coarse grid) and dip deeper
+    // underneath the near chunk radius so coarse chords across concave hill valleys never poke through
+    const nearDrop = 0.24 * (1 - THREE.MathUtils.smoothstep(Math.hypot(lx, lz), 4.5, 7.5));
+    p.setXYZ(i, x, land(x, z) - 0.06 - nearDrop, z);
   }
   p.needsUpdate = true;
   farGeo.computeVertexNormals();
@@ -286,6 +304,7 @@ function renderShadow(centre: THREE.Vector3) {
   boulders.forShadow(true);
   foliage.forShadow(true);
   floorBits.forShadow(true);
+  squirrels.forShadow(true);
   farFloor.visible = false;
   ants.mesh.visible = false; // too small to cast anything worth the map
   const puddlesVis = puddles.root.visible;
@@ -299,6 +318,7 @@ function renderShadow(centre: THREE.Vector3) {
   boulders.forShadow(false);
   foliage.forShadow(false);
   floorBits.forShadow(false);
+  squirrels.forShadow(false);
   farFloor.visible = true;
   ants.mesh.visible = true;
   puddles.root.visible = puddlesVis;
@@ -476,7 +496,42 @@ muteButton.addEventListener('click', toggleMute);
 addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !e.repeat) toggleMute(); });
 showMute();
 const gyroButton = document.querySelector<HTMLButtonElement>('.gyro')!;
-if (coarse) document.body.classList.add('touch');
+const touch = params.has('touch') || coarse;
+if (touch) document.body.classList.add('touch');
+
+// phones only: frosted touch controls card + ? help toggle (describing Day 16's touch gestures)
+const helpButton = document.querySelector<HTMLButtonElement>('.help')!;
+const veil = document.querySelector<HTMLElement>('.veil')!;
+let helpOpen = false;
+let showTouchHelp = (_on: boolean, _first = false) => {};
+if (touch) {
+  const icon = (w: number, h: number, box: string, body: string) =>
+    `<svg width="${w}" height="${h}" viewBox="${box}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const headphones =
+    '<svg width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 13.6V11.6a7.5 7.5 0 0 1 15 0v2" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round"/><g fill="currentColor"><rect x="3" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="5.2" y="12.4" width="2.7" height="8.6" rx="1.35"/><rect x="17.9" y="13.2" width="3.1" height="6.6" rx="1.55"/><rect x="16.1" y="12.4" width="2.7" height="8.6" rx="1.35"/></g></svg>';
+  veil.innerHTML = `<div class="card">
+    ${headphones}
+    <b>Headphones recommended</b><i lang="ja">ヘッドホン推奨</i>
+    <ul>
+      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3" fill="currentColor" stroke="none" /><path d="M4.5 6.5 1 10l3.5 3.5M23.5 6.5 27 10l-3.5 3.5" />')}Drag to look</li>
+      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><circle cx="14" cy="10" r="8" />')}Hold to walk &amp; steer</li>
+      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="6" r="3.5" fill="currentColor" stroke="none" /><path d="M9.5 13.5 14 17.5l4.5-4" />')}Hold low to back away</li>
+      <li>${icon(28, 20, '0 0 28 20', '<circle cx="14" cy="10" r="3.5" fill="currentColor" stroke="none" /><path d="M14 2v2.5M14 15.5V18M6 10h2.5M19.5 10H22" />')}Tap to sow / fling</li>
+    </ul>
+    <em></em>
+  </div>`;
+  const foot = veil.querySelector('em')!;
+  showTouchHelp = (on: boolean, first = false) => {
+    helpOpen = on;
+    if (on) foot.textContent = first ? 'Tap to begin' : 'Tap to close';
+    veil.classList.toggle('open', on);
+    helpButton.classList.toggle('on', on);
+    helpButton.setAttribute('aria-expanded', String(on));
+  };
+  helpButton.addEventListener('click', () => { showTouchHelp(!helpOpen); helpButton.blur(); });
+  veil.addEventListener('pointerdown', (e) => e.stopPropagation());
+  veil.addEventListener('click', (e) => { e.stopPropagation(); showTouchHelp(false); });
+}
 let gyroOn = false;
 let gyroLast: { yaw: number; pitch: number } | null = null;
 // The phone's orientation as a quaternion (as three's old DeviceOrientationControls did), then the way its back
@@ -571,9 +626,11 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !fungarium.isOpen && !e.repeat) { e.preventDefault(); if (!me.climb && me.hop <= 0) me.vy = HOP; }
   if (e.code === 'Escape' && fungarium.isOpen) fungarium.close();
 });
-/** Where the sight in the middle of the screen lands: on the moss, or aimed over it, a couple of steps that way. */
+/** Where the sight in the middle of the screen lands: a squirrel if aimed at one, else the moss or a couple of steps ahead. */
 function aimAt(far = 2.6) {
   const hit = groundAt(innerWidth / 2, innerHeight / 2);
+  const sq = squirrels.pickRay(rc.ray.origin, rc.ray.direction, 11);
+  if (sq) return sq.pos;
   if (hit) return hit;
   const d = rc.ray.direction;
   const l = Math.hypot(d.x, d.z) || 1;
@@ -582,9 +639,12 @@ function aimAt(far = 2.6) {
   return new THREE.Vector3(x, pd && pd.u < 1 ? pd.puddle.y : groundHeight(x, z), z);
 }
 const SOW_REACH = 1.05; // within this distance a click sows right on the moss; beyond it, the slingshot fires at once
-/** Click or tap to sow near you, or automatically fire an immediate slingshot shot when aiming beyond reach. */
+/** Click or tap to sow near you, or automatically fire an immediate slingshot shot when aiming beyond reach or at a squirrel. */
 function throwNear(cx = innerWidth / 2, cy = innerHeight / 2) {
   const hit = groundAt(cx, cy);
+  // clicking a shy squirrel (on the moss or up on a trunk) automatically launches a slingshot shot straight at it
+  const sq = squirrels.pickRay(rc.ray.origin, rc.ray.direction, 11);
+  if (sq) { throwTo(sq.pos, true); return; }
   const o = camera.position, r = rc.ray.direction; // groundAt aimed the ray through the point
   const h = Math.hypot(r.x, r.z) || 1;
   // how far along the line of sight, measured flat
@@ -603,6 +663,10 @@ function throwNear(cx = innerWidth / 2, cy = innerHeight / 2) {
   const pd = puddleAt(x, z);
   throwTo(new THREE.Vector3(x, pd && pd.u < 1 ? pd.puddle.y : groundHeight(x, z), z), false);
 }
+const SPORE_CAP_COL: Record<FungusKind, number> = {
+  funnel: 0x9b6e24, finger: 0xd9a832, chanterelle: 0xe69e18, puffball: 0xd6cdb4,
+  agaric: 0xc42212, porcini: 0x6b3e1e, slippery: 0x7c451c, morel: 0x5c422c, waxcap: 0x6a6358,
+};
 /** Flung at the sight, arcing over the moss like a grenade. */
 function throwAt() { throwTo(aimAt(), true); }
 function throwTo(hit: THREE.Vector3, far: boolean) {
@@ -624,14 +688,17 @@ function throwTo(hit: THREE.Vector3, far: boolean) {
   const from = far ? sling.pouchWorld(camera) : camera.position.clone().add(new THREE.Vector3(0, -0.03, 0)).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.15);
   const kind = throwKind;
   const land = (p: THREE.Vector3, size: number) => {
+    const hitSq = squirrels.dustNear(p, 1.05, new THREE.Color(SPORE_CAP_COL[kind]));
     const pd = puddleAt(p.x, p.z);
-    if (pd && pd.u < 1.0) {
+    if (pd && pd.u < 1.0 && p.y <= pd.puddle.y + 0.15) {
       sound.plop(p, size);
       puddles.splash(p.x, p.z, clock.elapsedTime, 0.7 + 0.5 * size);
       if (pd.u < 0.94) return; // spores landing in open water ripple instead of sprouting underwater
     } else {
       sound.puff(p, size);
     }
+    // if the shot hit a squirrel perched high up on a trunk, dust it without spawning floating mushrooms in mid-air
+    if (hitSq && p.y > groundHeight(p.x, p.z) + 0.35) return;
     // the cloud settles first; then, one after another, they push up
     setTimeout(() => {
       fungi.spawn(kind, p.x, fungusFoot(p.x, p.z), p.z);
@@ -839,7 +906,7 @@ const sunScreen = new THREE.Vector3();
 const camDir = new THREE.Vector3();
 let focus = 1;
 // dev: tuning handles in the console
-if (import.meta.env.DEV) Object.assign(window, { renderShadow, foliage, oaks, boulders, floorBits, puddles, sound, forest, trees, ants, ferns, props, fungi, fungarium, spores, throwAt, shellMat, lensMat, atmosMat, camera, aoPass, lens, atmos, beautyRT, scene, renderer, composer, world, me, look });
+if (import.meta.env.DEV) Object.assign(window, { renderShadow, foliage, oaks, boulders, floorBits, puddles, squirrels, sound, forest, trees, ants, ferns, props, fungi, fungarium, spores, throwAt, shellMat, lensMat, atmosMat, camera, aoPass, lens, atmos, beautyRT, scene, renderer, composer, world, me, look });
 // loading (as day 12's ink drawing): the splash, a card in the middle, over the forest drawn as a golden wire mesh
 // (everything in its plain geometry, the moss's shells one sheet). Once the models are in and the picture's
 // shaders compiled, and the card has been up two seconds and a half, the card goes and the picture fades in over
@@ -876,6 +943,7 @@ function drawWire() {
   document.body.append(snap);
   loading = false;
   document.body.classList.remove('loading');
+  if (touch && !document.body.classList.contains('clean')) showTouchHelp(true, true);
   splash!.classList.add('gone');
   setTimeout(() => splash!.remove(), 1000);
   // the picture's first frames underneath first, then the mesh fades off them
@@ -898,6 +966,7 @@ if (params.has('debug')) vegboard([
   { name: 'leaves, sorrel', objects: [floorBits.root] },
   { name: 'grass, flowers', objects: floorBits.flora },
   { name: 'puddles', objects: [puddles.root] },
+  { name: 'squirrels', objects: [squirrels.root] },
 ], () => shadowCentre.set(Infinity, 0, 0), [
   // to the nearest oak, a crown's width off on its sunny side, looking up at it
   { label: 'go to oak', run: () => {
@@ -914,6 +983,15 @@ if (params.has('debug')) vegboard([
     const d = Math.max(p.rx, p.rz) * 0.95 + 0.14;
     me.x = p.x - SUN_FLAT.x * d; me.z = p.z - SUN_FLAT.y * d;
     look.yaw = look.tYaw = Math.atan2(-(p.x - me.x), -(p.z - me.z)); look.pitch = look.tPitch = -0.22;
+  } },
+  // to a squirrel, keeping just outside its flee range so you can watch it or lob spores at it
+  { label: 'go to squirrel', run: () => {
+    const sq = squirrels.list.slice().sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0];
+    if (!sq) return;
+    const a = Math.atan2(lightDir.z, lightDir.x) + 0.6;
+    me.x = sq.x - Math.cos(a) * 4.7; me.z = sq.z - Math.sin(a) * 4.7;
+    look.yaw = look.tYaw = Math.atan2(-(sq.x - me.x), -(sq.z - me.z));
+    look.pitch = look.tPitch = THREE.MathUtils.clamp(Math.atan2(sq.y + 0.12 - (groundHeight(me.x, me.z) + 0.14), 4.7), -0.4, 0.7);
   } },
 ]);
 
@@ -953,6 +1031,7 @@ renderer.setAnimationLoop(() => {
   puddles.update(me.x, me.z);
   boulders.update(me.x, me.z);
   ants.update(dt, me.x, me.z, trees.trunks);
+  squirrels.update(dt, me.x, me.z, fx, fz, trees.trunks);
   placeFarFloor(me.x, me.z);
   // the shadow map follows a point ahead of you
   const centre = new THREE.Vector3(me.x + fx * 1.4, me.y, me.z + fz * 1.4);

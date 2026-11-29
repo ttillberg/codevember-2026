@@ -217,7 +217,7 @@ export function mossAt(x: number, y: number, z: number) {
   const pd = puddleAt(x, z);
   const dry = pd ? ss(pd.u, 0.98, 1.24) : 1;
   if (dry < 0.04) return 0;
-  const holes = fbm3(x * 1.3, 0, z * 1.3, 3, 21) + 1.6 * (y - land(x, z) - 0.02);
+  const holes = fbm3(x * 1.3, 0, z * 1.3, 3, 21) + 1.25 * (y - land(x, z) - 0.02);
   const cover = ss(holes, -0.5, -0.36) * dry;
   if (cover < 0.04) return 0;
   return cover * (0.78 + 0.22 * (fbm3(x * 4, y * 4, z * 4, 2, 24) * 0.5 + 0.5));

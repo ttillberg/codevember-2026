@@ -139,6 +139,17 @@ export class Spores {
     }
   }
 
+  /** A tiny drifting wisp & glitter shed by a spore-dusted squirrel as it scampers away. */
+  trail(p: THREE.Vector3) {
+    const r = Math.random;
+    for (let k = 0; k < Math.max(2, Math.round(4 * Q)); k++) {
+      this.emit(p, (r() - 0.5) * 0.04, 0.02 + r() * 0.05, (r() - 0.5) * 0.04, 1.4 + r() * 1.2, 0.014 + r() * 0.01, 0, 2.0 + r(), 0.01, 1.4);
+    }
+    for (let k = 0; k < Math.max(8, Math.round(24 * Q)); k++) {
+      this.emit(p, (r() - 0.5) * 0.14, 0.01 + r() * 0.12, (r() - 0.5) * 0.14, 1.0 + r() * 1.4, 0.0007 + r() * 0.0007, 1, 1, 0, 1.4);
+    }
+  }
+
   /** A puffball pressed: a jet of spore smoke out of its pore, up and over, settling around it. */
   puff(p: THREE.Vector3) {
     const r = Math.random;

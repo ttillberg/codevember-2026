@@ -129,6 +129,43 @@ export class Sound {
     s.start(t, Math.random() * 1.5); s.stop(t + len + 0.03);
   }
 
+  /** Red squirrel alarm chatter: a rapid run of sharp woody "chuk-chuk-chuk!" barks, spatialised to p. */
+  chatter(p?: THREE.Vector3, alarm = 1) {
+    const ctx = this.ctx;
+    if (!ctx || !this.noise || !this.out) return;
+    const { gain, pan } = this.place(p);
+    const amp = gain * Math.min(1.4, 0.65 + 0.45 * alarm);
+    if (amp < 0.015) return;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    panner.connect(this.out);
+    if (this.send) panner.connect(this.send);
+    const n = alarm > 1 ? 5 + Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 2);
+    let t = ctx.currentTime + 0.01;
+    for (let i = 0; i < n; i++) {
+      // sharp nasal bark chirp gliding down rapidly
+      const osc = ctx.createOscillator(), og = ctx.createGain();
+      const f0 = (1650 + Math.random() * 650) * (alarm > 1 ? 1.18 : 1);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.42, t + 0.042);
+      og.gain.setValueAtTime(0.0001, t);
+      og.gain.linearRampToValueAtTime(0.11 * amp, t + 0.004);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+      osc.connect(og).connect(panner);
+      osc.start(t); osc.stop(t + 0.055);
+      // raspy dry "chuk" transient layered over the chirp
+      const s = this.source(ctx), bp = ctx.createBiquadFilter(), sg = ctx.createGain();
+      bp.type = 'bandpass'; bp.frequency.value = 2600 + Math.random() * 900; bp.Q.value = 3.2;
+      sg.gain.setValueAtTime(0.0001, t);
+      sg.gain.linearRampToValueAtTime(0.16 * amp, t + 0.003);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+      s.connect(bp).connect(sg).connect(panner);
+      s.start(t, Math.random() * 1.5); s.stop(t + 0.04);
+      t += 0.07 + Math.random() * 0.045;
+    }
+  }
+
   /** A soft puff of spores at p (landing, sowing): `size` 0..1, a burst bigger than a sowing. */
   puff(p?: THREE.Vector3, size = 1) {
     const ctx = this.ctx;

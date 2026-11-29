@@ -52,10 +52,25 @@ canvas:active { cursor: grabbing; }
 body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 @keyframes fire { 0% { transform: scale(0.6); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
 .clean .target { display: none; }
-/* top right, phones only: turn the phone to look around */
-.gyro {
-  display: none; position: fixed; z-index: 3;
+/* top right, phones only: controls help (rightmost), gyro, and mute */
+.help {
+  display: none; position: fixed; z-index: 6;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
+  font: 600 15px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  transition: background 0.2s, color 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.help:active { transform: scale(0.94); }
+.help.on { background: #f4f4f2; color: #14100a; }
+body.touch .help { display: grid; }
+.clean .help { display: none; }
+/* top right, phones only: turn the phone to look around (left of help) */
+.gyro {
+  display: none; position: fixed; z-index: 6;
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 44px);
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -65,11 +80,10 @@ body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 .gyro:active { transform: scale(0.94); }
 .gyro.on { background: #f4f4f2; color: #14100a; }
 body.touch .gyro { display: grid; }
-@media (max-width: 640px) { .gyro { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
 .clean .gyro { display: none; }
-/* top right: the sound on or off, the gyro's round button; on a phone it sits left of the gyro */
+/* top right: the sound on or off, the gyro's round button; on a phone it sits left of the gyro and help */
 .mute {
-  display: grid; position: fixed; z-index: 3;
+  display: grid; position: fixed; z-index: 6;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
@@ -81,17 +95,60 @@ body.touch .gyro { display: grid; }
 .mute .off, .mute.muted .on { display: none; }
 .mute.muted .off { display: inline; }
 .mute.muted { opacity: 0.7; }
-body.touch .mute { right: calc(max(24px, env(safe-area-inset-right)) + 44px); }
+body.touch .mute { right: calc(max(24px, env(safe-area-inset-right)) + 88px); }
 @media (max-width: 640px) {
+  .help { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .gyro { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
   .mute { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
-  body.touch .mute { right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  body.touch .mute { right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
 }
 .clean .mute { display: none; }
+
+/* phones only: frosted touch controls card (at start and from the ? button) */
+.veil {
+  display: none; position: fixed; inset: 0; z-index: 5; place-items: center; box-sizing: border-box; padding: 72px 24px;
+  color: #f4f4f2; pointer-events: none; opacity: 0; visibility: hidden;
+  background: rgba(10, 8, 5, 0.35);
+  transition: opacity 0.45s ease-out, visibility 0s 0.45s;
+}
+body.touch .veil { display: grid; }
+body.touch .veil.open { opacity: 1; visibility: visible; pointer-events: auto; cursor: pointer; transition: opacity 0.45s ease-out; }
+@keyframes controls-in { from { opacity: 0; transform: translateY(10px); } }
+.veil .card {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: 248px; box-sizing: border-box; padding: 28px 24px 22px; border-radius: 36px;
+  text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: rgba(20, 16, 10, 0.56);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(244, 244, 242, 0.14);
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@supports (corner-shape: squircle) { .veil .card { corner-shape: squircle; border-radius: 56px; } }
+.veil.open .card { animation: controls-in 0.6s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.veil:not(.open) .card { transform: scale(0.94); }
+.veil .card > svg { opacity: 0.95; }
+.veil .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.veil .card i {
+  margin-top: -4px; font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif;
+}
+.veil .card ul {
+  display: grid; justify-content: center; justify-items: start; gap: 8px; margin: 10px 0 0; padding: 16px 0 0;
+  list-style: none; align-self: stretch; box-shadow: inset 0 1px 0 rgba(244, 244, 242, 0.16);
+  font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.veil .card li { display: flex; align-items: center; gap: 10px; }
+.veil .card li svg { flex: none; }
+.veil .card em {
+  margin-top: 10px; font-style: normal; font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em;
+  text-transform: uppercase; opacity: 0.55;
+}
+.clean .veil { display: none; }
 
 /* the fungarium: a little notebook that comes up out of the packet, olive cloth cover round a paper page */
 .fungarium [hidden] { display: none !important; }
 .fungarium {
-  position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
+  position: fixed; inset: 0; z-index: 7; display: grid; place-items: center;
   padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   background: rgba(10, 8, 5, 0.35); opacity: 0; pointer-events: none; transition: opacity 0.3s;
   user-select: none; -webkit-user-select: none;
@@ -258,7 +315,7 @@ body.touch .fungarium header .keys { display: none; }
 /* loading (as day 12): the splash, a card in the middle, over the forest drawn as a golden wire mesh; once the
    models are in and the shaders compiled, the card goes and the picture fades in over the mesh */
 .splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; pointer-events: none; transition: opacity 0.9s ease; }
-.splash img { width: min(60vw, 100vh, 860px); height: auto; aspect-ratio: 1080 / 607; display: block; border-radius: 3px;
+.splash img { width: min(60vw, 100vh, 860px); height: auto; aspect-ratio: 16 / 9; display: block; border-radius: 3px;
   box-shadow: 0 0 0 1px rgba(232, 200, 140, 0.25), 0 24px 70px rgba(0, 0, 0, 0.6); pointer-events: auto; cursor: pointer; }
 @media (orientation: portrait) { .splash img { width: 88vw; } }
 .splash.gone { opacity: 0; }
@@ -268,5 +325,5 @@ body.touch .fungarium header .keys { display: none; }
 .wiresnap { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 1.6s ease; }
 .wiresnap.gone { opacity: 0; }
 /* the controls wait for the picture */
-.target, .keymap, .pouch, .mute, .gyro, .lockpill { transition: opacity 0.8s ease; }
-body.loading :is(.target, .keymap, .pouch, .mute, .gyro, .lockpill) { opacity: 0; pointer-events: none; }
+.target, .keymap, .pouch, .mute, .gyro, .help, .lockpill { transition: opacity 0.8s ease; }
+body.loading :is(.target, .keymap, .pouch, .mute, .gyro, .help, .lockpill) { opacity: 0; pointer-events: none; }
