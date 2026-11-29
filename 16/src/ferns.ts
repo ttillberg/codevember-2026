@@ -188,6 +188,68 @@ function disposeAll(o: THREE.Object3D) {
   o.traverse((m) => { if (m instanceof THREE.Mesh) m.geometry.dispose(); });
 }
 
+/** Build a standalone preview fern or small stand centered at (0, 0, 0) using the live fern geometry & shader. */
+export function buildPreviewFern(
+  setup: (m: THREE.ShaderMaterial) => void,
+  dewMaterial: THREE.Material,
+  opts: { seed?: number; size?: number; lod?: number; stage?: number | null; count?: number; showDew?: boolean } = {},
+) {
+  const seed = opts.seed ?? 17;
+  const size = opts.size ?? 1.25;
+  const lodIdx = THREE.MathUtils.clamp(opts.lod ?? 0, 0, LODS.length - 1);
+  const lod = LODS[lodIdx];
+  const count = Math.max(1, opts.count ?? 1);
+  const rand = mulberry32(seed);
+  const b: Buf = { pos: [], nor: [], leaf: [], frond: [], idx: [], drops: [] };
+  for (let c = 0; c < count; c++) {
+    const a = (c / count) * Math.PI * 2 + rand() * 0.6;
+    const rad = c === 0 ? 0 : 0.28 + 0.22 * rand();
+    const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
+    const n = 7 + Math.floor(rand() * 5);
+    const crown = new THREE.Vector3(cx, -0.015, cz);
+    const a0 = rand() * Math.PI * 2;
+    const fernStage = rand();
+    for (let i = 0; i < n; i++) {
+      const ang = a0 + (i / n) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+      const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+      const base = crown.clone().addScaledVector(out, 0.015);
+      const L = size * (c === 0 ? 1 : 0.78 + 0.25 * rand()) * (0.65 + 0.45 * rand());
+      const rise = 0.95 + 0.4 * rand();
+      const droop = (0.08 + rand() * 0.25) * L;
+      const stage = opts.stage != null
+        ? THREE.MathUtils.clamp(opts.stage + (rand() - 0.5) * 0.12, 0.02, 0.95)
+        : (rand() < 0.65 - 0.5 * fernStage ? 0.04 + 0.14 * rand() : 0.58 + 0.3 * rand());
+      addFrond(b, lod, base, out, L, rise, droop, stage, rand() * 6.28, rand);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  g.setAttribute('leaf', new THREE.Float32BufferAttribute(b.leaf, 3));
+  g.setAttribute('frond', new THREE.Float32BufferAttribute(b.frond, 4));
+  g.setIndex(b.idx);
+  g.computeBoundingSphere();
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
+  setup(mat);
+  mat.uniforms.uFade = { value: 1 };
+  mat.uniforms.uFadeOut = { value: 0 };
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(g, mat));
+  let dewMesh: THREE.Mesh | null = null;
+  if (lodIdx === 0 && opts.showDew !== false && b.drops.length) {
+    dewMesh = buildDew(b.drops, dewMaterial);
+    group.add(dewMesh);
+  }
+  return {
+    group,
+    dispose() {
+      g.dispose();
+      mat.dispose();
+      dewMesh?.geometry.dispose();
+    },
+  };
+}
+
 export class Ferns {
   readonly root = new THREE.Group();
   readonly material: THREE.ShaderMaterial;
@@ -358,7 +420,7 @@ void main() {
   // a lady fern's (eight broad rounded lobes had read as oak leaves). Where a pinnule is only a few pixels it
   // smooths out to the pinna's outline instead of shimmering.
   float P = 28.0; // pinnules close together, nearly touching
-  float sp, fine, hw;
+  float sp, fine, hw, fr = 0.0;
   if (card) {
     // a far frond, one card: opposite pairs of pinnae out from the rachis, slanting to the tip, tapering, a little
     // toothed; where they would be finer than a pixel, just the outline
@@ -375,7 +437,7 @@ void main() {
     // oblong pinnules with round blunt tips, cut not quite to the midrib, faintly toothed (pointed ones had read
     // spiky): each a half disc at the end of a parallel-sided lobe
     sp = (u - abs(c) * 0.15) * P + 0.5;
-    float fr = fract(sp) * 2.0 - 1.0; // -1 .. 1 across one pinnule
+    fr = fract(sp) * 2.0 - 1.0; // -1 .. 1 across one pinnule
     float lobe = sqrt(max(0.0, 1.0 - fr * fr * 1.15));
     float teeth = 0.025 * abs(sin(sp * 3.14159 * 6.0)) * abs(c) * lobe;
     fine = 1.0 - smoothstep(0.1, 0.3, fwidth(u) * P);
@@ -398,17 +460,21 @@ void main() {
   vec3 green = vec3(0.08, 0.2, 0.035), gold = vec3(0.42, 0.27, 0.09), rust = vec3(0.46, 0.17, 0.045), brown = vec3(0.18, 0.08, 0.03);
   vec3 col = stage < 0.4 ? mix(green, gold, stage / 0.4) : stage < 0.75 ? mix(gold, rust, (stage - 0.4) / 0.35) : mix(rust, brown, (stage - 0.75) / 0.25);
   col *= 0.85 + 0.3 * vFrond.w;
+  float veinMask = 0.0;
+  float soriMask = 0.0;
   if (pinna) {
     // the midrib and a vein into each pinnule: paler on a green one, darker on a turned one
     float mid = 1.0 - smoothstep(0.0, 0.05, abs(c));
     float vein = (1.0 - smoothstep(0.0, 0.05, abs(fract(sp) - 0.5) * 2.0 - 0.92)) * step(0.08, abs(c)) * fine;
+    veinMask = clamp(mid + 0.55 * vein, 0.0, 1.0);
     vec3 rib = stage < 0.3 ? col * 1.3 + 0.02 : col * 0.55;
     col = mix(col, rib, clamp(mid + 0.4 * vein, 0.0, 1.0) * 0.6);
     // sori: rows of rust spore dots under each pinnule, either side of its vein
     if (under && !card) {
       vec2 g = vec2(fract(u * P * 2.0) - 0.5, abs(c) - 0.45 * hw);
       float dot1 = 1.0 - smoothstep(0.12, 0.2, length(g * vec2(1.0, 4.5)));
-      col = mix(col * 0.85, vec3(0.30, 0.12, 0.04), dot1 * step(0.15, u) * 0.9);
+      soriMask = dot1 * step(0.15, u);
+      col = mix(col * 0.85, vec3(0.30, 0.12, 0.04), soriMask * 0.9);
     }
   } else {
     col = mix(vec3(0.10, 0.05, 0.02), col * 0.7, smoothstep(0.0, 0.3, u)); // the stipe is dark low down
@@ -423,6 +489,42 @@ void main() {
   lit += rimLight(N, V) * col * 2.0 * rimShade(shadow);
   // with the sun behind you, the pinnae turned to it catch it: the counterpart of the glow through them
   lit += (SUN_GLOW * 0.8 + col * 0.6) * pow(max(dot(N, L) * 0.5 + 0.5, 0.0), 2.0) * withSun(V, L) * sunCatch(vWorldPos, shadow) * (pinna ? 1.0 : 0.4);
+  // Close overhanging fronds seen from below: thickness-based Beer-Lambert subsurface scattering (edges inward).
+  // Thin toothed margins & inter-lobe edges glow first; thicker blade core, veins, midrib & sori attenuate naturally.
+  if (under && pinna && !card) {
+    float camDist = length(cameraPosition - vWorldPos);
+    float close = 1.0 - smoothstep(0.65, 2.5, camDist);
+    float overhead = smoothstep(-0.12, 0.42, -V.y);
+    float underClose = close * overhead;
+    if (underClose > 0.002) {
+      float normC = clamp(abs(c) / max(hw, 0.001), 0.0, 1.0);
+      float outerIn = 1.0 - normC;
+      // Distance inward from both the outer toothed tip and the side margins between pinnule lobes
+      float lobeSideIn = (1.0 - abs(fr)) * 1.15;
+      float edgeIn = min(outerIn, mix(1.0, lobeSideIn, smoothstep(0.22, 0.65, normC) * fine));
+      // Optical thickness: paper-thin at every outer/lobe edge, thicker toward the blade core, dense on veins & sori
+      float tipThin = 1.0 - 0.35 * smoothstep(0.55, 1.0, u) - 0.18 * smoothstep(0.6, 1.0, vFrond.z);
+      float thick = (0.06 + 0.92 * pow(clamp(edgeIn, 0.0, 1.0), 0.85)) * tipThin + veinMask * 0.95 + soriMask * 1.25;
+      // Spectral extinction coefficients (Beer-Lambert exp(-sigma * thick)):
+      // chlorophyll passes luminous yellow-green at thin margins -> deep emerald inward; autumn shifts to honey-amber
+      vec3 sigGreen = vec3(3.6, 1.35, 6.8);
+      vec3 sigGold  = vec3(1.1, 2.35, 7.2);
+      vec3 sigBrown = vec3(3.2, 4.8, 8.5);
+      vec3 sigma = stage < 0.45
+        ? mix(sigGreen, sigGold, stage / 0.45)
+        : mix(sigGold, sigBrown, (stage - 0.45) / 0.55);
+      vec3 transmit = exp(-sigma * thick);
+      #ifdef MOBILE_FAST
+        float topLit = shadow;
+      #else
+        float topLit = shadowAt(vWorldPos, -N);
+      #endif
+      float topSun = max(dot(-N, L), 0.0) * topLit;
+      float sunThru = pow(max(dot(-V, L), 0.0), 2.4) * topLit;
+      vec3 inc = skyTint(-N, 0.55) * 0.42 + vec3(1.55, 1.18, 0.62) * (0.9 * topSun + 1.3 * sunThru);
+      lit += transmit * inc * underClose;
+    }
+  }
   // the crown sits in the moss: dark at the foot
   lit *= mix(0.4, 1.0, smoothstep(0.0, 0.12, vFrond.z));
   gl_FragColor = vec4(tonemap(grade(lit)), 1.0);

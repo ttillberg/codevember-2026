@@ -67,6 +67,32 @@ function trunkGeometry(radial: number, rings: number, fl = 1) {
   return g;
 }
 
+export function buildPreviewTrunk(
+  setup: (m: THREE.ShaderMaterial) => void,
+  opts: { birch?: boolean; radius?: number; height?: number; turn?: number } = {},
+) {
+  const birch = !!opts.birch;
+  const r = opts.radius ?? (birch ? 0.16 : 0.28);
+  const h = opts.height ?? (birch ? 0.65 : 0.72);
+  const turn = opts.turn ?? 0;
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: birch ? { BIRCH: 1 } : {} });
+  setup(mat);
+  const geo = trunkGeometry(48, 40, birch ? BIRCH_FLARE : 1);
+  const mesh = new THREE.InstancedMesh(geo, mat, 1);
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn),
+    new THREE.Vector3(r, h, r),
+  );
+  mesh.setMatrixAt(0, m);
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  return {
+    mesh,
+    dispose() { geo.dispose(); mat.dispose(); mesh.dispose(); },
+  };
+}
+
 export class Trees {
   readonly root = new THREE.Group();
   trunks: Trunk[] = []; // all placed, for collisions and the autofocus

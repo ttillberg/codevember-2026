@@ -247,8 +247,8 @@ export class Foliage {
   private mdata: THREE.InstancedBufferAttribute;
   private placed: Trunk[] | null = null;
   // every bough placed: its matrix, its data, where it hangs from (sorted into card or model as you move)
-  private allM = new Float32Array(MAX_BOUGH * 16);
-  private allD = new Float32Array(MAX_BOUGH * 4);
+  private allM: Float32Array;
+  private allD: Float32Array;
   private allN = 0;
   private sortedAt = new THREE.Vector3(Infinity, 0, 0);
   // the crowns' shade on the floor, seen from above: the crowns are too high to see from a worm's eye, but their
@@ -261,7 +261,16 @@ export class Foliage {
   private canopyAt = new THREE.Vector2(Infinity, Infinity);
   canopyDirty = true;
 
-  constructor(setup: (m: THREE.ShaderMaterial) => void, private light: THREE.Vector3) {
+  private maxBough: number;
+  private maxLeaf: number;
+  private maxNear: number;
+
+  constructor(setup: (m: THREE.ShaderMaterial) => void, private light: THREE.Vector3, caps?: { bough?: number; leaf?: number; near?: number }) {
+    this.maxBough = caps?.bough ?? MAX_BOUGH;
+    this.maxLeaf = caps?.leaf ?? MAX_LEAF;
+    this.maxNear = caps?.near ?? MAX_NEAR;
+    this.allM = new Float32Array(this.maxBough * 16);
+    this.allD = new Float32Array(this.maxBough * 4);
     this.canopyCanvas.width = this.canopyCanvas.height = CANOPY_PX;
     this.canopyMap = new THREE.CanvasTexture(this.canopyCanvas);
     this.canopyMap.flipY = false;
@@ -277,9 +286,18 @@ export class Foliage {
       this.root.add(m);
       return [m, data] as const;
     };
-    [this.boughs, this.bdata] = make(boughGeometry(), MAX_BOUGH, 'BOUGH');
-    [this.leaves, this.ldata] = make(curtainGeometry(), MAX_LEAF, 'LEAVES');
-    [this.model, this.mdata] = make(boughModel(7), MAX_NEAR, 'MODEL');
+    [this.boughs, this.bdata] = make(boughGeometry(), this.maxBough, 'BOUGH');
+    [this.leaves, this.ldata] = make(curtainGeometry(), this.maxLeaf, 'LEAVES');
+    [this.model, this.mdata] = make(boughModel(7), this.maxNear, 'MODEL');
+  }
+
+  dispose() {
+    this.canopyMap.dispose();
+    for (const m of [this.boughs, this.leaves, this.model]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      m.dispose();
+    }
   }
 
   /** The boughs into the card or the model by how near they hang to the eye (both, across the band between). */
@@ -292,7 +310,7 @@ export class Foliage {
       const o = i * 16;
       const d = Math.hypot(this.allM[o + 12] - cam.x, this.allM[o + 13] - cam.y, this.allM[o + 14] - cam.z);
       if (d > NEAR - 0.5) { CM.set(this.allM.subarray(o, o + 16), nc * 16); CD.set(this.allD.subarray(i * 4, i * 4 + 4), nc * 4); nc++; }
-      if (NEAR > 0 && d < NEAR + 0.5 && nm < MAX_NEAR) { MM.set(this.allM.subarray(o, o + 16), nm * 16); MD.set(this.allD.subarray(i * 4, i * 4 + 4), nm * 4); nm++; }
+      if (NEAR > 0 && d < NEAR + 0.5 && nm < this.maxNear) { MM.set(this.allM.subarray(o, o + 16), nm * 16); MD.set(this.allD.subarray(i * 4, i * 4 + 4), nm * 4); nm++; }
     }
     this.boughs.count = nc; this.model.count = nm;
     this.boughs.instanceMatrix.needsUpdate = this.model.instanceMatrix.needsUpdate = true;
@@ -369,11 +387,11 @@ export class Foliage {
         // down and short at the top, the lowest few grey and dying
         const top = HEIGHT * t.h - 0.6, low = 2.0 + r() * 1.5; // (from two metres: lower, they were in the way)
         // (a cone: as long low down it had read as a column, the trunk showing in bands between the whorls)
-        for (let h = low; h < top && nb < MAX_BOUGH; h += 0.2 + 0.15 * r() + h * 0.006) {
+        for (let h = low; h < top && nb < this.maxBough; h += 0.2 + 0.15 * r() + h * 0.006) {
           const n = 6 + Math.floor(r() * 3), a0 = r() * Math.PI * 2;
           const u = (h - low) / (top - low);
           const reach = (0.15 + 3.6 * Math.pow(1 - u, 1.35)) * (0.85 + 0.3 * r()) * (0.75 + t.r);
-          for (let k = 0; k < n && nb < MAX_BOUGH; k++) {
+          for (let k = 0; k < n && nb < this.maxBough; k++) {
             const az = a0 + (k / n) * Math.PI * 2 + (r() - 0.5) * 0.5;
             const rad = trunkRadius(t, az, h) * 0.9;
             p.set(t.x + Math.cos(az) * rad, foot + h, t.z + Math.sin(az) * rad);
@@ -390,11 +408,11 @@ export class Foliage {
         // whorl a metre or more apart, turned up toward the light; the lowest grey and bare, the needles thicker
         // toward the top (dense whorls to the ground made it a spruce)
         const low = 8 + r() * 4;
-        for (let h = low; h < CROWN_TOP && nb < MAX_BOUGH; h += 0.9 + 0.8 * r()) {
+        for (let h = low; h < CROWN_TOP && nb < this.maxBough; h += 0.9 + 0.8 * r()) {
           const n = 2 + Math.floor(r() * 2), a0 = r() * Math.PI * 2;
           const u = (h - low) / (CROWN_TOP - low);
           const reach = (0.6 + 2.4 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + u * 0.9)), 0.7)) * (0.8 + 0.4 * r()) * (0.6 + t.r);
-          for (let k = 0; k < n && nb < MAX_BOUGH; k++) {
+          for (let k = 0; k < n && nb < this.maxBough; k++) {
             const az = a0 + (k / n) * Math.PI * 2 + (r() - 0.5) * 1.0;
             const rad = trunkRadius(t, az, h) * 0.9;
             p.set(t.x + Math.cos(az) * rad, foot + h, t.z + Math.sin(az) * rad);
@@ -414,7 +432,7 @@ export class Foliage {
         // plus a crown-top plume so the white trunk never sticks out as an empty pole.
         const top = HEIGHT * t.h - 0.35;
         const low = 3.8 + r() * 1.2;
-        for (let h = low; h < top && nl < MAX_LEAF; ) {
+        for (let h = low; h < top && nl < this.maxLeaf; ) {
           const u = (h - low) / Math.max(top - low, 1);
           const high = h > 11.5;
           const branches = high ? 2 : 2 + (r() < 0.4 ? 1 : 0);
@@ -422,7 +440,7 @@ export class Foliage {
           // broad airy mid-crown tapering cleanly to a rounded top, slightly scaled up high for cheap coverage
           const crown = Math.sin(Math.PI * Math.min(1, 0.16 + u * 0.8));
           const reach = (0.75 + 1.45 * Math.pow(crown, 0.65)) * (high ? 1.22 : 1.0) * (0.8 + 0.4 * r());
-          for (let k = 0; k < branches && nl < MAX_LEAF; k++) {
+          for (let k = 0; k < branches && nl < this.maxLeaf; k++) {
             const az = a0 + (k / branches) * Math.PI * 2 + (r() - 0.5) * 0.85;
             const rad = trunkRadius(t, az, h) * 0.82;
             p.set(t.x + Math.cos(az) * rad, foot + h, t.z + Math.sin(az) * rad);
@@ -438,7 +456,7 @@ export class Foliage {
           h += high ? (1.2 + 0.8 * r()) : (0.6 + 0.55 * r());
         }
         // crown-top cap: 3 upward-reaching sprays right at the tip so no bare white pole pokes through
-        for (let k = 0; k < 3 && nl < MAX_LEAF; k++) {
+        for (let k = 0; k < 3 && nl < this.maxLeaf; k++) {
           const az = (k / 3) * Math.PI * 2 + r() * 0.7;
           const ht = top - 0.6 + r() * 0.4;
           p.set(t.x, foot + ht, t.z);

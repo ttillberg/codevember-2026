@@ -42,6 +42,25 @@ export function oakInCell(ix: number, iz: number): Oak | null {
   return { x: best.x, z: best.z, turn: r() * Math.PI * 2, s: 1.3 + 0.3 * r() };
 }
 
+let oakGeoPromise: Promise<THREE.BufferGeometry | null> | null = null;
+/** Load oak.glb geometry once and share it across Oaks and preview tools. */
+export function loadOakGeometry(): Promise<THREE.BufferGeometry | null> {
+  if (!oakGeoPromise) {
+    oakGeoPromise = new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}oak.glb`).then((gltf) => {
+      let geo: THREE.BufferGeometry | null = null;
+      gltf.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) geo = (o as THREE.Mesh).geometry; });
+      return geo;
+    }).catch((e) => { console.warn('oak.glb', e); return null; });
+  }
+  return oakGeoPromise;
+}
+
+export function createOakMaterial(setup: (m: THREE.ShaderMaterial) => void) {
+  const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
+  setup(material);
+  return material;
+}
+
 export class Oaks {
   readonly root = new THREE.Group();
   oaks: Oak[] = [];

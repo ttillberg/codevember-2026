@@ -16,7 +16,7 @@ const ALERT_DIST = 4.4;
 const FLEE_DIST = 3.4;
 
 type State = 'forage' | 'alert' | 'flee' | 'climb' | 'perch';
-type AnimMode = 'sit' | 'alert' | 'bound' | 'climb' | 'perch';
+export type AnimMode = 'sit' | 'alert' | 'bound' | 'climb' | 'perch';
 
 // ---- 14-bone hierarchical squirrel rig (neutral semi-crouched bind pose, facing +Z, feet at y = 0)
 const B_PELVIS = 0, B_SPINE = 1, B_CHEST = 2, B_NECK = 3, B_HEAD = 4;
@@ -918,7 +918,7 @@ export class Squirrels {
   }
 }
 
-export { squirrelGeometry };
+export { squirrelGeometry, makeSquirrelMesh, evalBones };
 
 /** Isolated closeup turntable (`?debug=squirrel`): orbit, zoom, and inspect all poses/animations/spores up close. */
 export function runSquirrelDebug(

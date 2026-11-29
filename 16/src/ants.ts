@@ -242,6 +242,49 @@ void main() {
 }
 `;
 
+/** Build 1 hero wood/carpenter ant or a small marching column centered at (0, 0, 0) using live ant geometry & shader. */
+export function buildPreviewAnts(setup: (m: THREE.ShaderMaterial) => void, count = 1) {
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: {} });
+  setup(mat);
+  const g = antGeometry();
+  const n = Math.max(1, count);
+  const phase = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+  const walk = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+  g.setAttribute('aPhase', phase);
+  g.setAttribute('aWalk', walk);
+  const mesh = new THREE.InstancedMesh(g, mat, n);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3(1, 1, 1);
+  const p = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    if (n === 1) {
+      p.set(0, 0, 0);
+      q.identity();
+    } else {
+      const t = (i / (n - 1) - 0.5) * 0.05;
+      const lane = Math.sin(i * 1.7) * 0.004;
+      p.set(lane, 0, t);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.cos(i * 1.7) * 0.16);
+    }
+    mesh.setMatrixAt(i, m.compose(p, q, s));
+    (phase.array as Float32Array)[i] = i * 1.7;
+    (walk.array as Float32Array)[i] = 1;
+  }
+  mesh.count = n;
+  mesh.instanceMatrix.needsUpdate = true;
+  phase.needsUpdate = true;
+  walk.needsUpdate = true;
+  mesh.frustumCulled = false;
+  return {
+    mesh,
+    phase,
+    walk,
+    count: n,
+    dispose() { g.dispose(); mat.dispose(); mesh.dispose(); },
+  };
+}
+
 export class Ants {
   readonly mesh: THREE.InstancedMesh;
   private trails = new Map<string, Trail>();

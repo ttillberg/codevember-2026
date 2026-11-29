@@ -1,0 +1,1345 @@
+// Live HMR Asset Registry & Factory for the Day 16 3D Preview Editor.
+// Every procedural generator, GLB loader, and shader module in Day 16 is imported here so that
+// `preview.ts` can treat this module as a single Vite HMR boundary: editing ANY shader or asset
+// generator hot-swaps the active specimen in place without reloading the page or losing camera state.
+import * as THREE from 'three';
+import { shellVertex, shellFragment, mossLighting } from './shaders';
+import { Fungi, type FungusKind, type Cluster } from './fungi';
+import { SPECIES } from './fungarium';
+import { loadModels } from './models';
+import { buildPreviewTrunk, trunkFoot, type Trunk } from './trees';
+import { Foliage } from './foliage';
+import { loadOakGeometry, createOakMaterial } from './oak';
+import { buildPreviewFern } from './ferns';
+import { buildPreviewFloorKind } from './floor';
+import { buildFronds } from './fronds';
+import { Props } from './props';
+import { buildPreviewBoulder } from './boulders';
+import { buildRock, deadAt, pillowAt, domeAt } from './rock';
+import { squirrelGeometry, makeSquirrelMesh, evalBones, type AnimMode } from './squirrels';
+import { buildPreviewAnts } from './ants';
+import { dressSurface, SPECIES as MOSS_SPECIES, type WorldHooks } from './world';
+import { makeDewMaterial, buildDew } from './dew';
+import { fbm3, mulberry32 } from './noise';
+
+// Keep a reference to Props so edits to props.ts bubble cleanly into this HMR boundary too.
+void Props;
+
+export type AssetCategory = 'Mushrooms' | 'Trees' | 'Greens' | 'Rocks' | 'Animals';
+
+export const CATEGORY_ORDER: AssetCategory[] = ['Mushrooms', 'Trees', 'Greens', 'Rocks', 'Animals'];
+
+export type ControlDef =
+  | { kind: 'select'; key: string; label: string; options: { value: string; label: string }[]; default: string; rebuild?: boolean }
+  | { kind: 'range'; key: string; label: string; min: number; max: number; step: number; default: number; rebuild?: boolean }
+  | { kind: 'toggle'; key: string; label: string; default: boolean; rebuild?: boolean };
+
+export interface AssetDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  category: AssetCategory;
+  sourceFile: string;
+  defaultSeed: number;
+  /** Default camera elevation/distance hint; bounding box still auto-frames accurately. */
+  defaultPreset?: 'threeQuarter' | 'below' | 'front' | 'top';
+  controls: ControlDef[];
+  build: (ctx: BuildContext) => BuiltSpecimen;
+}
+
+export interface BuildContext {
+  seed: number;
+  params: Record<string, string | number | boolean>;
+  share: (m: THREE.ShaderMaterial) => void;
+  hooks: WorldHooks;
+  dewMaterial: THREE.ShaderMaterial;
+  lightDir: THREE.Vector3;
+  camera: THREE.PerspectiveCamera;
+  /** Call when async geometry (GLB) finishes loading so the viewport can refresh framing/shadows. */
+  onAsyncReady: () => void;
+}
+
+export interface BuiltSpecimen {
+  root: THREE.Object3D;
+  /** Optional explicit bounding box (in world/local space) for crisp framing. */
+  bounds?: THREE.Box3;
+  /** Called every animation frame with simulation dt (respecting wind/speed & pause) and elapsed sim time. */
+  update?: (dt: number, simTime: number, rawDt: number) => void;
+  /** Called when a non-rebuild control changes live. */
+  onParamChange?: (params: Record<string, string | number | boolean>) => void;
+  /** Optional shadow-pass visibility toggle (e.g. hide fine fronds or fur shells during shadow map pass). */
+  forShadow?: (on: boolean) => void;
+  /** Optional hint to hide the ground plinth (e.g. squirrel climbing a vertical bark post). */
+  hidePlinth?: () => boolean;
+  /** Dispose all GPU resources owned by this specimen (never disposes shared studio materials). */
+  dispose: () => void;
+}
+
+export type BackdropMode = 'forest' | 'dusk' | 'backlight' | 'studio';
+
+export const SHARED_UNIFORM_KEYS = [
+  'uCavityAO', 'uLightDir', 'uLightDirC', 'uRimDir', 'uRim', 'uHemi', 'uTone',
+  'uExposure', 'toneMappingExposure', 'uShadowMap', 'uShadowMatrix', 'uShadowOn',
+  'uDepthOnly', 'uShadowFloor', 'uTime', 'uCanopyMap', 'uCanopyBox', 'uCanopyAmt',
+  'uWalker', 'uWalkDir',
+] as const;
+
+export const MOSS_BASE = { height: 0.012, bulge: 0.035, len: 0.032, star: 0.038, lichen: 0.07, width: 0.0042 };
+export const MOSS_SCALE = 1.75;
+export const PREVIEW_SHELLS = 10;
+
+export interface StudioMaterials {
+  shellMat: THREE.ShaderMaterial;
+  dewMaterial: THREE.ShaderMaterial;
+  skyMat: THREE.ShaderMaterial;
+  plinthMat: THREE.ShaderMaterial;
+  hooks: WorldHooks;
+  share: (m: THREE.ShaderMaterial) => void;
+  setBackdrop: (mode: BackdropMode) => void;
+  dispose: () => void;
+}
+
+const skyVertex = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const skyFragment = /* glsl */ `
+precision highp float;
+uniform vec3 uLightDir;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uGround;
+uniform vec3 uSunCol;
+uniform float uSunGlow;
+varying vec3 vDir;
+void main() {
+  vec3 d = normalize(vDir);
+  vec3 L = normalize(uLightDir);
+  float h = clamp(d.y, -1.0, 1.0);
+  vec3 col = h >= 0.0
+    ? mix(uHorizon, uZenith, pow(h, 0.55))
+    : mix(uHorizon, uGround, pow(-h, 0.45));
+  float sunAmt = max(dot(d, L), 0.0);
+  col += uSunCol * (pow(sunAmt, 10.0) * 0.35 + pow(sunAmt, 96.0) * 1.15) * uSunGlow;
+  // subtle warm atmospheric halo near horizon toward the sun
+  float horiz = exp(-abs(d.y) * 5.5) * pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-4), normalize(vec3(L.x, 0.0, L.z) + 1e-4)), 0.0), 2.5);
+  col += uSunCol * horiz * 0.22 * uSunGlow;
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const plinthVertex = /* glsl */ `
+varying vec3 vWorldPos;
+varying vec2 vLocalXZ;
+void main() {
+  vLocalXZ = position.xz;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const plinthFragment = /* glsl */ `
+precision highp float;
+uniform vec3 uLightDir;
+uniform float uPlinthRadius;
+uniform vec3 uPlinthTint;
+uniform float uGridOn;
+${mossLighting}
+varying vec3 vWorldPos;
+varying vec2 vLocalXZ;
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float n21(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
+void main() {
+  float r = length(vLocalXZ) / max(uPlinthRadius, 1e-4);
+  if (r > 1.0) discard;
+  DEPTH_ONLY
+  vec3 N = vec3(0.0, 1.0, 0.0);
+  vec3 L = normalize(uLightDir);
+  float shadow = shadowAt(vWorldPos, N);
+  float n = n21(vLocalXZ / max(uPlinthRadius, 0.01) * 14.0) * 0.65 + n21(vLocalXZ / max(uPlinthRadius, 0.01) * 38.0) * 0.35;
+  vec3 base = uPlinthTint * (0.78 + 0.42 * n);
+  // subtle metric polar/radial studio grid lines
+  if (uGridOn > 0.5) {
+    float rings = abs(fract(r * 4.0) - 0.5);
+    float ringLine = 1.0 - smoothstep(0.0, 0.028, rings);
+    vec2 g = abs(fract(vLocalXZ / max(uPlinthRadius * 0.25, 1e-4) - 0.5) - 0.5) / max(fwidth(vLocalXZ / max(uPlinthRadius * 0.25, 1e-4)), vec2(1e-4));
+    float gridLine = (1.0 - min(min(g.x, g.y), 1.0)) * 0.16;
+    base = mix(base, base * 1.8 + vec3(0.04, 0.045, 0.035), clamp(gridLine + ringLine * 0.12, 0.0, 0.35));
+  }
+  float diff = max(dot(N, L), 0.0);
+  vec3 c = base * (0.42 * skyTint(N, 1.0) + 1.55 * diff * shadow);
+  float alpha = 1.0 - smoothstep(0.72, 1.0, r);
+  gl_FragColor = vec4(tonemap(grade(c)), alpha);
+  #include <colorspace_fragment>
+}
+`;
+
+export const BACKDROP_PRESETS: Record<BackdropMode, {
+  label: string;
+  zenith: number;
+  horizon: number;
+  ground: number;
+  sunCol: number;
+  sunGlow: number;
+  plinth: number;
+}> = {
+  forest: {
+    label: 'Forest Sky',
+    zenith: 0x1d2b38,
+    horizon: 0x5c6858,
+    ground: 0x171811,
+    sunCol: 0xffe0a0,
+    sunGlow: 1.0,
+    plinth: 0x091006,
+  },
+  dusk: {
+    label: 'Dusk',
+    zenith: 0x161428,
+    horizon: 0x543521,
+    ground: 0x14100a,
+    sunCol: 0xff9b4a,
+    sunGlow: 1.35,
+    plinth: 0x0b0b07,
+  },
+  backlight: {
+    label: 'Bright Backlight',
+    zenith: 0x4b6a88,
+    horizon: 0xbec9b4,
+    ground: 0x26281e,
+    sunCol: 0xfff0c2,
+    sunGlow: 1.5,
+    plinth: 0x0c1408,
+  },
+  studio: {
+    label: 'Studio Dark',
+    zenith: 0x121210,
+    horizon: 0x201f1b,
+    ground: 0x0e0e0c,
+    sunCol: 0xc2b290,
+    sunGlow: 0.25,
+    plinth: 0x131311,
+  },
+};
+
+/** Create all shared studio/game materials from the latest hot-reloaded shaders.ts & dew.ts. */
+export function createStudioMaterials(sharedUniforms: Record<string, { value: unknown }>): StudioMaterials {
+  const share = (m: THREE.ShaderMaterial) => {
+    for (const k of SHARED_UNIFORM_KEYS) {
+      if (sharedUniforms[k]) m.uniforms[k] = sharedUniforms[k];
+    }
+  };
+
+  const shellMat = new THREE.ShaderMaterial({
+    vertexShader: shellVertex,
+    fragmentShader: shellFragment,
+    defines: { SHELLS: PREVIEW_SHELLS },
+    uniforms: {
+      uHeight: { value: MOSS_BASE.height * MOSS_SCALE },
+      uBulge: { value: MOSS_BASE.bulge * MOSS_SCALE },
+      uScale: { value: MOSS_SCALE },
+    },
+  });
+  share(shellMat);
+
+  const dewMaterial = makeDewMaterial(share);
+
+  const skyMat = new THREE.ShaderMaterial({
+    vertexShader: skyVertex,
+    fragmentShader: skyFragment,
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uLightDir: sharedUniforms.uLightDir,
+      uZenith: { value: new THREE.Color(BACKDROP_PRESETS.forest.zenith) },
+      uHorizon: { value: new THREE.Color(BACKDROP_PRESETS.forest.horizon) },
+      uGround: { value: new THREE.Color(BACKDROP_PRESETS.forest.ground) },
+      uSunCol: { value: new THREE.Color(BACKDROP_PRESETS.forest.sunCol) },
+      uSunGlow: { value: BACKDROP_PRESETS.forest.sunGlow },
+    },
+  });
+
+  const plinthMat = new THREE.ShaderMaterial({
+    vertexShader: plinthVertex,
+    fragmentShader: plinthFragment,
+    transparent: true,
+    depthWrite: true,
+    uniforms: {
+      uPlinthRadius: { value: 1.0 },
+      uPlinthTint: { value: new THREE.Color(BACKDROP_PRESETS.forest.plinth) },
+      uGridOn: { value: 1 },
+    },
+  });
+  share(plinthMat);
+
+  const hooks: WorldHooks = {
+    dewMaterial,
+    shellMat,
+    shells: PREVIEW_SHELLS,
+    setupFronds(m) {
+      share(m);
+      m.uniforms.uLen.value = MOSS_BASE.len * MOSS_SCALE;
+      m.uniforms.uStarLen.value = MOSS_BASE.star * MOSS_SCALE;
+      m.uniforms.uLichenLen.value = MOSS_BASE.lichen * MOSS_SCALE;
+      m.uniforms.uWidth.value = MOSS_BASE.width * MOSS_SCALE;
+      m.uniforms.uBulge.value = MOSS_BASE.bulge * MOSS_SCALE;
+      m.uniforms.uStrawBase.value = 0.0;
+      m.uniforms.uStrawMax.value = 0.0;
+    },
+  };
+
+  const setBackdrop = (mode: BackdropMode) => {
+    const p = BACKDROP_PRESETS[mode];
+    (skyMat.uniforms.uZenith.value as THREE.Color).setHex(p.zenith);
+    (skyMat.uniforms.uHorizon.value as THREE.Color).setHex(p.horizon);
+    (skyMat.uniforms.uGround.value as THREE.Color).setHex(p.ground);
+    (skyMat.uniforms.uSunCol.value as THREE.Color).setHex(p.sunCol);
+    skyMat.uniforms.uSunGlow.value = p.sunGlow;
+    (plinthMat.uniforms.uPlinthTint.value as THREE.Color).setHex(p.plinth);
+  };
+
+  return {
+    shellMat,
+    dewMaterial,
+    skyMat,
+    plinthMat,
+    hooks,
+    share,
+    setBackdrop,
+    dispose() {
+      shellMat.dispose();
+      dewMaterial.dispose();
+      skyMat.dispose();
+      plinthMat.dispose();
+      hooks.sharedFrondMat?.dispose();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Specimen Builders
+// ---------------------------------------------------------------------------
+
+/** Build a mushroom specimen (all 9 species from fungi.ts / fungarium.ts). */
+function buildMushroomSpecimen(kind: FungusKind, defaultScale: number, ctx: BuildContext): BuiltSpecimen {
+  const layout = String(ctx.params.layout ?? 'cluster');
+  let growth = Number(ctx.params.growth ?? 1);
+  let rot = Number(ctx.params.rot ?? 0);
+  let timelapse = Boolean(ctx.params.timelapse ?? false);
+  const fungi = new Fungi(ctx.share, ctx.dewMaterial);
+  const c: Cluster = fungi.spawn(kind, 0, 0, 0, {
+    grown: !timelapse && growth >= 0.999,
+    seed: ctx.seed,
+    scale: defaultScale,
+    single: layout === 'single',
+  });
+  let timeAcc = 0;
+  let lapPhase = 0;
+
+  if (!timelapse) {
+    fungi.setProgress(c, growth, rot, 0);
+  } else {
+    fungi.setProgress(c, 0.05, 0, 0);
+  }
+
+  // When agaric.glb / porcini.glb finishes loading asynchronously, repack and refresh preview
+  loadModels().then(() => {
+    if (!fungi.list.includes(c)) return;
+    fungi.setProgress(c, timelapse ? Math.max(0.05, lapPhase) : growth, timelapse ? 0 : rot, timeAcc);
+    ctx.onAsyncReady();
+  });
+
+  const h = Math.max(c.height, 0.045);
+  const r = Math.max(c.radius, h * 0.45);
+  const bounds = new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, h * 1.05, r));
+
+  return {
+    root: fungi.group,
+    bounds,
+    onParamChange(p) {
+      growth = Number(p.growth ?? 1);
+      rot = Number(p.rot ?? 0);
+      const nextTl = Boolean(p.timelapse ?? false);
+      if (nextTl && !timelapse) lapPhase = 0.02;
+      timelapse = nextTl;
+      if (!timelapse) fungi.setProgress(c, growth, rot, timeAcc);
+    },
+    update(dt, simTime) {
+      timeAcc = simTime;
+      if (timelapse && dt > 0) {
+        lapPhase += dt * 0.16;
+        if (lapPhase > 1.28) lapPhase = 0.02;
+        const g = Math.min(1, lapPhase);
+        fungi.setProgress(c, g, 0, simTime);
+      }
+    },
+    dispose() {
+      fungi.dispose();
+    },
+  };
+}
+
+/** Build a procedural woodland tree (Norway Spruce, Scots Pine, or Silver Birch) using trees.ts + foliage.ts. */
+function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildContext): BuiltSpecimen {
+  const r = mulberry32(ctx.seed);
+  const scaleH = Number(ctx.params.heightScale ?? 1.0);
+  const showCrown = ctx.params.showCrown !== false;
+  const birch = species === 'birch';
+  const spruce = species === 'spruce';
+
+  const baseH = birch ? 0.56 + 0.12 * r() : spruce ? 0.62 + 0.14 * r() : 0.78 + 0.14 * r();
+  const h = baseH * scaleH;
+  const rad = birch ? 0.14 + 0.06 * r() : spruce ? 0.24 + 0.08 * r() : 0.28 + 0.10 * r();
+  const turn = r() * Math.PI * 2;
+  // Synthetic trunk positioned at a seed-derived offset so Foliage's hash varies with seed, then shifted to (0, 0, 0)!
+  const tx = ((ctx.seed % 97) - 48) * 0.13;
+  const tz = (((ctx.seed * 31) % 97) - 48) * 0.13;
+  const trunk: Trunk = { key: `preview:${species}:${ctx.seed}`, x: tx, z: tz, r: rad, h, turn, birch, spruce };
+  const footY = trunkFoot(trunk);
+
+  const root = new THREE.Group();
+  const trunkBuilt = buildPreviewTrunk(ctx.share, { birch, radius: rad, height: h, turn });
+  root.add(trunkBuilt.mesh);
+
+  let foliage: Foliage | null = null;
+  const crownOffset = new THREE.Group();
+  crownOffset.position.set(-tx, -footY, -tz);
+  root.add(crownOffset);
+
+  if (showCrown) {
+    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, leaf: 500, near: 260 });
+    crownOffset.add(foliage.root);
+    // Pass camera position transformed into foliage's local space so near-bough 3D needles switch accurately
+    const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
+    foliage.update([trunk], camLocal);
+  }
+
+  const totalH = 30 * h;
+  const crownR = birch ? 3.2 : spruce ? 4.4 : 4.2;
+  const bounds = new THREE.Box3(
+    new THREE.Vector3(-crownR, 0, -crownR),
+    new THREE.Vector3(crownR, totalH * 0.96, crownR),
+  );
+
+  return {
+    root,
+    bounds,
+    update() {
+      if (foliage) {
+        const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
+        foliage.update([trunk], camLocal);
+      }
+    },
+    forShadow(on) {
+      if (foliage) foliage.forShadow(on);
+    },
+    dispose() {
+      trunkBuilt.dispose();
+      foliage?.dispose();
+    },
+  };
+}
+
+/** Build the Ancient Oak (oak.glb + oak.ts shader). */
+function buildOakSpecimen(ctx: BuildContext): BuiltSpecimen {
+  const root = new THREE.Group();
+  const mat = createOakMaterial(ctx.share);
+  const scale = Number(ctx.params.scale ?? 1.0);
+  const r = mulberry32(ctx.seed);
+  const yaw = r() * Math.PI * 2;
+  let mesh: THREE.InstancedMesh | null = null;
+  let disposed = false;
+
+  const bounds = new THREE.Box3(
+    new THREE.Vector3(-8 * scale, 0, -8 * scale),
+    new THREE.Vector3(8 * scale, 15 * scale, 8 * scale),
+  );
+
+  loadOakGeometry().then((geo) => {
+    if (disposed || !geo) return;
+    mesh = new THREE.InstancedMesh(geo, mat, 1);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, -0.08 * scale, 0),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+      new THREE.Vector3(scale, scale, scale),
+    );
+    mesh.setMatrixAt(0, m);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    root.add(mesh);
+    geo.computeBoundingBox();
+    if (geo.boundingBox) {
+      bounds.copy(geo.boundingBox);
+      bounds.min.multiplyScalar(scale);
+      bounds.max.multiplyScalar(scale);
+    }
+    ctx.onAsyncReady();
+  });
+
+  return {
+    root,
+    bounds,
+    dispose() {
+      disposed = true;
+      mat.dispose();
+      mesh?.dispose(); // shared GLB geometry is cached in oak.ts, only dispose the InstancedMesh wrapper + material
+    },
+  };
+}
+
+/** Build a sculpted circular Moss Patch / Turf with real shell moss, fronds, and dew drops. */
+function buildMossPatchSpecimen(ctx: BuildContext, optsOverride?: { radius?: number; speciesMode?: string; showFronds?: boolean; showDew?: boolean }): BuiltSpecimen {
+  const speciesMode = optsOverride?.speciesMode ?? String(ctx.params.species ?? 'mix');
+  const showFronds = optsOverride?.showFronds ?? (ctx.params.fronds !== false);
+  const showDew = optsOverride?.showDew ?? (ctx.params.dew !== false);
+  const radius = optsOverride?.radius ?? 0.44;
+  const seed = ctx.seed;
+  const rand = mulberry32(seed);
+  const N = 44;
+  const step = (radius * 2) / N;
+  const count = (N + 1) * (N + 1);
+  const pos = new Float32Array(count * 3);
+  const nor = new Float32Array(count * 3);
+  const mnor = new Float32Array(count * 3);
+  const surf = new Float32Array(count * 3);
+  const fields = new Float32Array(count * 4);
+  const moss = new Float32Array(count);
+  const species = new Float32Array(count * MOSS_SPECIES);
+  const w = new Float32Array(MOSS_SPECIES);
+  const ss = THREE.MathUtils.smoothstep;
+
+  const hAt = (x: number, z: number) => {
+    const r = Math.hypot(x, z) / radius;
+    const mound = Math.max(0, 1 - r * r);
+    const bumps = fbm3(x * 3.8 + seed * 0.1, 0, z * 3.8 - seed * 0.1, 3, seed % 97) * 0.045;
+    return mound * (0.085 + bumps);
+  };
+
+  for (let j = 0, i = 0; j <= N; j++) {
+    for (let k = 0; k <= N; k++, i++) {
+      const x = -radius + k * step;
+      const z = -radius + j * step;
+      const y = hAt(x, z);
+      pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+      const e = step;
+      const dx = (hAt(x + e, z) - hAt(x - e, z)) / (2 * e);
+      const dz = (hAt(x, z + e) - hAt(x, z - e)) / (2 * e);
+      const l = Math.hypot(dx, 1, dz);
+      nor[i * 3] = -dx / l; nor[i * 3 + 1] = 1 / l; nor[i * 3 + 2] = -dz / l;
+      const e2 = step * 3;
+      const dx2 = (hAt(x + e2, z) - hAt(x - e2, z)) / (2 * e2);
+      const dz2 = (hAt(x, z + e2) - hAt(x, z - e2)) / (2 * e2);
+      const l2 = Math.hypot(dx2, 1, dz2);
+      mnor[i * 3] = -dx2 / l2; mnor[i * 3 + 1] = 1 / l2; mnor[i * 3 + 2] = -dz2 / l2;
+
+      surf[i * 3] = 0; surf[i * 3 + 1] = x; surf[i * 3 + 2] = z;
+      fields[i * 4] = deadAt(x, y, z) * 0.65;
+      fields[i * 4 + 1] = pillowAt(x, y, z);
+      fields[i * 4 + 2] = domeAt(x, y, z);
+      fields[i * 4 + 3] = 0;
+
+      const radN = Math.hypot(x, z) / radius;
+      const edgeFade = 1 - ss(radN, 0.72, 1.0);
+      moss[i] = edgeFade * (0.72 + 0.28 * (fbm3(x * 5, y * 5, z * 5, 2, seed + 5) * 0.5 + 0.5));
+
+      w.fill(0);
+      if (speciesMode === 'feather') w[0] = 1;
+      else if (speciesMode === 'star') w[1] = 1;
+      else if (speciesMode === 'lichen') w[2] = 1;
+      else if (speciesMode === 'cushion') w[3] = 1;
+      else if (speciesMode === 'coral') w[4] = 1;
+      else {
+        const f = (s2: number, kk: number) => fbm3(x * kk, y * kk, z * kk, 3, s2);
+        w[0] = 1.0;
+        w[1] = 1.3 * ss(f(31, 2.5), 0.02, 0.28);
+        w[2] = 0.55 * ss(f(32, 3.0), 0.15, 0.35);
+        w[3] = 0.6 * ss(f(33, 2.2), 0.12, 0.35);
+        w[4] = 0.7 * ss(f(34, 2.6), 0.12, 0.35);
+        let sum = 0;
+        for (let c = 0; c < MOSS_SPECIES; c++) { w[c] = w[c] ** 3; sum += w[c]; }
+        for (let c = 0; c < MOSS_SPECIES; c++) w[c] /= sum;
+      }
+      for (let c = 0; c < MOSS_SPECIES; c++) species[i * MOSS_SPECIES + c] = w[c];
+    }
+  }
+
+  const idx: number[] = [];
+  for (let j = 0; j < N; j++) for (let k = 0; k < N; k++) {
+    const a = j * (N + 1) + k, b = a + 1, c = a + N + 1, d = c + 1;
+    // trim outer corners into a clean organic circular pad
+    const mx = (-radius + (k + 0.5) * step), mz = (-radius + (j + 0.5) * step);
+    if (Math.hypot(mx, mz) > radius * 0.98) continue;
+    idx.push(a, c, b, b, c, d);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('mossNormal', new THREE.BufferAttribute(mnor, 3));
+  geo.setAttribute('surf', new THREE.BufferAttribute(surf, 3));
+  geo.setAttribute('fields', new THREE.BufferAttribute(fields, 4));
+  geo.setAttribute('moss', new THREE.BufferAttribute(moss, 1));
+  const ib = new THREE.InterleavedBuffer(species, MOSS_SPECIES);
+  geo.setAttribute('speciesW', new THREE.InterleavedBufferAttribute(ib, 4, 0));
+  geo.setAttribute('speciesW2', new THREE.InterleavedBufferAttribute(ib, 1, 4));
+  geo.setIndex(idx);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.05, 0), radius * 1.2);
+
+  // Use a local frond material or sharedFrondMat cleanly via dressSurface
+  const dressed = dressSurface(ctx.hooks, geo, moss, species, count, showFronds ? 7500 : 0, seed);
+  // Keep buildFronds referenced cleanly
+  void buildFronds;
+
+  let dewMesh: THREE.Mesh | null = null;
+  if (showDew) {
+    const drops: number[] = [];
+    for (let i = 0; i < 120; i++) {
+      const a = rand() * Math.PI * 2;
+      const d = Math.sqrt(rand()) * radius * 0.82;
+      const x = Math.cos(a) * d, z = Math.sin(a) * d;
+      const y = hAt(x, z) + 0.035 + rand() * 0.022;
+      drops.push(x, y, z, 0.002 + rand() * 0.003);
+    }
+    dewMesh = buildDew(drops, ctx.dewMaterial);
+    dressed.group.add(dewMesh);
+  }
+
+  const bounds = new THREE.Box3(
+    new THREE.Vector3(-radius, 0, -radius),
+    new THREE.Vector3(radius, 0.16, radius),
+  );
+
+  return {
+    root: dressed.group,
+    bounds,
+    forShadow(on) {
+      for (const o of dressed.group.children) {
+        if (o.userData.fronds) o.visible = !on;
+        const nShells = o.userData.shells as number | undefined;
+        if (nShells) (o as THREE.InstancedMesh).count = on ? 1 : nShells;
+      }
+    },
+    dispose() {
+      for (const d of dressed.disposables) d.dispose();
+      dewMesh?.geometry.dispose();
+    },
+  };
+}
+
+/** Build a rich miniature Forest Floor Litter diorama (moss bed + leaves + stones + sorrel + grass + cups + wild fungi). */
+function buildFloorLitterDiorama(ctx: BuildContext): BuiltSpecimen {
+  const root = new THREE.Group();
+  const subDisposables: (() => void)[] = [];
+  const subShadows: ((on: boolean) => void)[] = [];
+
+  const moss = buildMossPatchSpecimen(ctx, { radius: 0.56, speciesMode: 'mix', showFronds: true, showDew: true });
+  root.add(moss.root);
+  subDisposables.push(() => moss.dispose());
+  if (moss.forShadow) subShadows.push(moss.forShadow);
+
+  const leaves = buildPreviewFloorKind('LEAF', ctx.share, { seed: ctx.seed + 1, count: 24, radius: 0.44 });
+  leaves.mesh.position.y = 0.055;
+  root.add(leaves.mesh);
+  subDisposables.push(() => leaves.dispose());
+
+  const stones = buildPreviewFloorKind('STONE', ctx.share, { seed: ctx.seed + 2, count: 3, radius: 0.32 });
+  stones.mesh.position.y = 0.025;
+  root.add(stones.mesh);
+  subDisposables.push(() => stones.dispose());
+
+  const sorrel = buildPreviewFloorKind('SORREL', ctx.share, { seed: ctx.seed + 3, count: 22, radius: 0.34 });
+  sorrel.mesh.position.set(0.14, 0.05, 0.08);
+  root.add(sorrel.mesh);
+  subDisposables.push(() => sorrel.dispose());
+
+  const grass = buildPreviewFloorKind('GRASS', ctx.share, { seed: ctx.seed + 4, count: 36, radius: 0.38 });
+  grass.mesh.position.set(-0.1, 0.045, -0.08);
+  root.add(grass.mesh);
+  subDisposables.push(() => grass.dispose());
+
+  const cups = buildPreviewFloorKind('CUP', ctx.share, { seed: ctx.seed + 5, count: 14, radius: 0.12 });
+  cups.mesh.position.set(-0.18, 0.055, 0.14);
+  root.add(cups.mesh);
+  subDisposables.push(() => cups.dispose());
+
+  const fungi = new Fungi(ctx.share, ctx.dewMaterial);
+  fungi.spawn('funnel', 0.02, 0.065, -0.05, { grown: true, seed: ctx.seed + 11, scale: 1.0 });
+  fungi.spawn('finger', -0.14, 0.055, -0.14, { grown: true, seed: ctx.seed + 17, scale: 0.9 });
+  root.add(fungi.group);
+  subDisposables.push(() => fungi.dispose());
+
+  return {
+    root,
+    bounds: new THREE.Box3(new THREE.Vector3(-0.56, 0, -0.56), new THREE.Vector3(0.56, 0.28, 0.56)),
+    forShadow(on) {
+      for (const fn of subShadows) fn(on);
+      grass.mesh.visible = !on;
+    },
+    dispose() {
+      for (const d of subDisposables) d();
+    },
+  };
+}
+
+/** Build the sculpted rock.ts boulder with adjustable smoothness & moss coverage. */
+function buildSculptedRockSpecimen(ctx: BuildContext): BuiltSpecimen {
+  const smoothLevels = Number(ctx.params.smooth ?? 2);
+  const mossCoverage = Number(ctx.params.moss ?? 0.65);
+  const fronds = ctx.params.fronds !== false;
+  // Direct call to buildPreviewBoulder using rock.ts's buildRock under the hood
+  void buildRock;
+  const built = buildPreviewBoulder(ctx.hooks, {
+    seed: ctx.seed,
+    size: 0.72,
+    fronds,
+    mossCoverage,
+    linearLevels: 3,
+    smoothLevels,
+  });
+  return {
+    root: built.group,
+    bounds: new THREE.Box3(new THREE.Vector3(-0.85, 0, -0.85), new THREE.Vector3(0.85, 1.15, 0.85)),
+    forShadow(on) {
+      for (const o of built.group.children) {
+        if (o.userData.fronds) o.visible = !on;
+        const n = o.userData.shells as number | undefined;
+        if (n) (o as THREE.InstancedMesh).count = on ? 1 : n;
+      }
+    },
+    dispose: built.dispose,
+  };
+}
+
+/** Build the Eurasian Red Squirrel with live animated poses & spore-dusted toggle. */
+function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
+  const root = new THREE.Group();
+  const geo = squirrelGeometry();
+  const { mesh, mat, bones } = makeSquirrelMesh(geo, ctx.share, ctx.seed * 0.37 + 2.1);
+  root.add(mesh);
+
+  // Subtle vertical bark cylinder shown in Climb / Perch mode so trunk clinging reads clearly
+  const postGeo = new THREE.CylinderGeometry(0.11, 0.12, 0.9, 24);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x2f2419, roughness: 0.95 });
+  const post = new THREE.Mesh(postGeo, postMat);
+  post.position.set(0, 0.24, -0.118);
+  post.visible = false;
+  root.add(post);
+
+  // Fill light only for the bark post standard material (squirrel itself uses custom mossLighting)
+  const postLight = new THREE.DirectionalLight(0xffe6c2, 1.4);
+  postLight.position.set(1, 2, 1);
+  const postAmb = new THREE.AmbientLight(0x6e7688, 0.7);
+  root.add(postLight, postAmb);
+
+  let mode: AnimMode = (ctx.params.pose as AnimMode) || 'sit';
+  let sporedOn = Boolean(ctx.params.spored ?? false);
+  let spored = sporedOn ? 1 : 0;
+  let sporeGrow = sporedOn ? 1 : 0;
+  let hop = 0;
+  let headYaw = 0, headTarget = 0, headPitch = 0, headPitchTarget = 0, headTimer = 0.5;
+  const rand = mulberry32(ctx.seed + 71);
+
+  const applyPoseMeta = () => {
+    const onTrunk = mode === 'climb' || mode === 'perch';
+    post.visible = onTrunk;
+    postLight.visible = onTrunk;
+    postAmb.visible = onTrunk;
+  };
+  applyPoseMeta();
+
+  const updatePose = (dt: number, simTime: number) => {
+    if (mode === 'bound') hop += dt * 13.5;
+    else if (mode === 'climb') hop += dt * 15;
+
+    if (sporedOn) {
+      spored = Math.min(1, spored + dt * 3.5);
+      sporeGrow = Math.min(1, sporeGrow + dt * 1.4);
+    } else {
+      spored = Math.max(0, spored - dt * 4.0);
+      sporeGrow = Math.max(0, sporeGrow - dt * 3.0);
+    }
+
+    headTimer -= dt;
+    if (headTimer <= 0) {
+      if (mode === 'sit') {
+        headTarget = (rand() - 0.5) * 0.95;
+        headPitchTarget = (rand() - 0.45) * 0.28;
+        headTimer = 0.45 + rand() * 1.1;
+      } else if (mode === 'alert' || mode === 'perch') {
+        headTarget = (rand() - 0.5) * 0.85;
+        headPitchTarget = 0.05;
+        headTimer = 0.55 + rand() * 0.8;
+      } else {
+        headTarget = 0;
+        headPitchTarget = 0;
+        headTimer = 0.3;
+      }
+    }
+    const hEase = 1 - Math.exp(-Math.max(dt, 0.001) * 24);
+    headYaw += (headTarget - headYaw) * hEase;
+    headPitch += (headPitchTarget - headPitch) * hEase;
+
+    evalBones(bones, {
+      mode,
+      phase: hop,
+      time: simTime,
+      headYaw,
+      headPitch,
+      headRoll: headYaw * 0.2,
+      tailFlick: mode === 'alert' ? 1.1 : mode === 'perch' ? 0.7 : 0.35,
+      spored,
+      seed: ctx.seed * 0.37 + 2.1,
+    });
+
+    if (mode === 'climb') {
+      mesh.position.set(0, 0.16, 0);
+      mesh.rotation.set(-Math.PI * 0.5, 0, 0);
+    } else if (mode === 'perch') {
+      mesh.position.set(0, 0.18, 0);
+      mesh.rotation.set(Math.PI * 0.5, 0, 0);
+    } else if (mode === 'bound') {
+      mesh.position.set(0, Math.max(0, Math.sin(hop - 0.35)) * 0.045, 0);
+      mesh.rotation.set(0, 0, 0);
+    } else {
+      mesh.position.set(0, 0, 0);
+      mesh.rotation.set(0, 0, 0);
+    }
+    mat.uniforms.uSpored.value = spored;
+    mat.uniforms.uGrow.value = sporeGrow;
+    postLight.position.copy(ctx.lightDir).multiplyScalar(3);
+  };
+
+  // Initialize bind pose immediately for frame 0
+  updatePose(0, 0);
+
+  return {
+    root,
+    bounds: new THREE.Box3(new THREE.Vector3(-0.14, 0, -0.22), new THREE.Vector3(0.14, 0.28, 0.16)),
+    onParamChange(p) {
+      mode = (p.pose as AnimMode) || 'sit';
+      const nextSpore = Boolean(p.spored ?? false);
+      if (nextSpore && !sporedOn) { spored = 1; sporeGrow = 0.08; }
+      sporedOn = nextSpore;
+      applyPoseMeta();
+      updatePose(0, Number(mat.uniforms.uTime?.value ?? 0));
+    },
+    update(dt, simTime) {
+      updatePose(dt, simTime);
+    },
+    forShadow(on) {
+      mesh.count = on ? 1 : 24;
+    },
+    hidePlinth() {
+      return mode === 'climb' || mode === 'perch';
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
+      mesh.dispose();
+      postGeo.dispose();
+      postMat.dispose();
+    },
+  };
+}
+
+/** Build the Carpenter / Wood Ant specimen (ants.ts) with live tripod leg gait animation. */
+function buildAntSpecimen(ctx: BuildContext): BuiltSpecimen {
+  const formation = String(ctx.params.formation ?? 'single');
+  let walking = ctx.params.walking !== false;
+  const count = formation === 'trail' ? 5 : 1;
+  const built = buildPreviewAnts(ctx.share, count);
+  const phases = built.phase.array as Float32Array;
+  const walks = built.walk.array as Float32Array;
+
+  const setWalk = () => {
+    for (let i = 0; i < built.count; i++) walks[i] = walking ? 1 : 0;
+    built.walk.needsUpdate = true;
+  };
+  setWalk();
+
+  const bounds = formation === 'trail'
+    ? new THREE.Box3(new THREE.Vector3(-0.012, 0, -0.032), new THREE.Vector3(0.012, 0.008, 0.032))
+    : new THREE.Box3(new THREE.Vector3(-0.005, 0, -0.006), new THREE.Vector3(0.005, 0.006, 0.0075));
+
+  return {
+    root: built.mesh,
+    bounds,
+    onParamChange(p) {
+      walking = p.walking !== false;
+      setWalk();
+    },
+    update(dt) {
+      if (!walking || dt <= 0) return;
+      for (let i = 0; i < built.count; i++) {
+        phases[i] += dt * (22 + (i % 3) * 3.5);
+      }
+      built.phase.needsUpdate = true;
+    },
+    dispose: built.dispose,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Complete Categorized Asset Catalog
+// ---------------------------------------------------------------------------
+
+const MUSHROOM_CONTROLS: ControlDef[] = [
+  {
+    kind: 'select', key: 'layout', label: 'Arrangement', default: 'cluster', rebuild: true,
+    options: [
+      { value: 'cluster', label: 'Cluster' },
+      { value: 'single', label: 'Single Specimen' },
+    ],
+  },
+  { kind: 'range', key: 'growth', label: 'Growth / Age', min: 0.05, max: 1, step: 0.01, default: 1 },
+  { kind: 'range', key: 'rot', label: 'Wither / Rot', min: 0, max: 0.95, step: 0.01, default: 0 },
+  { kind: 'toggle', key: 'timelapse', label: 'Timelapse Regrow', default: false },
+];
+
+const mushroomAssets: AssetDefinition[] = SPECIES.map((sp) => ({
+  id: `mushroom-${sp.kind}`,
+  name: sp.en,
+  subtitle: `${sp.sv} · ${sp.latin}`,
+  category: 'Mushrooms',
+  sourceFile: sp.kind === 'agaric' || sp.kind === 'porcini' ? 'fungi.ts · models.ts' : 'fungi.ts',
+  defaultSeed: sp.seed,
+  controls: MUSHROOM_CONTROLS,
+  build: (ctx) => buildMushroomSpecimen(sp.kind, sp.scale, ctx),
+}));
+
+const TREE_CONTROLS: ControlDef[] = [
+  { kind: 'range', key: 'heightScale', label: 'Height Scale', min: 0.5, max: 1.4, step: 0.05, default: 0.85, rebuild: true },
+  { kind: 'toggle', key: 'showCrown', label: 'Show Crown Foliage', default: true, rebuild: true },
+];
+
+const treeAssets: AssetDefinition[] = [
+  {
+    id: 'tree-spruce',
+    name: 'Norway Spruce',
+    subtitle: 'Picea abies · trunk + whorled boughs',
+    category: 'Trees',
+    sourceFile: 'trees.ts · foliage.ts',
+    defaultSeed: 14,
+    controls: TREE_CONTROLS,
+    build: (ctx) => buildProceduralTree('spruce', ctx),
+  },
+  {
+    id: 'tree-pine',
+    name: 'Scots Pine',
+    subtitle: 'Pinus sylvestris · plated bark + canopy',
+    category: 'Trees',
+    sourceFile: 'trees.ts · foliage.ts',
+    defaultSeed: 27,
+    controls: TREE_CONTROLS,
+    build: (ctx) => buildProceduralTree('pine', ctx),
+  },
+  {
+    id: 'tree-birch',
+    name: 'Silver Birch',
+    subtitle: 'Betula pendula · white bark + curtains',
+    category: 'Trees',
+    sourceFile: 'trees.ts · foliage.ts',
+    defaultSeed: 19,
+    controls: TREE_CONTROLS,
+    build: (ctx) => buildProceduralTree('birch', ctx),
+  },
+  {
+    id: 'tree-oak',
+    name: 'Ancient Oak',
+    subtitle: 'Quercus rubra · oak.glb + bark/leaf shader',
+    category: 'Trees',
+    sourceFile: 'oak.ts · oak.glb',
+    defaultSeed: 7,
+    controls: [
+      { kind: 'range', key: 'scale', label: 'Scale', min: 0.5, max: 1.6, step: 0.05, default: 1.0, rebuild: true },
+    ],
+    build: buildOakSpecimen,
+  },
+];
+
+const greenAssets: AssetDefinition[] = [
+  {
+    id: 'green-fern',
+    name: 'Wood Fern',
+    subtitle: 'Athyrium filix-femina · translucent underside & dew',
+    category: 'Greens',
+    sourceFile: 'ferns.ts · dew.ts',
+    defaultSeed: 17,
+    controls: [
+      {
+        kind: 'select', key: 'stand', label: 'Stand', default: 'single', rebuild: true,
+        options: [
+          { value: 'single', label: 'Single Crown' },
+          { value: 'cluster', label: 'Fern Stand (3)' },
+        ],
+      },
+      {
+        kind: 'select', key: 'stage', label: 'Autumn Stage', default: 'auto', rebuild: true,
+        options: [
+          { value: 'auto', label: 'Natural Mix' },
+          { value: '0.08', label: 'Fresh Green' },
+          { value: '0.45', label: 'Golden' },
+          { value: '0.78', label: 'Autumn Rust' },
+        ],
+      },
+      {
+        kind: 'select', key: 'lod', label: 'Detail (LOD)', default: '0', rebuild: true,
+        options: [
+          { value: '0', label: 'Full Pinnae (Near)' },
+          { value: '1', label: 'Mid Pinnae' },
+          { value: '2', label: 'Far Card' },
+        ],
+      },
+      { kind: 'toggle', key: 'dew', label: 'Dew Drops', default: true, rebuild: true },
+    ],
+    build(ctx) {
+      const stageRaw = String(ctx.params.stage ?? 'auto');
+      const stage = stageRaw === 'auto' ? null : Number(stageRaw);
+      const count = ctx.params.stand === 'cluster' ? 3 : 1;
+      const lod = Number(ctx.params.lod ?? 0);
+      const built = buildPreviewFern(ctx.share, ctx.dewMaterial, {
+        seed: ctx.seed,
+        size: 1.25,
+        lod,
+        stage,
+        count,
+        showDew: ctx.params.dew !== false,
+      });
+      const r = count > 1 ? 1.45 : 1.15;
+      return {
+        root: built.group,
+        bounds: new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.85, r)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-moss',
+    name: 'Moss Patch / Turf',
+    subtitle: 'Shell undercoat + instanced fronds + dew',
+    category: 'Greens',
+    sourceFile: 'shaders.ts · world.ts · fronds.ts',
+    defaultSeed: 12,
+    controls: [
+      {
+        kind: 'select', key: 'species', label: 'Moss Species', default: 'mix', rebuild: true,
+        options: [
+          { value: 'mix', label: 'Woodland Mix' },
+          { value: 'feather', label: 'Feather Moss' },
+          { value: 'star', label: 'Star Haircap' },
+          { value: 'lichen', label: 'Reindeer Lichen' },
+          { value: 'cushion', label: 'Pincushion Dome' },
+          { value: 'coral', label: 'Green Coral' },
+        ],
+      },
+      { kind: 'toggle', key: 'fronds', label: 'Instanced Fronds', default: true, rebuild: true },
+      { kind: 'toggle', key: 'dew', label: 'Dew Drops', default: true, rebuild: true },
+    ],
+    build: (ctx) => buildMossPatchSpecimen(ctx),
+  },
+  {
+    id: 'green-grass',
+    name: 'Woodland Grass',
+    subtitle: 'Deschampsia flexuosa · hair-grass & sedge',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 21,
+    controls: [
+      {
+        kind: 'select', key: 'tone', label: 'Autumn Tone', default: '0', rebuild: true,
+        options: [
+          { value: '0', label: 'Natural Mix' },
+          { value: '1', label: 'Woodland Green' },
+          { value: '2', label: 'Straw Gold' },
+          { value: '3', label: 'Autumn Russet' },
+        ],
+      },
+      { kind: 'range', key: 'count', label: 'Blades', min: 16, max: 96, step: 4, default: 48, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('GRASS', ctx.share, {
+        seed: ctx.seed,
+        variant: Number(ctx.params.tone ?? 0),
+        count: Number(ctx.params.count ?? 48),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.22, 0, -0.22), new THREE.Vector3(0.22, 0.28, 0.22)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-flowers',
+    name: 'Meadow Flowers',
+    subtitle: 'Starflower, wood violet, tormentil & twinflower',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 31,
+    controls: [
+      {
+        kind: 'select', key: 'variant', label: 'Species', default: '0', rebuild: true,
+        options: [
+          { value: '0', label: 'All 4 Species' },
+          { value: '1', label: 'Starflower (White)' },
+          { value: '2', label: 'Wood Violet (Blue)' },
+          { value: '3', label: 'Tormentil (Yellow)' },
+          { value: '4', label: 'Twinflower (Pink)' },
+        ],
+      },
+      { kind: 'range', key: 'count', label: 'Blossoms', min: 4, max: 28, step: 2, default: 14, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('FLOWER', ctx.share, {
+        seed: ctx.seed,
+        variant: Number(ctx.params.variant ?? 0),
+        count: Number(ctx.params.count ?? 14),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.22, 0.24)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-sorrel',
+    name: 'Wood Sorrel',
+    subtitle: 'Oxalis acetosella · translucent heart leaflets',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 13,
+    controls: [
+      { kind: 'range', key: 'count', label: 'Stems', min: 8, max: 52, step: 2, default: 30, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('SORREL', ctx.share, {
+        seed: ctx.seed,
+        count: Number(ctx.params.count ?? 30),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.16, 0.24)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-cups',
+    name: 'Lichen Cups',
+    subtitle: 'Cladonia fimbriata & British soldier',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 29,
+    controls: [
+      {
+        kind: 'select', key: 'variant', label: 'Tip Style', default: '0', rebuild: true,
+        options: [
+          { value: '0', label: 'Mixed Patch' },
+          { value: '1', label: 'Pixie Cup (Green)' },
+          { value: '2', label: 'British Soldier (Red)' },
+        ],
+      },
+      { kind: 'range', key: 'count', label: 'Goblets', min: 6, max: 32, step: 2, default: 18, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('CUP', ctx.share, {
+        seed: ctx.seed,
+        variant: Number(ctx.params.variant ?? 0),
+        count: Number(ctx.params.count ?? 18),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.12, 0, -0.12), new THREE.Vector3(0.12, 0.075, 0.12)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-cushion',
+    name: 'Moss Cushions',
+    subtitle: 'Cladonia rangiferina · pale reindeer lichen',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 41,
+    controls: [
+      { kind: 'range', key: 'count', label: 'Cushions', min: 1, max: 6, step: 1, default: 3, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('CUSHION', ctx.share, {
+        seed: ctx.seed,
+        count: Number(ctx.params.count ?? 3),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.14, 0.24)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-leaves',
+    name: 'Fallen Autumn Leaves',
+    subtitle: 'Curled birch leaves · yellow, amber & umber',
+    category: 'Greens',
+    sourceFile: 'floor.ts',
+    defaultSeed: 16,
+    controls: [
+      { kind: 'range', key: 'count', label: 'Leaves', min: 4, max: 40, step: 2, default: 18, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewFloorKind('LEAF', ctx.share, {
+        seed: ctx.seed,
+        count: Number(ctx.params.count ?? 18),
+      });
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.09, 0.24)),
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'green-litter',
+    name: 'Forest Floor Litter',
+    subtitle: 'Moss humus, leaves, stones, sorrel, cups & fungi',
+    category: 'Greens',
+    sourceFile: 'props.ts · floor.ts · world.ts',
+    defaultSeed: 5,
+    controls: [],
+    build: buildFloorLitterDiorama,
+  },
+];
+
+const rockAssets: AssetDefinition[] = [
+  {
+    id: 'rock-boulder',
+    name: 'Mossy Woodland Boulder',
+    subtitle: 'Subdivided hull + shell moss & fronds',
+    category: 'Rocks',
+    sourceFile: 'boulders.ts · rock.ts',
+    defaultSeed: 23,
+    controls: [
+      { kind: 'range', key: 'moss', label: 'Moss Coverage', min: 0, max: 1, step: 0.05, default: 1.0, rebuild: true },
+      { kind: 'toggle', key: 'fronds', label: 'Moss Fronds', default: true, rebuild: true },
+    ],
+    build(ctx) {
+      const built = buildPreviewBoulder(ctx.hooks, {
+        seed: ctx.seed,
+        size: 0.85,
+        fronds: ctx.params.fronds !== false,
+        mossCoverage: Number(ctx.params.moss ?? 1.0),
+      });
+      return {
+        root: built.group,
+        bounds: new THREE.Box3(new THREE.Vector3(-1.05, 0, -1.05), new THREE.Vector3(1.05, 1.35, 1.05)),
+        forShadow(on) {
+          for (const o of built.group.children) {
+            if (o.userData.fronds) o.visible = !on;
+            const n = o.userData.shells as number | undefined;
+            if (n) (o as THREE.InstancedMesh).count = on ? 1 : n;
+          }
+        },
+        dispose: built.dispose,
+      };
+    },
+  },
+  {
+    id: 'rock-sculpted',
+    name: 'Sculpted Moss Rock',
+    subtitle: 'Day 05 faceted stone · cavity AO & domes',
+    category: 'Rocks',
+    sourceFile: 'rock.ts · shaders.ts',
+    defaultSeed: 7,
+    controls: [
+      { kind: 'range', key: 'moss', label: 'Moss Coverage', min: 0, max: 1, step: 0.05, default: 0.65, rebuild: true },
+      { kind: 'range', key: 'smooth', label: 'Edge Rounding', min: 0, max: 2, step: 1, default: 2, rebuild: true },
+      { kind: 'toggle', key: 'fronds', label: 'Moss Fronds', default: true, rebuild: true },
+    ],
+    build: buildSculptedRockSpecimen,
+  },
+  {
+    id: 'rock-stone',
+    name: 'Woodland Floor Stone',
+    subtitle: 'Lumpy granite with crust lichen & moss cap',
+    category: 'Rocks',
+    sourceFile: 'floor.ts',
+    defaultSeed: 43,
+    controls: [
+      { kind: 'range', key: 'count', label: 'Stones', min: 1, max: 5, step: 1, default: 1, rebuild: true },
+    ],
+    build(ctx) {
+      const n = Number(ctx.params.count ?? 1);
+      const built = buildPreviewFloorKind('STONE', ctx.share, { seed: ctx.seed, count: n });
+      const r = n > 1 ? 0.28 : 0.16;
+      return {
+        root: built.mesh,
+        bounds: new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.16, r)),
+        dispose: built.dispose,
+      };
+    },
+  },
+];
+
+const animalAssets: AssetDefinition[] = [
+  {
+    id: 'animal-squirrel',
+    name: 'Eurasian Red Squirrel',
+    subtitle: 'Sciurus vulgaris · 14-bone rig + 24-shell fur',
+    category: 'Animals',
+    sourceFile: 'squirrels.ts',
+    defaultSeed: 2,
+    controls: [
+      {
+        kind: 'select', key: 'pose', label: 'Pose / Gait', default: 'sit',
+        options: [
+          { value: 'sit', label: 'Sit / Idle' },
+          { value: 'alert', label: 'Alert Watch' },
+          { value: 'bound', label: 'Half-Bound Gallop' },
+          { value: 'climb', label: 'Bark Scramble' },
+          { value: 'perch', label: 'Head-Down Perch' },
+        ],
+      },
+      { kind: 'toggle', key: 'spored', label: 'Spore-Dusted', default: false },
+    ],
+    build: buildSquirrelSpecimen,
+  },
+  {
+    id: 'animal-ant',
+    name: 'Wood Ant',
+    subtitle: 'Camponotus herculeanus · 9 mm glossy chitin',
+    category: 'Animals',
+    sourceFile: 'ants.ts',
+    defaultSeed: 1,
+    controls: [
+      {
+        kind: 'select', key: 'formation', label: 'Formation', default: 'single', rebuild: true,
+        options: [
+          { value: 'single', label: 'Single Hero' },
+          { value: 'trail', label: 'Marching Trail (5)' },
+        ],
+      },
+      { kind: 'toggle', key: 'walking', label: 'Tripod Gait', default: true },
+    ],
+    build: buildAntSpecimen,
+  },
+];
+
+export const ASSETS: AssetDefinition[] = [
+  ...mushroomAssets,
+  ...treeAssets,
+  ...greenAssets,
+  ...rockAssets,
+  ...animalAssets,
+];
+
+export const ASSET_MAP = new Map<string, AssetDefinition>(ASSETS.map((a) => [a.id, a]));

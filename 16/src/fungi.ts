@@ -860,7 +860,7 @@ export class Fungi {
    * A cluster at (x, y, z). Thrown ones grow; found ones (grown) are there already. `wither`: seconds after it
    * has grown before it starts to wither away (never, without it).
    */
-  spawn(kind: FungusKind, x: number, y: number, z: number, opts: { grown?: boolean; key?: string; seed?: number; scale?: number; wither?: number } = {}) {
+  spawn(kind: FungusKind, x: number, y: number, z: number, opts: { grown?: boolean; key?: string; seed?: number; scale?: number; wither?: number; single?: boolean } = {}) {
     const r = mulberry32(opts.seed ?? Math.floor(Math.random() * 1e9));
     const sc = opts.scale ?? 0.8 + 0.5 * r();
     const fingers: Finger[] = [], funnels: Funnel[] = [], puffs: Puff[] = [], agarics: Agaric[] = [], capped: Capped[] = [], morels: Morel[] = [];
@@ -1046,6 +1046,17 @@ export class Fungi {
       }
       radius = 0.06 * sc;
     }
+    if (opts.single) {
+      // keep one centered specimen for single-specimen inspection (crested coral keeps a few branching arms)
+      if (fingers.length > 4) fingers.length = 4;
+      if (funnels.length > 1) { funnels.length = 1; funnels[0].base.set(0, 0, 0); funnels[0].delay = 0; }
+      if (puffs.length > 1) { puffs.length = 1; puffs[0].base.set(0, 0, 0); puffs[0].delay = 0; }
+      if (agarics.length > 1) { agarics.length = 1; agarics[0].base.set(0, 0, 0); agarics[0].delay = 0; }
+      if (capped.length > 1) { capped.length = 1; capped[0].base.set(0, 0, 0); capped[0].delay = 0; }
+      if (morels.length > 1) { morels.length = 1; morels[0].base.set(0, 0, 0); morels[0].delay = 0; }
+      end = 0; height = 0;
+      for (const f of fingers) { f.delay *= 0.25; end = Math.max(end, f.delay + f.dur); height = Math.max(height, f.L); }
+    }
     for (const f of funnels) {
       end = Math.max(end, f.delay + f.dur);
       height = Math.max(height, f.H + f.R * 0.4);
@@ -1155,6 +1166,29 @@ export class Fungi {
       }
     }
     if (this.modelsDirty) { this.packModels(); this.modelsDirty = false; }
+  }
+
+  /** Set growth (0..1) and withering rot (0..1) directly on a cluster and rebuild immediately (for preview inspection). */
+  setProgress(c: Cluster, growth: number, rot = 0, time = 0) {
+    const g = clamp01(growth);
+    c.age = Math.max(0.001, c.end * g);
+    c.rot = clamp01(rot);
+    c.grown = g >= 0.999;
+    this.rebuild(c, time);
+    if (this.modelsDirty) { this.packModels(); this.modelsDirty = false; }
+  }
+
+  /** Dispose all clusters, geometries, and materials owned by this Fungi instance. */
+  dispose() {
+    for (const c of [...this.list]) this.remove(c);
+    this.material.dispose();
+    for (const slot of this.models.values()) {
+      this.group.remove(slot.mesh);
+      slot.mesh.geometry.dispose();
+      (slot.mesh.material as THREE.Material).dispose();
+      slot.mesh.dispose();
+    }
+    this.models.clear();
   }
 
   /** Inside a cluster's rough cylinder? For the autofocus; `among` the ones near enough to matter. */

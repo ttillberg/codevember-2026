@@ -26,6 +26,76 @@ interface Boulder {
   group: THREE.Group; disposables: { dispose(): void }[]; fronds: boolean;
 }
 
+/** Build a standalone mossy woodland boulder centered at (0, 0, 0) with its flat base on y = 0. */
+export function buildPreviewBoulder(
+  hooks: WorldHooks,
+  opts: { seed?: number; size?: number; fronds?: boolean; mossCoverage?: number; linearLevels?: number; smoothLevels?: number } = {},
+) {
+  const seed = opts.seed ?? 23;
+  const size = opts.size ?? 0.85;
+  const mossCoverage = opts.mossCoverage ?? 1.0;
+  const T = buildRock(seed, opts.linearLevels ?? 3, opts.smoothLevels ?? 1);
+  const src = T.geometry;
+  const n = src.attributes.position.count;
+  const r = mulberry32(seed);
+  const yaw = r() * Math.PI * 2, sy = 0.78 + 0.28 * r(), sk = 0.92 + 0.16 * r();
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  const y0 = 0.62 * size * sy;
+  const P = src.attributes.position.array as Float32Array, N = src.attributes.normal.array as Float32Array;
+  const MN = src.attributes.mossNormal.array as Float32Array, cav = src.attributes.cavity.array as Float32Array;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), mnor = new Float32Array(n * 3);
+  const surf = new Float32Array(n * 3), fields = new Float32Array(n * 4), moss = new Float32Array(n);
+  const species = new Float32Array(n * SPECIES), w = new Float32Array(SPECIES);
+  const frondW = new Float32Array(n);
+  const rot = (a: Float32Array, o: Float32Array, i: number) => {
+    const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
+    o[i * 3] = c * x + sn * z; o[i * 3 + 1] = y; o[i * 3 + 2] = -sn * x + c * z;
+  };
+  let mossArea = 0;
+  for (let i = 0; i < n; i++) {
+    const lx = P[i * 3] * size * sk, ly = P[i * 3 + 1] * size * sy, lz = P[i * 3 + 2] * size;
+    const x = c * lx + sn * lz, y = y0 + ly, z = -sn * lx + c * lz;
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+    rot(N, nor, i); rot(MN, mnor, i);
+    const ny = nor[i * 3 + 1];
+    surf[i * 3] = 2; surf[i * 3 + 1] = x + 0.4 * y; surf[i * 3 + 2] = z - 0.4 * y;
+    fields[i * 4] = deadAt(x, y, z); fields[i * 4 + 1] = pillowAt(x, y, z); fields[i * 4 + 2] = domeAt(x, y, z); fields[i * 4 + 3] = cav[i];
+    const patch = fbm3(x * 2.4, y * 2.4, z * 2.4, 3, seed % 97) * 0.5 + 0.5;
+    const m = ss(ny, -0.25, 0.45) * ss(patch, 0.18, 0.42) * mossCoverage;
+    moss[i] = m;
+    frondW[i] = ss(m, 0.55, 0.85) * ss(ny, 0.05, 0.45);
+    if (m > 0.3) mossArea += T.area[i] * size * size;
+    const f = (k: number, s2: number) => fbm3(x * k, y * k, z * k, 2, s2);
+    w[0] = 1.0;
+    w[1] = 0.8 * ss(f(1.6, 61), 0.05, 0.3);
+    w[2] = 0.5 * ss(f(2.2, 62), 0.15, 0.35) * ss(ny, 0.3, 0.8);
+    w[3] = 1.5 * ss(ny, 0.55, 0.9) * ss(f(1.8, 63), -0.1, 0.25);
+    w[4] = 0.4 * ss(f(2.0, 64), 0.2, 0.35);
+    let sum = 0;
+    for (let k = 0; k < SPECIES; k++) { w[k] = w[k] ** 3; sum += w[k]; }
+    for (let k = 0; k < SPECIES; k++) species[i * SPECIES + k] = w[k] / sum;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('mossNormal', new THREE.BufferAttribute(mnor, 3));
+  geo.setAttribute('surf', new THREE.BufferAttribute(surf, 3));
+  geo.setAttribute('fields', new THREE.BufferAttribute(fields, 4));
+  geo.setAttribute('moss', new THREE.BufferAttribute(moss, 1));
+  const ib = new THREE.InterleavedBuffer(species, SPECIES);
+  geo.setAttribute('speciesW', new THREE.InterleavedBufferAttribute(ib, 4, 0));
+  geo.setAttribute('speciesW2', new THREE.InterleavedBufferAttribute(ib, 1, 4));
+  geo.setIndex(src.index ? src.index.clone() : null);
+  src.dispose();
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, y0, 0), size * 1.5 + 0.2);
+  const count = opts.fronds !== false && mossCoverage > 0.05 ? Math.min(24000, Math.round(mossArea * 3500)) : 0;
+  const d = dressSurface(hooks, geo, moss, species, n, count, seed, frondW);
+  return {
+    group: d.group,
+    dispose() { for (const x of d.disposables) x.dispose(); },
+  };
+}
+
 export class Boulders {
   readonly root = new THREE.Group();
   private templates: Surface[];
