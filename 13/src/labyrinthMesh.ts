@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 import {
   BANDS,
   R_BALL,
@@ -2760,7 +2761,7 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
 
   // Zero-extra-pass frosted sea-glass marble: avoids Three.js full-scene transmission prepass while preserving
   // identical velvety acid-etched glass optics, mineral internal depth, and luminous Fresnel rim bloom!
-  const ballGeo = new THREE.SphereGeometry(R_BALL, 40, 28);
+  const ballGeo = new THREE.SphereGeometry(R_BALL, DEVICE.ballSegsW, DEVICE.ballSegsH);
   const ballMat = new THREE.MeshPhysicalMaterial({
     color: 0x9ab4ba, // cool Scandinavian frosted sea-glass mineral body
     metalness: 0.0,
@@ -2824,7 +2825,7 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
   const { roughnessMap: scratchRough, bumpMap: scratchBump, scratchMap, scratchAlphaMap } = createPlasticScratchTextures();
   disposables.push(scratchRough, scratchBump, scratchMap, scratchAlphaMap);
 
-  const shellGeo = new THREE.SphereGeometry(R_SHELL, 64, 48);
+  const shellGeo = new THREE.SphereGeometry(R_SHELL, DEVICE.shellSegsW, DEVICE.shellSegsH);
   const plasticOpacityUniform = { value: 1.0 };
 
   const plasticMat = new THREE.MeshPhysicalMaterial({

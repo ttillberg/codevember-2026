@@ -6,6 +6,8 @@ html, body {
   height: 100dvh;
   background: #eae7e0;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   color: #1c1c1c;
   font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
@@ -382,11 +384,17 @@ canvas.tap-ready {
   .actions {
     top: max(14px, env(safe-area-inset-top));
     right: max(14px, env(safe-area-inset-right));
-    gap: 6px;
+    gap: 8px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
   }
   .help-card {
-    top: calc(max(14px, env(safe-area-inset-top)) + 42px);
+    top: calc(max(14px, env(safe-area-inset-top)) + 44px);
     right: max(14px, env(safe-area-inset-right));
+    max-width: calc(100vw - 28px);
+    box-sizing: border-box;
   }
   .level-hud {
     bottom: max(16px, env(safe-area-inset-bottom));
@@ -394,24 +402,57 @@ canvas.tap-ready {
   }
   .level-num,
   .level-title {
-    font-size: 9.5px;
+    font-size: 10.5px;
   }
   .reset-arrow-btn {
-    width: 11px;
-    height: 11px;
+    width: 24px;
+    height: 24px;
+    margin: -5px -4px -5px -2px;
   }
   .reset-arrow-btn svg {
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
   }
   .tap-cue {
-    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 52px);
-    padding: 7px 14px;
-    font-size: 10px;
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 54px);
+    min-height: 38px;
+    padding: 10px 18px;
+    font-size: 11px;
   }
   .settings-panel {
-    top: calc(max(14px, env(safe-area-inset-top)) + 42px);
+    top: calc(max(14px, env(safe-area-inset-top)) + 44px);
     right: max(14px, env(safe-area-inset-right));
+    max-width: calc(100vw - 28px);
+    box-sizing: border-box;
+  }
+}
+
+/* Compact mobile landscape framing (e.g. phones rotated horizontally) */
+@media (max-height: 500px) and (pointer: coarse) {
+  .plate {
+    top: max(12px, env(safe-area-inset-top));
+    left: max(14px, env(safe-area-inset-left));
+  }
+  .plate b {
+    font-size: 26px;
+  }
+  .plate .head > i {
+    font-size: 8.5px;
+    margin-top: 3px;
+  }
+  .level-hud {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: max(14px, env(safe-area-inset-left));
+  }
+  .level-num,
+  .level-title {
+    font-size: 9.5px;
+  }
+  .tap-cue {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    min-height: 34px;
+    padding: 8px 16px;
+    font-size: 10px;
   }
 }
 

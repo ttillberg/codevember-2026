@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -15,7 +16,7 @@ function mulberry32(seed: number) {
  * Fine matte molded ABS / bead-blasted ceramic micro-grain texture for the white/beige labyrinth body.
  */
 export function createMatteGrainTextures(): { roughnessMap: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
-  const size = 512;
+  const size = DEVICE.matteGrainSize;
   const rCanvas = document.createElement('canvas');
   rCanvas.width = size;
   rCanvas.height = size;
@@ -85,49 +86,57 @@ export function createPlasticScratchTextures(): {
   scratchMap: THREE.CanvasTexture;
   scratchAlphaMap: THREE.CanvasTexture;
 } {
-  // 4096x2048 high-definition map so razor-thin hairline scratches stay surgically sharp even up close!
-  const w = 4096;
-  const h = 2048;
+  // 4096x2048 on desktop, 2048x1024 on mobile (4x lower VRAM & startup time, scaled cleanly via canvas transform)
+  const w = DEVICE.scratchWidth;
+  const h = DEVICE.scratchHeight;
+  const designW = 4096;
+  const designH = 2048;
+  const sx = w / designW;
+  const sy = h / designH;
 
   const rCanvas = document.createElement('canvas');
   rCanvas.width = w;
   rCanvas.height = h;
   const rCtx = rCanvas.getContext('2d')!;
+  rCtx.scale(sx, sy);
 
   const bCanvas = document.createElement('canvas');
   bCanvas.width = w;
   bCanvas.height = h;
   const bCtx = bCanvas.getContext('2d')!;
+  bCtx.scale(sx, sy);
 
   const cCanvas = document.createElement('canvas');
   cCanvas.width = w;
   cCanvas.height = h;
   const cCtx = cCanvas.getContext('2d')!;
+  cCtx.scale(sx, sy);
 
   const aCanvas = document.createElement('canvas');
   aCanvas.width = w;
   aCanvas.height = h;
   const aCtx = aCanvas.getContext('2d')!;
+  aCtx.scale(sx, sy);
 
   // Base crystal-clear glossy polycarbonate
   rCtx.fillStyle = 'rgb(34, 34, 34)';
-  rCtx.fillRect(0, 0, w, h);
+  rCtx.fillRect(0, 0, designW, designH);
 
   bCtx.fillStyle = 'rgb(128, 128, 128)';
-  bCtx.fillRect(0, 0, w, h);
+  bCtx.fillRect(0, 0, designW, designH);
 
   cCtx.fillStyle = 'rgb(245, 244, 240)';
-  cCtx.fillRect(0, 0, w, h);
+  cCtx.fillRect(0, 0, designW, designH);
 
   aCtx.fillStyle = 'rgb(0, 0, 0)';
-  aCtx.fillRect(0, 0, w, h);
+  aCtx.fillRect(0, 0, designW, designH);
 
   const rng = mulberry32(1388);
 
   // 1. Silky, barely-perceptible organic handling smudges (soft oil haze only, zero harsh lines)
   for (let i = 0; i < 10; i++) {
-    const cx = rng() * w;
-    const cy = h * (0.14 + rng() * 0.72);
+    const cx = rng() * designW;
+    const cy = designH * (0.14 + rng() * 0.72);
     const rx = 110 + rng() * 200;
     const ry = 68 + rng() * 125;
     const rot = rng() * Math.PI;
@@ -225,9 +234,10 @@ export function createPlasticScratchTextures(): {
   };
 
   // 2. Crisp razor-fine micro-scratches (needle-thin 0.7-1.0px on 4K -> surgical hairline on screen)
+  const lwBoost = w < designW ? 1.35 : 1.0;
   for (let i = 0; i < 165; i++) {
-    const x0 = rng() * w;
-    const y0 = h * (0.08 + rng() * 0.84);
+    const x0 = rng() * designW;
+    const y0 = designH * (0.08 + rng() * 0.84);
     const len = 32 + rng() * 190;
     const ang = rng() * Math.PI * 2;
     const bend = (rng() - 0.5) * 0.24;
@@ -236,14 +246,14 @@ export function createPlasticScratchTextures(): {
     const x1 = x0 + Math.cos(ang) * len;
     const y1 = y0 + Math.sin(ang) * len;
     const strength = 0.2 + rng() * 0.36;
-    const lw = 0.65 + rng() * 0.42;
+    const lw = (0.65 + rng() * 0.42) * lwBoost;
     strokeRazorLine(x0, y0, mx, my, x1, y1, lw, strength);
   }
 
   // 3. Delicate curved microfiber polishing hairlines (thin, sparse, razor-crisp)
   for (let i = 0; i < 65; i++) {
-    const cx = rng() * w;
-    const cy = h * (0.1 + rng() * 0.8);
+    const cx = rng() * designW;
+    const cy = designH * (0.1 + rng() * 0.8);
     const rad = 60 + rng() * 210;
     const start = rng() * Math.PI * 2;
     const span = 0.2 + rng() * 0.65;
@@ -254,13 +264,13 @@ export function createPlasticScratchTextures(): {
     const my = cy + Math.sin(mid) * rad * 1.04;
     const x1 = cx + Math.cos(start + span) * rad;
     const y1 = cy + Math.sin(start + span) * rad;
-    strokeRazorLine(x0, y0, mx, my, x1, y1, 0.65 + rng() * 0.3, 0.14 + rng() * 0.22);
+    strokeRazorLine(x0, y0, mx, my, x1, y1, (0.65 + rng() * 0.3) * lwBoost, 0.14 + rng() * 0.22);
   }
 
   // 4. Tiny localized micro-nick / pocket-key scuff clusters (3-5 ultra-fine parallel hairlines)
   for (let c = 0; c < 12; c++) {
-    const bx = rng() * w;
-    const by = h * (0.14 + rng() * 0.72);
+    const bx = rng() * designW;
+    const by = designH * (0.14 + rng() * 0.72);
     const baseAng = rng() * Math.PI * 2;
     const count = 3 + Math.floor(rng() * 3);
     for (let k = 0; k < count; k++) {
@@ -272,15 +282,15 @@ export function createPlasticScratchTextures(): {
       const y0 = by + oy;
       const x1 = x0 + Math.cos(ang) * len;
       const y1 = y0 + Math.sin(ang) * len;
-      strokeRazorLine(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1, y1, 0.68, 0.22 + rng() * 0.26);
+      strokeRazorLine(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1, y1, 0.68 * lwBoost, 0.22 + rng() * 0.26);
     }
   }
 
   // 5. Microscopic dust specks
   for (let i = 0; i < 180; i++) {
-    const x = rng() * w;
-    const y = h * (0.08 + rng() * 0.84);
-    const rad = 0.65 + rng() * 0.9;
+    const x = rng() * designW;
+    const y = designH * (0.08 + rng() * 0.84);
+    const rad = (0.65 + rng() * 0.9) * lwBoost;
     const s = 0.08 + rng() * 0.14;
     rCtx.fillStyle = `rgba(190,190,190,${s})`;
     rCtx.beginPath();
@@ -292,26 +302,27 @@ export function createPlasticScratchTextures(): {
     aCtx.fill();
   }
 
+  const aniso = DEVICE.scratchAnisotropy;
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
-  roughnessMap.anisotropy = 8;
+  roughnessMap.anisotropy = aniso;
 
   const bumpMap = new THREE.CanvasTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.ClampToEdgeWrapping;
-  bumpMap.anisotropy = 8;
+  bumpMap.anisotropy = aniso;
 
   const scratchMap = new THREE.CanvasTexture(cCanvas);
   scratchMap.colorSpace = THREE.SRGBColorSpace;
   scratchMap.wrapS = THREE.RepeatWrapping;
   scratchMap.wrapT = THREE.ClampToEdgeWrapping;
-  scratchMap.anisotropy = 8;
+  scratchMap.anisotropy = aniso;
 
   const scratchAlphaMap = new THREE.CanvasTexture(aCanvas);
   scratchAlphaMap.wrapS = THREE.RepeatWrapping;
   scratchAlphaMap.wrapT = THREE.ClampToEdgeWrapping;
-  scratchAlphaMap.anisotropy = 8;
+  scratchAlphaMap.anisotropy = aniso;
 
   return { roughnessMap, bumpMap, scratchMap, scratchAlphaMap };
 }
@@ -327,15 +338,18 @@ export function createTapeTexture(variant: 'primary' | 'secondary' | 'north' | '
   const isPole = variant === 'north' || variant === 'south';
   const w = isPole ? 860 : 1536;
   const h = isPole ? 256 : 320;
+  const scale = DEVICE.tapeScale;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
 
   const rCanvas = document.createElement('canvas');
-  rCanvas.width = w;
-  rCanvas.height = h;
+  rCanvas.width = Math.round(w * scale);
+  rCanvas.height = Math.round(h * scale);
   const rCtx = rCanvas.getContext('2d')!;
+  if (scale !== 1) rCtx.scale(scale, scale);
   rCtx.fillStyle = 'rgb(112, 112, 112)';
   rCtx.fillRect(0, 0, w, h);
 

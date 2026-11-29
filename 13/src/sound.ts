@@ -7,6 +7,8 @@
  * - Tactile mechanical foley (steel-on-ABS clinks, rolling bed, iris ports, switch snaps, dark harmonic LED chimes)
  */
 
+import { DEVICE } from './device';
+
 // Dark minor / Dorian / Phrygian-tinged voicings (Hz) — slow, haunted, zero rhythm
 const CHORD_VOICINGS: { bass: number; notes: number[] }[] = [
   // Dm9
@@ -184,7 +186,7 @@ export class LabyrinthSound {
         curve[i] = Math.tanh(x * 1.65) / Math.tanh(1.65);
       }
       tapeSat.curve = curve;
-      tapeSat.oversample = '2x';
+      tapeSat.oversample = DEVICE.isMobile ? 'none' : '2x';
 
       // Global atmosphere filter (darkens smoothly when inside the subterranean half-pipe rails)
       const musicFilter = ctx.createBiquadFilter();
@@ -192,9 +194,9 @@ export class LabyrinthSound {
       musicFilter.frequency.value = 2600;
       musicFilter.Q.value = 0.7;
 
-      // Dark 4.8s algorithmic stereo reverb (cold lab acoustics + warm tape decay)
+      // Dark algorithmic stereo reverb (4.8s desktop, lean 2.2s on mobile for instant first-tap unlock & lower audio CPU)
       const convolver = ctx.createConvolver();
-      convolver.buffer = this.createDarkReverbImpulse(ctx, 4.8);
+      convolver.buffer = this.createDarkReverbImpulse(ctx, DEVICE.reverbSeconds);
 
       const reverbSend = ctx.createGain();
       reverbSend.gain.value = 0.72;

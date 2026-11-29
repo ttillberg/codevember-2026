@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 
 export interface AimReticleRig {
   group: THREE.Group;
@@ -292,7 +293,7 @@ export function setupStudio(renderer: THREE.WebGLRenderer, scene: THREE.Scene): 
   const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.48);
   keyLight.position.set(-2.9, 3.8, 3.3);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(DEVICE.shadowMapSize, DEVICE.shadowMapSize);
   keyLight.shadow.camera.near = 1.5;
   keyLight.shadow.camera.far = 12.0;
   keyLight.shadow.camera.left = -1.32;

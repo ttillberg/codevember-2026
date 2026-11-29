@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 import { R_BALL, R_SHELL, R_WALL } from './maze';
 
 export const STUDIO_FLOOR_Y = -1.18;
@@ -206,7 +207,7 @@ function createVolumetricSmokeSystem(maxPuffs: number): {
         float val = 0.0;
         float amp = 0.52;
         mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < ${DEVICE.smokeOctaves}; i++) {
           val += amp * vnoise(p);
           p = m * p * 2.04 + vec2(1.7, 9.2);
           amp *= 0.5;
@@ -229,7 +230,7 @@ function createVolumetricSmokeSystem(maxPuffs: number): {
 
         vec2 p = q + warp * 0.42;
         float n = fbm(p * 2.35 + seedOff + vec2(0.0, -drift * 1.15));
-        float nDetail = fbm(p * 4.4 + seedOff + vec2(2.1, -drift * 1.5));
+        float nDetail = ${DEVICE.isMobile ? 'vnoise(p * 4.4 + seedOff + vec2(2.1, -drift * 1.5))' : 'fbm(p * 4.4 + seedOff + vec2(2.1, -drift * 1.5))'};
 
         // Sculpted volumetric radial falloff carved by multi-octave noise (billowy cauliflower cloud silhouettes)
         float radial = 1.0 - smoothstep(0.18, 0.94, length(q) + (n - 0.48) * 0.52);
@@ -289,14 +290,30 @@ function buildHemisphereDome(
   const phiStart = isNorth ? 0 : Math.PI * 0.5;
   const phiLength = Math.PI * 0.5;
 
-  const outerGeo = new THREE.SphereGeometry(R_SHELL, 64, 28, 0, Math.PI * 2, phiStart, phiLength);
+  const outerGeo = new THREE.SphereGeometry(
+    R_SHELL,
+    DEVICE.isMobile ? 44 : 64,
+    DEVICE.isMobile ? 20 : 28,
+    0,
+    Math.PI * 2,
+    phiStart,
+    phiLength,
+  );
   outerGeo.translate(0, -comY, 0);
   const outerMesh = new THREE.Mesh(outerGeo, domeMat);
   outerMesh.renderOrder = 10;
   group.add(outerMesh);
   aoExcluded.push(outerMesh);
 
-  const innerGeo = new THREE.SphereGeometry(R_SHELL - 0.016, 48, 20, 0, Math.PI * 2, phiStart, phiLength);
+  const innerGeo = new THREE.SphereGeometry(
+    R_SHELL - 0.016,
+    DEVICE.isMobile ? 32 : 48,
+    DEVICE.isMobile ? 14 : 20,
+    0,
+    Math.PI * 2,
+    phiStart,
+    phiLength,
+  );
   innerGeo.translate(0, -comY, 0);
   const innerMesh = new THREE.Mesh(innerGeo, innerDomeMat);
   innerMesh.renderOrder = 9;
@@ -384,8 +401,8 @@ export class FinaleSequence {
   // Ground contact shadows: [0] core, [1] north dome, [2] south dome, [3] freed marble
   private shadowInstanced: THREE.InstancedMesh | null = null;
 
-  // Volumetric hot-pink & neon-green smoke system
-  private readonly MAX_PUFFS = 220;
+  // Volumetric pink & magenta smoke system (scaled puff pool for mobile fillrate)
+  private readonly MAX_PUFFS = DEVICE.smokeMaxPuffs;
   private puffs: SmokePuff[] = [];
   private smokeCenterAttr: THREE.InstancedBufferAttribute | null = null;
   private smokeColorAttr: THREE.InstancedBufferAttribute | null = null;
@@ -393,7 +410,7 @@ export class FinaleSequence {
   private smokeMat: THREE.ShaderMaterial | null = null;
   private smokeGeo: THREE.InstancedBufferGeometry | null = null;
   private smokeSortIndices: number[] = [];
-  private smokeSortDists: Float32Array = new Float32Array(220);
+  private smokeSortDists: Float32Array = new Float32Array(DEVICE.smokeMaxPuffs);
   private coreSmokeTimer = 0;
   private trailSmokeTimer = 0;
   private horizonSmokeTimer = 0;
@@ -717,8 +734,10 @@ export class FinaleSequence {
     }
 
     // 4. Pressurized pink (left) & deep magenta (right) volumetric smoke bursting straight out of the unsealed equator!
-    this.spawnSmokeFlareBurst(-0.62, impactCenter.y + 0.12, -0.25, 'pink', 18, 1.15);
-    this.spawnSmokeFlareBurst(0.68, impactCenter.y + 0.12, -0.35, 'magenta', 18, 1.15);
+    const burstCount = DEVICE.isMobile ? 10 : 18;
+    const burstScale = DEVICE.isMobile ? 1.24 : 1.15;
+    this.spawnSmokeFlareBurst(-0.62, impactCenter.y + 0.12, -0.25, 'pink', burstCount, burstScale);
+    this.spawnSmokeFlareBurst(0.68, impactCenter.y + 0.12, -0.35, 'magenta', burstCount, burstScale);
 
     cb?.onSealPop?.();
   }
@@ -1007,7 +1026,7 @@ export class FinaleSequence {
     if (this.unsealTime < 4.5) {
       this.coreSmokeTimer -= clampedDt;
       if (this.coreSmokeTimer <= 0) {
-        this.coreSmokeTimer = 0.085;
+        this.coreSmokeTimer = DEVICE.isMobile ? 0.16 : 0.085;
         this.spawnSmokePuff(
           this.corePos.x - 0.48 + (Math.random() - 0.5) * 0.45,
           STUDIO_FLOOR_Y + 0.38 + Math.random() * 0.3,
@@ -1080,7 +1099,7 @@ export class FinaleSequence {
       const kind: 'pink' | 'magenta' = side < 0 ? 'pink' : 'magenta';
       const hx = this.ballPos.x + this.ballDirXZ.x * ahead + rightX * side;
       const hz = this.ballPos.z + this.ballDirXZ.z * ahead + rightZ * side;
-      this.spawnSmokeFlareBurst(hx, STUDIO_FLOOR_Y + 0.22, hz, kind, 9, 1.12);
+      this.spawnSmokeFlareBurst(hx, STUDIO_FLOOR_Y + 0.22, hz, kind, DEVICE.isMobile ? 5 : 9, DEVICE.isMobile ? 1.22 : 1.12);
       cb?.onSmokeBurst?.(THREE.MathUtils.clamp(side * 0.45, -0.8, 0.8));
     }
 

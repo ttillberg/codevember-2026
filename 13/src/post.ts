@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { DEVICE } from './device';
 
 /**
  * Clean Scandinavian studio color grading & filmic highlight roll-off pass.
@@ -133,13 +134,13 @@ export class StudioPost {
   ) {
     this.target = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: DEVICE.msaaSamples,
     });
     this.ping = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
     });
 
-    // Run GTAO + bilateral denoise at half resolution with its own matched depth/normal target (~6x faster, identical soft studio shading!)
+    // Run GTAO + bilateral denoise at fractional resolution with its own matched depth/normal target
     this.aoPass = new GTAOPass(scene, camera, 1, 1);
     this.aoPass.output = GTAOPass.OUTPUT.Default;
     this.aoPass.blendIntensity = 0.56; // Light, crisp studio SSAO in labyrinth tracks & screw recesses
@@ -148,7 +149,7 @@ export class StudioPost {
       distanceExponent: 1.3,
       thickness: 0.58,
       scale: 1.18,
-      samples: 8,
+      samples: DEVICE.aoSamples,
       distanceFallOff: 0.88,
     });
     this.aoPass.updatePdMaterial({
@@ -158,7 +159,7 @@ export class StudioPost {
       radius: 2.0,
       radiusExponent: 1.6,
       rings: 1,
-      samples: 6,
+      samples: DEVICE.aoPdSamples,
     });
     this.aoPass.renderToScreen = false;
 
@@ -176,8 +177,11 @@ export class StudioPost {
     const H = Math.max(1, Math.floor(h * pr));
     this.target.setSize(W, H);
     this.ping.setSize(W, H);
-    // 0.65x GTAO with tight depth-aware bilateral denoise keeps window edges crisp AND locks 60 FPS
-    this.aoPass.setSize(Math.max(1, Math.floor(W * 0.65)), Math.max(1, Math.floor(H * 0.65)));
+    // Fractional GTAO (0.65x desktop, 0.42x mobile) with tight depth-aware bilateral denoise keeps edges crisp & frame rates high
+    this.aoPass.setSize(
+      Math.max(1, Math.floor(W * DEVICE.aoScale)),
+      Math.max(1, Math.floor(H * DEVICE.aoScale)),
+    );
   }
 
   render(time: number) {
