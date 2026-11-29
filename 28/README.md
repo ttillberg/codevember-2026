@@ -44,6 +44,13 @@ pnpm -C 28 dev                                                             # htt
   grouped by which targets move their ground, a mesh a group, so the thorax's (most of them) carry none at all.
 - It began as shell fur (the body drawn 48 times, each a little further out) and then as 29 000 hairs. Both were
   too much for what they showed: a painted ground, 2 500 quads and 9 000 hairs do more.
+- The bee is seldom seen as large as the bench shows it, so the coat has a level of detail, by how many pixels a cm
+  of bee is. A hair is never drawn thinner than a pixel and a half, a tuft never narrower than seven: where they
+  would be, there are fewer, each as much wider, so the coat covers what it did. Smaller still and they go, first
+  the hairs, then the tufts, and the painted ground takes the pale of their tips. Each mesh's strands are in no
+  order, so drawing the first so many is a thinner coat: no second model, no step to see. All 82 000 triangles
+  when a cm is 330 pixels, 13 000 (the body alone) under 22. `?far=` stands the camera so many cm away, `?lod=`
+  says how many pixels a cm is whatever the camera says.
 - The chitin is black and polished (clearcoat) and stays so under the fine hair. Only under plush is it matt, or
   a highlight shines up through the fur like a wet patch.
 - The wings are painted, not modelled: `wing_maps()` in `model/bee.py` draws three pictures of both blades laid

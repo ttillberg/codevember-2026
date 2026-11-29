@@ -53,7 +53,9 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench .fold { display: block; margin: 0 0 8px auto; border: 0; padding: 4px 8px; }
 .bench.shut { width: auto; padding: 6px; }
 .bench.shut .fold { margin: 0; }
-.bench.shut > :not(.fold) { display: none; }
+.bench.shut > :not(.fold, .lod) { display: none; }
+.bench .lod { font-size: 10px; opacity: 0.6; margin-bottom: 8px; white-space: nowrap; }
+.bench.shut .lod { margin: 4px 2px 0; }
 
 /* a reference photograph beside the bee (dev): the photograph in the left half, the scene in the right */
 .refpane { position: fixed; z-index: 1; left: 0; top: 0; width: 50vw; height: 100vh; display: none; background: #fff; }
