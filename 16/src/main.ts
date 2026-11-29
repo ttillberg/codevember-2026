@@ -33,6 +33,8 @@ import { Pouch } from './pouch';
 import { Sound } from './sound';
 import { Ants } from './ants';
 import { Squirrels, runSquirrelDebug } from './squirrels';
+import { Annotations } from './annotations';
+import { Minimap } from './minimap';
 import { mulberry32 } from './noise';
 
 // ?clean: the scene alone, no furniture (docs/DESIGN.md)
@@ -243,7 +245,8 @@ const squirrels = new Squirrels(share, {
 scene.add(squirrels.root);
 
 // the floor beyond the chunks: a big plane under the moss following the hills, recentred as you go
-const farGeo = new THREE.PlaneGeometry(60, 60, 120, 120);
+const farSegs = coarse ? 64 : 110;
+const farGeo = new THREE.PlaneGeometry(60, 60, farSegs, farSegs);
 farGeo.rotateX(-Math.PI / 2);
 const farBase = Float32Array.from((farGeo.attributes.position as THREE.BufferAttribute).array as Float32Array);
 const farFloor = new THREE.Mesh(farGeo, farMat);
@@ -495,6 +498,16 @@ const toggleMute = () => { sound.mute(!sound.muted); showMute(); };
 muteButton.addEventListener('click', toggleMute);
 addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !e.repeat) toggleMute(); });
 showMute();
+
+// botanical field-scanner annotations overlay (reticle toggle top right, or I, or ?scan)
+const annotations = new Annotations({ fungi, floor: floorBits, ferns, trees, oaks, boulders, puddles, squirrels, ants }, params.has('scan'));
+const minimap = new Minimap({ fungi, trees, oaks, boulders, puddles, squirrels });
+const scanButton = document.querySelector<HTMLButtonElement>('.scan')!;
+const showScan = () => { scanButton.classList.toggle('on', annotations.enabled); scanButton.setAttribute('aria-pressed', String(annotations.enabled)); };
+const toggleScan = () => { annotations.toggle(); showScan(); };
+scanButton.addEventListener('click', () => { toggleScan(); scanButton.blur(); });
+addEventListener('keydown', (e) => { if (e.code === 'KeyI' && !e.repeat && !fungarium.isOpen) toggleScan(); });
+showScan();
 const gyroButton = document.querySelector<HTMLButtonElement>('.gyro')!;
 const touch = params.has('touch') || coarse;
 if (touch) document.body.classList.add('touch');
@@ -1066,5 +1079,9 @@ renderer.setAnimationLoop(() => {
   if (throwKind !== slingKind) { slingKind = throwKind; sling.swap(); } // other spores: down and up with them
   sling.update(dt, camera, lightDir, charging, me.bob, Math.min(1, Math.hypot(me.speed, me.side) / 0.2), look.yaw, look.pitch);
   sling.render(renderer);
+  if (!fungarium.isOpen && !document.body.classList.contains('clean')) {
+    annotations.update(dt, camera);
+    minimap.update(me.x, me.z, look.yaw, camera.fov, clock.elapsedTime);
+  }
   forest.update(dt);
 });

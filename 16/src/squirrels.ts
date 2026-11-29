@@ -8,8 +8,8 @@ import { groundHeight, mossAt, puddleAt } from './world';
 import { trunkFoot, trunkRadius, type Trunk } from './trees';
 
 const coarse = matchMedia('(pointer: coarse)').matches;
-const COUNT = coarse ? 2 : 3;
-const FUR_SHELLS = coarse ? 14 : 24;
+const COUNT = coarse ? 1 : 3;
+const FUR_SHELLS = coarse ? 6 : 24;
 const BONE_COUNT = 14;
 const ALERT_DIST = 4.4;
 const FLEE_DIST = 3.4;
@@ -254,6 +254,7 @@ function squirrelGeometry() {
     boneW.push(bw[4], bw[5], bw[6], bw[7]);
   };
 
+  const seg = (n: number) => Math.max(4, Math.round(n * (coarse ? 0.58 : 1)));
   // Right-side-out closed ellipsoid helper
   const addEllipsoid = (
     cx: number, cy: number, cz: number, rx: number, ry: number, rz: number,
@@ -264,6 +265,7 @@ function squirrelGeometry() {
     bw: BoneWeights,
     rotX = 0, rotY = 0, rotZ = 0, segU = 12, segV = 8,
   ) => {
+    segU = seg(segU); segV = seg(segV);
     const base = pos.length / 3;
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, rotZ, 'YXZ'));
     for (let j = 0; j <= segV; j++) {
@@ -295,6 +297,7 @@ function squirrelGeometry() {
     segs: number, round: number,
     initSide = V(1, 0, 0),
   ) => {
+    segs = seg(segs); round = seg(round);
     const curve = new THREE.CatmullRomCurve3(pts);
     const base = pos.length / 3;
     const p = V(0, 0, 0), tan = V(0, 0, 0), prevTan = V(0, 0, 0);
@@ -579,6 +582,7 @@ interface Sq {
   spored: number;
   sporeGrow: number;
   sporeEmit: number;
+  lodShells: number;
   seed: number;
 }
 
@@ -609,6 +613,7 @@ export class Squirrels {
         headYaw: 0, headTarget: 0, headPitch: 0, headPitchTarget: 0, headTimer: 0.4 + i * 0.3,
         tailWag: 0,
         spored: 0, sporeGrow: 0, sporeEmit: 0,
+        lodShells: FUR_SHELLS,
         seed: i * 31 + 7,
       };
       this.placeNear(sq, 0, 0, 0, -1, 5.2 + i * 2.2, (i - 0.5) * 0.7);
@@ -618,7 +623,7 @@ export class Squirrels {
 
   /** Shadow pass draws only shell 0 (the skinned solid body) so fur shells add zero shadow cost. */
   forShadow(on: boolean) {
-    for (const sq of this.list) sq.mesh.count = on ? 1 : FUR_SHELLS;
+    for (const sq of this.list) sq.mesh.count = on ? 1 : sq.lodShells;
   }
 
   private placeNear(sq: Sq, px: number, pz: number, fx: number, fz: number, dist: number, angleBias = 0) {
@@ -903,6 +908,9 @@ export class Squirrels {
       sq.mesh.position.set(sq.x, sq.y, sq.z);
       sq.mesh.rotation.order = 'YXZ';
       sq.mesh.rotation.set(sq.pitch, sq.yaw, 0);
+      // Distance-based fur-shell LOD: distant squirrels need far fewer shells (huge mobile GPU saving)
+      sq.lodShells = dist < 3.6 ? FUR_SHELLS : dist < 6.5 ? Math.min(FUR_SHELLS, coarse ? 3 : 10) : dist < 10 ? Math.min(FUR_SHELLS, coarse ? 2 : 5) : 1;
+      sq.mesh.count = sq.lodShells;
       sq.mat.uniforms.uSpored.value = sq.spored;
       sq.mat.uniforms.uGrow.value = sq.sporeGrow;
     }

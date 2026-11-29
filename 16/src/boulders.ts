@@ -174,6 +174,13 @@ export class Boulders {
     return [x, z];
   }
 
+  /** Active boulders for field annotations. */
+  items() {
+    const out: { key: string; x: number; z: number; r: number }[] = [];
+    for (const b of this.list.values()) if (b) out.push({ key: b.key, x: b.x, z: b.z, r: b.r });
+    return out;
+  }
+
   /** For the shadow map: the stone and its shells, not the fronds. */
   forShadow(on: boolean) {
     for (const b of this.list.values()) if (b) { for (const o of b.group.children) if (o.userData.fronds) o.visible = !on; shellsForShadow(b.group, on); }

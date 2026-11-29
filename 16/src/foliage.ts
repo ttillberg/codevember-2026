@@ -14,7 +14,7 @@ import { mossLighting } from './shaders';
 import { trunkFoot, trunkRadius, type Trunk } from './trees';
 
 const coarse = matchMedia('(pointer: coarse)').matches;
-const MAX_BOUGH = coarse ? 12000 : 30000, MAX_LEAF = coarse ? 2500 : 6000;
+const MAX_BOUGH = coarse ? 5500 : 28000, MAX_LEAF = coarse ? 1500 : 6000;
 const HEIGHT = 30; // trees.ts
 const CROWN_TOP = 28; // a spruce's boughs go nearly to the top of its trunk (trees.ts HEIGHT, 30): no bare pole above
 
@@ -24,7 +24,7 @@ const CROWN_TOP = 28; // a spruce's boughs go nearly to the top of its trunk (tr
  * real 3D conifer volume instead of reading as a flat paper plane.
  */
 function boughGeometry() {
-  const main = new THREE.PlaneGeometry(1, 1, 6, 4);
+  const main = new THREE.PlaneGeometry(1, 1, coarse ? 3 : 6, coarse ? 2 : 4);
   main.rotateX(-Math.PI / 2);
   main.translate(0.5, 0, 0);
   // gentle cross-arch so outer shoots droop naturally off the central bough
@@ -34,6 +34,8 @@ function boughGeometry() {
     mp.setY(i, -0.14 * z * z * 4);
   }
   main.computeVertexNormals();
+  // On phones keep just the arched bough card (4x fewer triangles & half the alpha-cutout overdraw)
+  if (coarse) return main;
 
   // hanging spruce-twig skirt underneath (two gently splayed vertical-ish curtains along the bough)
   const pos = [...(mp.array as Float32Array)];
@@ -229,8 +231,8 @@ function boughModel(seed: number) {
 }
 
 // near boughs are the model, far ones the card; across a band round NEAR they dissolve into each other
-const NEAR = coarse ? 5.0 : 7.0; // (a model is some 11,000 vertices: a few hundred is plenty)
-const MAX_NEAR = coarse ? 80 : 300;
+const NEAR = coarse ? 4.5 : 7.0; // (a model is some 11,000 vertices: a few hundred is plenty)
+const MAX_NEAR = coarse ? 36 : 300;
 const CANOPY_SIZE = 96, CANOPY_PX = coarse ? 256 : 384; // metres, pixels: a quarter metre a pixel
 
 export class Foliage {

@@ -248,7 +248,7 @@ export class Fungarium {
   /** One crisp high-res grown specimen per species, drawn once for the cover, 3x3 index, and active mushroom picker. */
   private thumbnails() {
     const r = this.renderer!;
-    const size = 320;
+    const size = matchMedia('(pointer: coarse)').matches ? 200 : 320;
     r.setPixelRatio(1);
     r.setSize(size, size, false);
     this.camera.aspect = 1;
@@ -279,12 +279,13 @@ export class Fungarium {
     this.current = s;
   }
 
-  /** Frame the camera tightly on the cluster from a turn angle. */
+  /** Frame the camera on the cluster using both height and radial width so wide clusters never clip at the canvas edges. */
   private frame(turn: number) {
     const c = this.fungi!.list[0];
     const h = c ? Math.max(c.height, 0.04) : 0.08;
-    const d = h * 2.6;
-    this.camera.position.set(Math.sin(turn) * d, h * 0.72, Math.cos(turn) * d);
+    const r = c ? Math.max(c.radius, h * 0.45) : 0.05;
+    const d = Math.max(h * 3.25, r * 5.1);
+    this.camera.position.set(Math.sin(turn) * d, h * 0.44 + d * 0.24, Math.cos(turn) * d);
     this.camera.lookAt(0, h * 0.44, 0);
   }
 

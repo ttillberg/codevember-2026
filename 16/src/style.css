@@ -81,6 +81,45 @@ body.touch .help { display: grid; }
 .gyro.on { background: #f4f4f2; color: #14100a; }
 body.touch .gyro { display: grid; }
 .clean .gyro { display: none; }
+/* top right: botanical field-scanner annotations toggle (left of mute on desktop and phone) */
+.scan {
+  display: grid; position: fixed; z-index: 6;
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 44px);
+  place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
+  transition: background 0.2s, color 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.scan:active { transform: scale(0.94); }
+.scan.on { background: #f4f4f2; color: #14100a; }
+body.touch .scan { right: calc(max(24px, env(safe-area-inset-right)) + 132px); }
+.clean .scan { display: none; }
+/* top right: circular heading-up woodland minimap, directly beneath the top-right round buttons */
+.minimap {
+  position: fixed; z-index: 4;
+  top: calc(max(24px, env(safe-area-inset-top)) + 44px); right: max(24px, env(safe-area-inset-right));
+  width: 124px; height: 124px; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
+  background: rgba(16, 13, 8, 0.56); cursor: pointer;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(244, 244, 242, 0.24);
+  transition: opacity 0.8s ease, transform 0.22s cubic-bezier(0.3, 1.4, 0.5, 1), box-shadow 0.2s;
+}
+.minimap canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.minimap:hover { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(244, 244, 242, 0.42); }
+.minimap:active { transform: scale(0.96); }
+@media (max-width: 640px) {
+  .minimap {
+    top: calc(max(16px, env(safe-area-inset-top)) + 42px); right: max(16px, env(safe-area-inset-right));
+    width: 94px; height: 94px;
+  }
+}
+.clean .minimap { display: none; }
+/* full-screen 2D field-scanner canvas overlay */
+.scan-hud {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3; pointer-events: none;
+}
+.clean .scan-hud, body.loading .scan-hud { display: none; }
 /* top right: the sound on or off, the gyro's round button; on a phone it sits left of the gyro and help */
 .mute {
   display: grid; position: fixed; z-index: 6;
@@ -101,6 +140,8 @@ body.touch .mute { right: calc(max(24px, env(safe-area-inset-right)) + 88px); }
   .gyro { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
   .mute { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
   body.touch .mute { right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
+  .scan { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  body.touch .scan { right: calc(max(16px, env(safe-area-inset-right)) + 132px); }
 }
 .clean .mute { display: none; }
 
@@ -487,6 +528,12 @@ body.touch .fungarium header .keys { display: none; }
 /* the mesh's last frame, kept over the picture and faded out */
 .wiresnap { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 1.6s ease; }
 .wiresnap.gone { opacity: 0; }
+/* phones: skip live backdrop-filter blur on always-on HUD chrome over WebGL to avoid full-screen compositor readbacks every frame */
+body.touch :is(.help, .gyro, .scan, .mute, .minimap, .pouch .caption) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background: rgba(16, 13, 8, 0.74);
+}
+body.touch :is(.help, .gyro, .scan).on { background: #f4f4f2; color: #14100a; }
 /* the controls wait for the picture */
-.target, .keymap, .pouch, .mute, .gyro, .help, .lockpill { transition: opacity 0.8s ease; }
-body.loading :is(.target, .keymap, .pouch, .mute, .gyro, .help, .lockpill) { opacity: 0; pointer-events: none; }
+.target, .keymap, .pouch, .mute, .gyro, .help, .scan, .minimap, .lockpill { transition: opacity 0.8s ease; }
+body.loading :is(.target, .keymap, .pouch, .mute, .gyro, .help, .scan, .minimap, .lockpill) { opacity: 0; pointer-events: none; }
