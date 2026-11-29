@@ -478,25 +478,25 @@ body:not(.touch) .veil .card { width: 296px; }
 .pouch .pic.ready { opacity: 1; }
 .pouch .caption {
   position: absolute; z-index: 1; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
-  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
   padding: 0; background: none; box-shadow: none;
 }
 .pouch .caption b {
-  font: 600 10.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
-  white-space: nowrap; color: rgba(244, 244, 242, 0.94);
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  white-space: nowrap; color: rgba(244, 244, 242, 0.9);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.72), 0 0 2px rgba(0, 0, 0, 0.5);
 }
 .pouch .caption .range {
   display: inline-flex; align-items: center; gap: 3px;
 }
 .pouch .caption .dash {
-  font: 500 10px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(244, 244, 242, 0.65);
+  font: 600 8.5px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; color: rgba(244, 244, 242, 0.6);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 .pouch .caption kbd {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;
-  border: 0.85px solid rgba(244, 244, 242, 0.65); border-radius: 4px; background: rgba(20, 16, 10, 0.28);
-  font: 600 9.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: #f4f4f2;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
+  border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(20, 16, 10, 0.24);
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em; color: #f4f4f2;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 body.touch .pouch .caption .range { display: none; }
@@ -514,11 +514,11 @@ body.touch .pouch .caption .range { display: none; }
 .lockpill, .unlock {
   position: fixed; z-index: 3; left: 0; right: 0; margin: 0 auto; width: max-content;
   display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
-  font: 600 9.5px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
   color: rgba(244, 244, 242, 0.62);
 }
 .lockpill {
-  bottom: calc(max(22px, env(safe-area-inset-bottom)) - 5.5px);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) - 6.5px);
   padding: 8px 12px 8px 10px; border: 0; border-radius: 999px; cursor: pointer;
   background: rgba(20, 16, 10, 0.22); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   box-shadow: inset 0 0 0 0.75px rgba(244, 244, 242, 0.2);
@@ -531,10 +531,10 @@ body.touch .pouch .caption .range { display: none; }
 }
 .lockpill svg { width: 12px; height: 12px; flex: none; margin-top: -1px; opacity: 0.85; }
 .lockpill:active { transform: scale(0.96); }
-.unlock { display: none; bottom: max(22px, env(safe-area-inset-bottom)); min-height: 17px; opacity: 0.68; pointer-events: none; }
+.unlock { display: none; bottom: max(22px, env(safe-area-inset-bottom)); min-height: 15px; opacity: 0.68; pointer-events: none; }
 .unlock kbd {
-  display: inline-flex; align-items: center; height: 16px; padding: 0 6px; box-sizing: border-box;
-  border: 0.85px solid currentColor; border-radius: 4px; font: inherit; font-size: 8.5px; letter-spacing: 0.06em;
+  display: inline-flex; align-items: center; height: 15px; padding: 0 6px; box-sizing: border-box;
+  border: 0.75px solid currentColor; border-radius: 4px; font: inherit; font-size: 8px; letter-spacing: 0.04em;
 }
 body.locked .lockpill { display: none; }
 body.locked .unlock { display: inline-flex; }

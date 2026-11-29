@@ -313,7 +313,6 @@ export class Ferns {
     g.computeBoundingSphere();
     const mesh = new THREE.Group();
     mesh.add(new THREE.Mesh(g, this.material));
-    if (lod === 0 && b.drops.length) mesh.add(buildDew(b.drops, this.dewMaterial));
     return { mesh, crowns, lod };
   }
 

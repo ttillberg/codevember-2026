@@ -32,6 +32,7 @@ import { Fungarium, type Species } from './fungarium';
 import { Pouch } from './pouch';
 import { Sound } from './sound';
 import { Ants } from './ants';
+import { Gnats } from './gnats';
 import { Squirrels, runSquirrelDebug } from './squirrels';
 import { Annotations } from './annotations';
 import { Minimap } from './minimap';
@@ -152,8 +153,11 @@ const world = new World(hooks, coarse);
 scene.add(world.root);
 
 // ---- small fungi, thrown or found, and the spores that make them
-const fungi = new Fungi(share, dewMaterial);
+const fungi = new Fungi(share);
 scene.add(fungi.group);
+// dancing woodland gnats in shady pockets under the canopy
+const gnats = new Gnats(share);
+scene.add(gnats.mesh);
 // the spore smoke is drawn after the atmosphere, in a scene of its own (see the render chain)
 const spores = new Spores(share);
 // a whoosh when you fling, a puff where it lands and where you sow
@@ -314,6 +318,7 @@ function renderShadow(centre: THREE.Vector3) {
   squirrels.forShadow(true);
   farFloor.visible = false;
   ants.mesh.visible = false; // too small to cast anything worth the map
+  gnats.mesh.visible = false;
   const puddlesVis = puddles.root.visible;
   puddles.root.visible = false; // water does not cast shadows
   renderer.setRenderTarget(shadowRT);
@@ -328,6 +333,7 @@ function renderShadow(centre: THREE.Vector3) {
   squirrels.forShadow(false);
   farFloor.visible = true;
   ants.mesh.visible = true;
+  gnats.mesh.visible = true;
   puddles.root.visible = puddlesVis;
   u.uDepthOnly.value = 0;
   u.uShadowMap.value = shadowRT.depthTexture;
@@ -420,6 +426,7 @@ function resize() {
   spores.setSize(px.x, px.y, camera.fov);
   dust.setSize(px.x, px.y, camera.fov);
   motes.setSize(px.x, px.y, camera.fov);
+  gnats.setSize(px.x, px.y, camera.fov);
   (dewMaterial as THREE.ShaderMaterial).uniforms.uPx.value = px.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 }
 addEventListener('resize', resize);
@@ -1304,6 +1311,7 @@ renderer.setAnimationLoop(() => {
   spores.update(dt, clock.elapsedTime);
   dust.update(groundHeight(me.x, me.z));
   motes.update(groundHeight(me.x, me.z));
+  gnats.update(me.x, me.z);
   // On phones, budget at most ONE heavy streaming/shadow build per frame so walking never stacks multiple stalls
   let busy = false;
   const t0 = performance.now();

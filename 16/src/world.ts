@@ -312,25 +312,6 @@ export class World {
     const { geo, moss, species, count } = chunkGeometry(cx, cz, L.step);
     const seed = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0;
     const { group, fronds, disposables } = dressSurface(this.hooks, geo, moss, species, count, L.fronds, seed);
-    if (lod === 0) {
-      // dew in the moss: drops caught at the frond tips, thickest on the full, mature carpet
-      const r = mulberry32(seed + 9);
-      const drops: number[] = [];
-      for (let k = 0; k < (this.coarse ? 160 : 1400); k++) {
-        const x = cx * CHUNK + r() * CHUNK, z = cz * CHUNK + r() * CHUNK;
-        const y = groundHeight(x, z), m = mossAt(x, y, z);
-        if (m < 0.35 || r() > m) continue;
-        drops.push(x, y + 0.055 * m * (0.75 + 0.45 * r()) + 0.008, z, 0.0022 + 0.0045 * Math.pow(r(), 2));
-      }
-      if (drops.length) {
-        const dew = buildDew(drops, this.hooks.dewMaterial);
-        dew.geometry.boundingSphere = geo.boundingSphere!.clone();
-        dew.frustumCulled = true;
-        dew.userData.fronds = true; // (out of the shadow pass with the fronds, as forShadow says)
-        group.add(dew);
-        disposables.push(dew.geometry);
-      }
-    }
     return {
       key: `${cx},${cz}`, cx, cz, lod, group, geo, fronds,
       dispose() { for (const d of disposables) d.dispose(); },
@@ -398,7 +379,7 @@ export class World {
             key, cx: w.cx, cz: w.cz, lod: w.lod,
             step: L.step, frondCount: L.fronds,
             seed: (Math.imul(w.cx, 73856093) ^ Math.imul(w.cz, 19349663)) >>> 0,
-            dewCount: w.lod === 0 ? (this.coarse ? 160 : 1400) : 0,
+            dewCount: 0,
             coarse: this.coarse,
           };
           this.pending.set(key, w.lod);

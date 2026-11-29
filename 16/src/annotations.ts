@@ -142,7 +142,7 @@ export class Annotations {
       const sx = nx * W, sy = ny * H;
       // avoid colliding with the top-left title plate, top-right buttons, and bottom-right mushroom picker
       if (sx < 230 && sy < 100) return;
-      if (sx > W - 180 && sy < 210) return;
+      if (sx > W - 155 && sy < 72) return;
       if (sx > W - 165 && sy > H - 175) return;
       const box = THREE.MathUtils.clamp((worldR * 2 * focal) / dist, 16, 118);
       const centerDist = Math.hypot(nx - 0.5, ny - 0.5);
@@ -189,21 +189,34 @@ export class Annotations {
       antAdded++;
     }
 
-    // 6. Trees (birch, spruce, pine)
+    // 6. Trees (birch, spruce, pine) — slide anchor height up the trunk & canopy when looking upward
+    const lookUp = THREE.MathUtils.smoothstep(this.camDir.y, 0.06, 0.45);
+    const camHoriz = Math.max(0.18, Math.hypot(this.camDir.x, this.camDir.z));
+    const treeHorizMax = 11.5 + lookUp * 10;
+    const treeDistMax = 12.5 + lookUp * 16;
     for (const t of this.src.trees.trunks) {
       const d = Math.hypot(t.x - cx, t.z - cz);
-      if (d > 11.5) continue;
+      if (d > treeHorizMax) continue;
       const g = groundHeight(t.x, t.z);
-      const isPine = !t.birch && ((Math.imul(Math.round(t.x * 10), 73856093) ^ Math.imul(Math.round(t.z * 10), 19349663)) & 1) === 0;
+      const isPine = !t.birch && !t.spruce;
       const name = t.birch ? 'Silver birch' : isPine ? 'Scots pine' : 'Norway spruce';
       const latin = t.birch ? 'Betula pendula' : isPine ? 'Pinus sylvestris' : 'Picea abies';
-      push(`tr:${t.x.toFixed(1)},${t.z.toFixed(1)}`, t.x, g + Math.min(1.8, Math.max(0.45, cy - g + 0.35)), t.z, t.r * 1.45, name, latin, name, 1.1, 11.5);
+      const rayY = cy + (this.camDir.y / camHoriz) * d;
+      const minH = g + Math.min(1.8, Math.max(0.45, cy - g + 0.35));
+      const maxH = g + Math.max(2.2, t.h * 0.88);
+      const aimY = THREE.MathUtils.clamp(rayY, minH, maxH);
+      const crownFrac = THREE.MathUtils.clamp((aimY - g) / Math.max(1, t.h), 0, 1);
+      const worldR = t.r * (1.45 + crownFrac * 2.2);
+      push(`tr:${t.x.toFixed(1)},${t.z.toFixed(1)}`, t.x, aimY, t.z, worldR, name, latin, name, 1.1 + lookUp * 1.4, treeDistMax);
     }
 
-    // 7. Ancient oaks
+    // 7. Ancient oaks — track up into the spreading canopy when looking up
     for (const o of this.src.oaks.oaks) {
+      const d = Math.hypot(o.x - cx, o.z - cz);
       const g = groundHeight(o.x, o.z);
-      push(`oak:${o.x.toFixed(1)},${o.z.toFixed(1)}`, o.x, g + 1.4 * o.s, o.z, 0.85 * o.s, 'Pedunculate oak', 'Quercus robur', 'oak', 1.5, 22);
+      const rayY = cy + (this.camDir.y / camHoriz) * d;
+      const aimY = THREE.MathUtils.clamp(rayY, g + 1.4 * o.s, g + 9.5 * o.s);
+      push(`oak:${o.x.toFixed(1)},${o.z.toFixed(1)}`, o.x, aimY, o.z, (0.85 + lookUp * 0.75) * o.s, 'Pedunculate oak', 'Quercus robur', 'oak', 1.5 + lookUp * 1.2, 22 + lookUp * 14);
     }
 
     // 8. Mossy granite boulders
