@@ -485,12 +485,11 @@ void main() {
     velvet *= mix(1.0, mix(0.65, 1.0, vDome), w.w); // dark crevice between cushion clumps  // valleys a touch darker, the mounds carry the shape not the colour
     velvet *= skyTint(N, 1.0 - 0.6 * wrap);
     velvet += rimLight(N, V) * lime * 2.2 * rimShade(shadow);
-    // the velvet seen with the sun at your back: the same gold catch as the strands over it
-    // (slightly gentler on phones where fewer shells/fronds leave more base velvet visible)
+    // the velvet seen with the sun at your back: warm gold-green catch pigmented by the moss so sunlit patches stay lush instead of bleaching pale
     #ifdef MOBILE_FAST
-    velvet += SUN_GLOW * 0.42 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
+    velvet += (lime * 0.9 + SUN_GLOW * lime * 0.85) * 0.38 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
     #else
-    velvet += SUN_GLOW * 0.6 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
+    velvet += (lime * 0.9 + SUN_GLOW * lime * 0.85) * 0.5 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
     #endif
     vec3 ground = mix(vec3(0.03, 0.025, 0.012), velvet, (dot(w, kBase) + w5 * kBase5));
     vec3 lit = mix(rock, tonemap(grade(ground)), max(humus * 0.92, mature * (dot(w, kBase) + w5 * kBase5)));
@@ -504,8 +503,8 @@ void main() {
   vec3 col = mix(deep, lime, pow(uu, 1.2) * (0.12 + 0.88 * wrap)) + lime * sheen * uu;
   // the strands stand up, so a low sun lights their sides, not the carpet's top: where it gets through (the
   // canopy's pools, out of the shadows) the tips light up gold-green, most with the sun behind you, where the
-  // lit sides face you. Without it, looking away from the sun the moss was black even in the sunlit pools.
-  col += SUN_GLOW * withSun(V, L) * sunCatch(vWorldPos, shadow) * pow(uu, 1.6) * 0.9 * (1.0 - 0.6 * vCavity);
+  // lit sides face you. Pigmented by moss lime so sunlit pools stay rich green-gold without clipping pale.
+  col += (lime * 1.1 + SUN_GLOW * lime * 1.1) * withSun(V, L) * sunCatch(vWorldPos, shadow) * pow(uu, 1.6) * 0.65 * (1.0 - 0.6 * vCavity);
   // young sparse moss at a patch edge reads as light specks, not dirt
   col = mix(col, lime * 0.8, (1.0 - smoothstep(0.1, 0.5, age)) * 0.7);
   // (darker in the crowns' shade than it was: at 0.6 of the raw shadow, a shaded patch was barely darker than a lit one)

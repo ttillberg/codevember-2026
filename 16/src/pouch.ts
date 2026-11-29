@@ -1,16 +1,16 @@
 // The active mushroom in hand, bottom right: shows the rendered 3D specimen you are about to sow or fling
-// instead of a paper packet. Swapping (1 to 9, or the mouse wheel) updates in place with a gentle pop, and
-// each throw gives a quick upward kick. Tapping it opens the fungarium. Shift + digit plants directly at sight.
+// instead of a paper packet. Swapping (1 to 9) updates in place with a gentle pop, and each throw gives a
+// quick upward kick. Tapping it opens the fungarium. Shift + digit plants directly at sight.
 import type { FungusKind } from './fungi';
 import { SPECIES, type Species } from './fungarium';
 
 export class Pouch {
   private el: HTMLElement;
   private hold: HTMLElement;
+  private kickEl: HTMLElement;
   private pic: HTMLElement;
   private nameEl: HTMLElement;
   private thumbs = new Map<FungusKind, string>();
-  private wheelAt = 0;
   private shown: FungusKind;
   private kickT = 0;
   private lastTransform = '';
@@ -22,10 +22,11 @@ export class Pouch {
     this.el.className = 'pouch';
     this.el.innerHTML = `
       <button class="hold" type="button" aria-label="Active mushroom; tap to open the fungarium and pick another species">
-        <span class="specimen"><span class="pic"></span></span>
+        <span class="kick"><span class="specimen"><span class="pic"></span></span></span>
         <span class="caption"><b></b><span class="range"><kbd>1</kbd><span class="dash">-</span><kbd>9</kbd></span></span>
       </button>`;
     this.hold = this.el.querySelector('.hold')!;
+    this.kickEl = this.el.querySelector('.kick')!;
     this.pic = this.el.querySelector('.pic')!;
     this.nameEl = this.el.querySelector('.caption b')!;
     this.hold.addEventListener('click', () => this.onOpen());
@@ -42,25 +43,12 @@ export class Pouch {
       if (e.shiftKey) this.onPlant(s);
       else this.pick(s.kind, true);
     });
-    addEventListener('wheel', (e) => {
-      if (this.blocked() || Math.abs(e.deltaY) < 4) return;
-      const now = performance.now();
-      if (now - this.wheelAt < 140) return; // one notch, one swap
-      this.wheelAt = now;
-      this.cycle(e.deltaY > 0 ? 1 : -1);
-    }, { passive: true });
   }
 
   /** The specimens, once the fungarium has drawn them. */
   setThumbs(thumbs: Map<FungusKind, string>) {
     this.thumbs = thumbs;
     this.paint();
-  }
-
-  private cycle(dir: number) {
-    const n = SPECIES.length;
-    const i = SPECIES.findIndex((s) => s.kind === this.selected);
-    this.pick(SPECIES[(i + dir + n) % n].kind, true);
   }
 
   /** Take another kind in hand; `tell` passes it on (not when the fungarium is the one telling us). */
@@ -95,7 +83,7 @@ export class Pouch {
       : `translate3d(0, ${(-k * 14).toFixed(2)}px, 0) rotate(${(k * 4).toFixed(2)}deg)`;
     if (tf !== this.lastTransform) {
       this.lastTransform = tf;
-      this.hold.style.transform = tf;
+      this.kickEl.style.transform = tf;
     }
   }
 }

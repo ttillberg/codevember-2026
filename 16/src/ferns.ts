@@ -29,8 +29,8 @@ const LODS = COARSE
       { pinnae: 18, rows: 3, segs: 8, widen: 1.5, card: false },
       { pinnae: 0, rows: 0, segs: 8, widen: 1, card: true }, // far, in the haze: the whole frond one shape
     ];
-const LOD_NEAR = COARSE ? 2.2 : 4.5; // cell centre this close: full detail
-const LOD_MID = COARSE ? 4.8 : 8; // then the middle level up to here, the far one beyond
+const LOD_NEAR = COARSE ? 2.5 : 4.8; // cell centre this close: full detail
+const LOD_MID = COARSE ? 6.5 : 9.5; // then the middle level up to here, the far card only beyond
 const RACHIS_SIDES = 4;
 type Lod = (typeof LODS)[number];
 
@@ -423,12 +423,17 @@ void main() {
   float sp, fine, hw, fr = 0.0;
   if (card) {
     // a far frond, one card: opposite pairs of pinnae out from the rachis, slanting to the tip, tapering, a little
-    // toothed; where they would be finer than a pixel, just the outline
+    // toothed; at grazing angles where pinnae are sub-pixel, preserve airy fractional coverage via screen dither
+    // instead of turning the card into a solid opaque sheet
     float pv = (u - abs(c) * 0.05) * 40.0;
     float f = fract(pv) - 0.5;
     float thick = 0.36 * (1.0 - pow(abs(c), 1.6)) * (0.85 + 0.15 * abs(sin(abs(c) * 38.0)));
-    float solid = smoothstep(0.3, 0.7, fwidth(pv));
-    if (u < 0.22 || abs(c) > 0.97 || (abs(f) > thick && abs(c) > 0.04 && solid < 0.5)) discard;
+    float alias = smoothstep(0.35, 0.85, fwidth(pv));
+    vec2 dq = fract(gl_FragCoord.xy * vec2(0.1031, 0.1030));
+    dq += dot(dq, dq.yx + 33.33);
+    float dither = fract((dq.x + dq.y) * dq.x);
+    bool cut = alias > 0.5 ? dither > clamp(thick * 2.0, 0.0, 1.0) : abs(f) > thick;
+    if (u < 0.22 || abs(c) > 0.97 || (cut && abs(c) > 0.04)) discard;
     u = abs(c); // along a pinna, for the colour
     sp = pv; fine = 0.0; hw = 1.0;
   } else {
@@ -483,12 +488,12 @@ void main() {
   float shadow = shadowAt(vWorldPos, N);
   float diff = max(dot(N, L), 0.0);
   // thin leaves: the low sun comes through them, gold
-  float thru = pow(max(dot(-V, L), 0.0), 3.0) * (pinna ? 0.9 : 0.3);
-  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 60.0) * 0.9; // wet: a sharp sheen
-  vec3 lit = col * (0.2 * skyTint(N, 1.0) + 1.3 * diff * shadow) + col * vec3(1.5, 1.15, 0.55) * thru * shadow + vec3(1.0, 0.85, 0.6) * spec * shadow;
-  lit += rimLight(N, V) * col * 2.0 * rimShade(shadow);
-  // with the sun behind you, the pinnae turned to it catch it: the counterpart of the glow through them
-  lit += (SUN_GLOW * 0.8 + col * 0.6) * pow(max(dot(N, L) * 0.5 + 0.5, 0.0), 2.0) * withSun(V, L) * sunCatch(vWorldPos, shadow) * (pinna ? 1.0 : 0.4);
+  float thru = pow(max(dot(-V, L), 0.0), 3.0) * (pinna ? 0.65 : 0.25);
+  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 60.0) * 0.45; // wet: a soft sheen without clipping white
+  vec3 lit = col * (0.2 * skyTint(N, 1.0) + 1.2 * diff * shadow) + col * vec3(1.4, 1.05, 0.45) * thru * shadow + vec3(1.0, 0.85, 0.6) * spec * shadow;
+  lit += rimLight(N, V) * col * 1.6 * rimShade(shadow);
+  // with the sun behind you, keep the warm sun catch pigmented by the frond's own colour so sunlit leaves don't bleach white
+  lit += col * (0.7 + SUN_GLOW * 0.85) * pow(max(dot(N, L) * 0.5 + 0.5, 0.0), 2.0) * withSun(V, L) * sunCatch(vWorldPos, shadow) * (pinna ? 0.85 : 0.35);
   // Close overhanging fronds seen from below: thickness-based Beer-Lambert subsurface scattering (edges inward).
   // Thin toothed margins & inter-lobe edges glow first; thicker blade core, veins, midrib & sori attenuate naturally.
   if (under && pinna && !card) {
@@ -502,14 +507,14 @@ void main() {
       // Distance inward from both the outer toothed tip and the side margins between pinnule lobes
       float lobeSideIn = (1.0 - abs(fr)) * 1.15;
       float edgeIn = min(outerIn, mix(1.0, lobeSideIn, smoothstep(0.22, 0.65, normC) * fine));
-      // Optical thickness: paper-thin at every outer/lobe edge, thicker toward the blade core, dense on veins & sori
-      float tipThin = 1.0 - 0.35 * smoothstep(0.55, 1.0, u) - 0.18 * smoothstep(0.6, 1.0, vFrond.z);
-      float thick = (0.06 + 0.92 * pow(clamp(edgeIn, 0.0, 1.0), 0.85)) * tipThin + veinMask * 0.95 + soriMask * 1.25;
+      // Optical thickness: thin at every outer/lobe edge (never white/bleached), thicker toward core, dense on veins & sori
+      float tipThin = 1.0 - 0.30 * smoothstep(0.55, 1.0, u) - 0.15 * smoothstep(0.6, 1.0, vFrond.z);
+      float thick = (0.20 + 1.05 * pow(clamp(edgeIn, 0.0, 1.0), 0.85)) * tipThin + veinMask * 1.05 + soriMask * 1.3;
       // Spectral extinction coefficients (Beer-Lambert exp(-sigma * thick)):
-      // chlorophyll passes luminous yellow-green at thin margins -> deep emerald inward; autumn shifts to honey-amber
-      vec3 sigGreen = vec3(3.6, 1.35, 6.8);
-      vec3 sigGold  = vec3(1.1, 2.35, 7.2);
-      vec3 sigBrown = vec3(3.2, 4.8, 8.5);
+      // chlorophyll passes saturated yellow-green at thin margins -> deep emerald inward; autumn shifts to honey-amber
+      vec3 sigGreen = vec3(3.8, 1.45, 7.6);
+      vec3 sigGold  = vec3(1.15, 2.5, 7.8);
+      vec3 sigBrown = vec3(3.4, 5.2, 9.0);
       vec3 sigma = stage < 0.45
         ? mix(sigGreen, sigGold, stage / 0.45)
         : mix(sigGold, sigBrown, (stage - 0.45) / 0.55);
@@ -521,7 +526,7 @@ void main() {
       #endif
       float topSun = max(dot(-N, L), 0.0) * topLit;
       float sunThru = pow(max(dot(-V, L), 0.0), 2.4) * topLit;
-      vec3 inc = skyTint(-N, 0.55) * 0.42 + vec3(1.55, 1.18, 0.62) * (0.9 * topSun + 1.3 * sunThru);
+      vec3 inc = skyTint(-N, 0.55) * 0.22 + vec3(1.15, 0.86, 0.40) * (0.55 * topSun + 0.85 * sunThru);
       lit += transmit * inc * underClose;
     }
   }
