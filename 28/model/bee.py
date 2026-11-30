@@ -299,12 +299,21 @@ def thorax(m, rig):
     # the rear and underneath, the long soft plush.
     back = np.clip((high + 0.2) / 0.5, 0, 1) * np.clip((1.05 - np.abs(fore - 0.05)) / 0.4, 0, 1)
     back = (back * back * (3 - 2 * back))[:, None]
+    # Its middle, the scutum, is bare: polished shell with a few fine hairs, a little green in the dark. Round it
+    # runs a ring of longer fur that lies outwards from the middle, all round, as on a real one seen from above.
+    core = np.clip((back[:, 0] - 0.6) / 0.35, 0, 1)
+    core = (core * core * (3 - 2 * core))[:, None]
+    ring = (back * (1 - core))
     under = np.clip(-high * 1.4 - 0.3, 0, 1)[:, None]               # and it pales towards the belly
-    tone = (GOLD * (1 - under) + PALE * under) * (1 - 0.86 * back) + DUSK * 0.6 * back
+    tone = (GOLD * (1 - under) + PALE * under) * (1 - 0.86 * core) + DUSK * 0.6 * core
+    out = np.stack([shell.v[:, 0], np.zeros(len(shell.v)), shell.v[:, 2] - 0.013], axis=1)      # from the middle of the back
+    out = out / np.maximum(np.linalg.norm(out, axis=1), 1e-4)[:, None]
+    comb = back * (out * 0.95 + V(0, -0.25, 0)) + (1 - back) * COMB
     # and it is thickest on the flanks and underneath, between the wings and the legs: over 1 is longer and more of it
     low = np.clip((0.35 - high) / 0.6, 0, 1)
     # The first texture coordinate says which part this is, for the coat the page paints on it (see PART).
-    m.add(shell, root, DARK, fur=1 - 0.62 * back[:, 0] + 0.45 * low, furcol=tone, soft=1 - 0.4 * back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
+    m.add(shell, root, DARK * (1 - core) + lin('#14230f') * core, fur=(1 - 0.62 * back[:, 0]) * (1 - 0.97 * core[:, 0]) + 0.4 * ring[:, 0] + 0.45 * low,
+          furcol=tone, comb=comb, soft=1 - 0.4 * back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
     m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2), skip=3)       # scutellum
     m.add(ball(V(0.17, 0.16, 0.10), 7, 14), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum (at every level: it is the thorax's rear outline)
     m.add(loft(V(0, -0.01, 0.19) + np.outer(np.linspace(0, 1, 4), V(0, 0, 0.1)), 0.075, sides=10), root, DARK, skip=2)   # neck
