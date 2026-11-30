@@ -29,6 +29,11 @@ const FAR_CELL = 60; // for the sky
 const FADE = 55; // metres: how far off the small strokes round the pond are still drawn
 const GROUND_LAYER = 0;
 
+/** Once an attribute is on the GPU its array is not needed again (nothing reads it back, nothing changes it). */
+function letGo(this: { array: ArrayLike<number> | null }) {
+  this.array = null;
+}
+
 /** The strokes of the garden: instanced quads, opaque, depth-tested, one mesh per region. */
 export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   // his view, as a camera: it lays the weave of his canvas into the garden
@@ -95,7 +100,8 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     geo.setAttribute('position', shape.getAttribute('position'));
     for (const name of Object.keys(data) as (keyof typeof data)[]) {
       const k = width[name];
-      geo.setAttribute(name, new THREE.InstancedBufferAttribute(data[name].subarray(start * k, end * k), k));
+      // once on the GPU the numbers are let go of: the whole garden is a hundred megabytes of them
+      geo.setAttribute(name, new THREE.InstancedBufferAttribute(data[name].subarray(start * k, end * k), k).onUpload(letGo));
     }
     geo.instanceCount = end - start;
     // its bounds, with room for the strokes themselves and for how far they stray late
@@ -118,5 +124,5 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   const cull = (eye: THREE.Vector3) => {
     for (const s of small) s.mesh.visible = s.at.distanceToSquared(eye) < FADE * FADE;
   };
-  return { group, material, uniforms: material.uniforms, regions: group.children.length, cull };
+  return { group, material, uniforms: material.uniforms, regions: group.children.length, count: n, cull };
 }

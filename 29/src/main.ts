@@ -42,8 +42,8 @@ async function pixelsOf(url: string) {
   return { w: c.width, h: c.height, px: ctx.getImageData(0, 0, c.width, c.height).data };
 }
 useCanvas1899(await pixelsOf(footbridgeThumb));
-const garden = paintGarden();
-const strokes = strokeMeshes(garden, vantage);
+// (the garden's arrays are let go of once they are laid into the meshes: only the count is kept)
+const strokes = strokeMeshes(paintGarden(), vantage);
 const gardenScene = new THREE.Scene();
 gardenScene.add(strokes.group);
 // behind every stroke: the dark of the ground below the eye, white and light blue above it (sky.ts)
@@ -568,7 +568,7 @@ if (import.meta.env.DEV) {
   }
   Object.assign(window, {
     day: {
-      count: garden.count,
+      count: strokes.count,
       /** what the last pass of the last frame cost in draw calls and strokes */
       info: () => ({ regions: strokes.regions, calls: renderer.info.render.calls, drawn: renderer.info.render.triangles / 2 }),
       pose,
@@ -613,6 +613,6 @@ if (query.has('debug')) {
     set year(v: number) { year = v; },
     get lens() { return fixedLens; },
     set lens(v: number | null) { fixedLens = v; },
-    info: () => ({ ms: frameMs, ratio, strokes: garden.count }),
+    info: () => ({ ms: frameMs, ratio, strokes: strokes.count }),
   }));
 }
