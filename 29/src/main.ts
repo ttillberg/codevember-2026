@@ -17,7 +17,9 @@ if (query.has('clean')) document.body.classList.add('clean');
 const studio = query.has('garden') || query.has('ref');
 
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+// (with the smudge pass on, the screen gets one quad drawn over it, and samples there are wasted: a hundred
+// megabytes at twice the resolution. Only ?dry and the workbench draw the garden to the screen itself.)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: studio || query.has('dry'), powerPreference: 'high-performance' });
 renderer.autoClear = false;
 // the counts of a whole frame, not of its last pass (the smudge and the lens are passes of their own): reset in render()
 renderer.info.autoReset = false;
@@ -310,8 +312,9 @@ const wet = { on: !query.has('dry'), from: 0.012, to: 0.064, amount: 0.67 }; // 
 function render() {
   renderer.info.reset();
   const amount = clouded();
-  const out = amount > 0.004 ? lens.frame : null;
-  if (!studio && wet.on && smudge > 0) {
+  const smudged = !studio && wet.on && smudge > 0;
+  const out = amount > 0.004 ? lens.frame(!smudged) : null;
+  if (smudged) {
     draw(smudger.target);
     smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), camera.fov);
   } else draw(out);

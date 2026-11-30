@@ -61,9 +61,14 @@ void main() {
 }`;
 
 export function createLens(renderer: THREE.WebGLRenderer) {
-  // the frame itself: with samples, because the strokes are cut with alpha to coverage
-  const frame = new THREE.WebGLRenderTarget(4, 4, { samples: 4 });
-  frame.texture.generateMipmaps = false;
+  // the frame itself. Drawn into by the smudge pass, one quad over it: no samples, no depth. Only when the
+  // garden is drawn straight into it (?dry) does it need samples (the strokes are cut with alpha to
+  // coverage) and depth: a second one, for that. Three makes a target on the GPU only once it is drawn into,
+  // so the one not used costs nothing.
+  const plain = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
+  const sampled = new THREE.WebGLRenderTarget(4, 4, { samples: 4 });
+  for (const t of [plain, sampled]) t.texture.generateMipmaps = false;
+  let frame = plain;
   const small = () => {
     const t = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: false });
     t.texture.generateMipmaps = false;
@@ -93,10 +98,14 @@ export function createLens(renderer: THREE.WebGLRenderer) {
   };
 
   return {
-    /** draw the frame into this, then call `see` */
-    frame,
+    /** the target to draw the frame into, then call `see`: `scene` if the garden itself is drawn into it, not a pass */
+    frame(scene: boolean) {
+      frame = scene ? sampled : plain;
+      return frame;
+    },
     setSize(w: number, h: number) {
-      frame.setSize(w, h);
+      plain.setSize(w, h);
+      sampled.setSize(w, h);
       [half, near].forEach((t) => t.setSize(Math.ceil(w / 2), Math.ceil(h / 2)));
       [quarter, wide].forEach((t) => t.setSize(Math.ceil(w / 4), Math.ceil(h / 4)));
       [eighth, wideB].forEach((t) => t.setSize(Math.ceil(w / 8), Math.ceil(h / 8)));
