@@ -71,7 +71,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .ref canvas { width: 50vw; margin-left: 50vw; }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .bench { display: none; }
+.clean .plate, .clean .bench, .clean .sound { display: none; }
 
 /* the anatomy: what the pointer is over, seen large */
 .anatomy {
@@ -84,3 +84,11 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   display: block; margin-bottom: 4px;
   font: 700 18px/1 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -0.01em; text-transform: uppercase;
 }
+
+/* the hum's switch, bottom left */
+.sound {
+  position: fixed; z-index: 2; left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
+  border: 0; background: none; padding: 6px 0; cursor: pointer;
+  color: #e8e3d6; opacity: 0.6; font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.sound:hover { opacity: 1; }

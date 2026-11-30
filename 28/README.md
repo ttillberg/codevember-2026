@@ -195,6 +195,11 @@ pnpm -C 28 dev                                                             # htt
   tubes, in the dark, so they are always the sparsest body (`speck`), never a hero, never a coat of shells.
 - The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`
   none; it stops when paused, and the hand can still take over).
+- The hive hums (`src/buzz.ts`, made with Web Audio, no sample): eight sawtooth voices around 230 Hz, the wing beat, each
+  swelling at its own rate, through a low pass, and a rustle of noise under them. Louder and brighter the nearer the
+  camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch: the
+  first touch on the scene (or the `sound` button bottom left, or the m key) starts it; `?mute` starts it off. Not
+  heard by the one who wrote it: the levels are a guess to be set by ear.
 - What is further from the hive is darker (`dim` in the post chain, by distance from the middle in the fluff pass):
   nothing within a radius and a half and a bit, nearly black at 2.6 radii.
 

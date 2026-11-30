@@ -47,6 +47,7 @@ const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.1); //
 const CELLS_PER_BEE = 2.75; // a bee is so many cells long (across their flats)
 const CELL_DEPTH = 1.1; // cm
 const CELL_WALL = 0.09; // cm: thick and rough, the rim a bee walks on
+const FAR_OFF = 9; // cm: a bee out on its round keeps this far from the camera
 const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the middle of it
 
 const clamp = THREE.MathUtils.clamp;
@@ -469,6 +470,13 @@ export function makeHive(
     const speed = b.air === 2 ? Math.min(b.fsp, 1.5 + dist * 1.5) : b.fsp;
     fb.multiplyScalar(speed / Math.max(dist, 1e-3));
     if ((b.air === 1 || b.app) && r < R * 1.25) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.25 - r / R) * 5);
+    // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
+    const cam = view.camera;
+    if (b.air === 1 && cam) {
+      fa.subVectors(b.F, cam.position);
+      const d = fa.length();
+      if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * 0.5);
+    }
     b.V.addScaledVector(fb.sub(b.V), ease(3));
     b.F.addScaledVector(b.V, dt);
     if (b.F.length() < R * 1.0) b.F.setLength(R);
@@ -527,14 +535,16 @@ export function makeHive(
     weights[o + X.antLDown] = 0.8 * b.down;
     weights[o + X.antRDown] = 0.8 * b.down;
     // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
-    const beat = t * 6.2832 * 13 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat);
+    // (a beat a screen can show: at 13 a second, at 30 or 20 frames a second, a wing was in the other place every frame, a strobe)
+    const beat = t * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat);
     const open = Math.max(b.fan, b.fly);
     weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
     weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
     for (const wing of WING) {
-      weights[o + wing.up] = Math.max(0, sb) * (0.6 * b.fan + 0.9 * b.fly);
-      weights[o + wing.down] = Math.max(0, -sb) * (0.3 * b.fan + 0.5 * b.fly);
-      weights[o + wing.twist] = cb * 0.6 * (b.fan + b.fly);
+      // a flying bee's wings are open and stirring, not swung from one end to the other: a blur, as it is seen
+      weights[o + wing.up] = Math.max(0, sb) * 0.6 * b.fan + b.fly * (0.45 + 0.3 * sb);
+      weights[o + wing.down] = Math.max(0, -sb) * 0.3 * b.fan + b.fly * (0.2 - 0.15 * sb);
+      weights[o + wing.twist] = cb * (0.6 * b.fan + 0.35 * b.fly);
     }
     weights[o + X.pollen] = b.pollen;
 

@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeHive, lightOn, type Hive } from './hive';
 import { makePost } from './post';
+import { makeBuzz } from './buzz';
 
 const query = new URLSearchParams(location.search);
 // The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
@@ -25,6 +26,34 @@ const tune = {
 };
 const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 2)) || 1)); // ?balls=1: one ball, not two, one inside the other
 let hive: Hive | undefined;
+// ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
+// button, starts it; the button and the m key then switch it. ?mute starts it off.
+const buzz = crowd ? makeBuzz() : undefined;
+if (buzz) {
+  buzz.muted = query.has('mute');
+  const sound = document.createElement('button');
+  sound.className = 'sound';
+  const say = () => (sound.textContent = buzz.started && !buzz.muted ? 'sound: on' : 'sound: off');
+  const toggle = () => {
+    if (!buzz.started) buzz.muted = false;
+    else buzz.muted = !buzz.muted;
+    buzz.start();
+    say();
+  };
+  sound.onclick = toggle;
+  say();
+  document.body.append(sound);
+  const first = (e: Event) => {
+    if ((e.target as Element | null)?.closest?.('.sound')) return;
+    window.removeEventListener('pointerdown', first);
+    if (!buzz.muted) buzz.start();
+    say();
+  };
+  window.addEventListener('pointerdown', first);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM' && !(e.target instanceof HTMLInputElement)) toggle();
+  });
+}
 // ?pause, the space bar, or the bench's button: everything holds still, and can still be looked round
 let paused = query.has('pause');
 const pauseButtons: HTMLButtonElement[] = [];
@@ -1635,6 +1664,7 @@ function frame(t: number) {
     if (paused) hive.refresh();
     else hive.step(dt);
     lighting(dt);
+    buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.12) / 1.4, 0, 1), lightOn.value, paused);
     placeHeroes();
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target

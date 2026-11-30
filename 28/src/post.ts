@@ -211,7 +211,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
         g = mix(vec3(dot(g, vec3(0.299, 0.587, 0.114))), g, sat);
         vec2 d = (vUv - 0.5) * vec2(1.25, 1.0);
         g *= 1.0 - 0.3 * smoothstep(0.3, 0.85, length(d) * 1.4);
-        g += (hash(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) * 0.025;
+        g += (hash(gl_FragCoord.xy + mod(floor(uTime * 12.0), 64.0) * 1.37) - 0.5) * 0.014; // film grain: twelve times a second, not sixty (that shimmers)
         col = mix(col, pow(max(g, 0.0), vec3(2.2)), uLook);
       }
       gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
