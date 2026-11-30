@@ -275,6 +275,7 @@ function years() {
   const inside = studio ? 0 : THREE.MathUtils.smoothstep(through(pose), 0, 3);
   const place = yearOfPlace(pose.x, pose.z) * inside;
   uniforms.uIn.value = inside;
+  uniforms.uHere.value = place;
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
   const inRoom = through(pose) <= 0;

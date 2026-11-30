@@ -7,6 +7,7 @@ uniform float uTime;
 uniform float uYear;      // added to the year of the place, 0 = 1899, 1 = 1922
 uniform float uIn;        // how far in you are: 0 in the room and at the frame, where all of it is 1899
 uniform float uAhead;     // the latest year to be seen from where you stand
+uniform float uHere;      // the year of the place you stand in (0 in the room): the water is in its colours too
 uniform vec3 uVantage;    // where Monet stood: strokes are sized for the canvas seen from there
 uniform float uNear;      // the longest a stroke may be, as a part of its distance from the eye
 uniform float uSize;      // ?debug: every stroke this much larger
@@ -200,16 +201,14 @@ void main() {
   vCol2 = iSize.z < 0.0 ? iCol2 * value - hue : late(iCol2 * value - hue, t, seed + 0.37);
   // The water of the Nymphéas, 1903–08 (the Art Institute's of 1906): the sky in it, deep blue and lilac and a
   // pale pink, not the trees. It comes over the years the water was painted, and goes again to the tubes.
-  float w = flatK > 1.5 ? smoothstep(0.13, 0.3, t) * (1.0 - smoothstep(0.45, 0.6, t)) : 0.0;
-  if (flatK > 2.5) {
+  // The whole pond, not only its far end: once you are out among those years (down the left bank, by the
+  // bridge) all of the water you see is in them, and at his bank it is his water of 1899 again. (The pads
+  // keep the pale smears of 1899 on it: so they read as pads on the blue, not as more green in it.)
+  float tw = max(t, uHere);
+  float w = flatK > 2.5 ? smoothstep(0.13, 0.3, tw) * (1.0 - smoothstep(0.45, 0.6, tw)) : 0.0;
+  if (w > 0.0) {
     vCol = mix(vCol, nympheas(vCol, seed), w);
     vCol2 = mix(vCol2, nympheas(vCol2, seed + 0.53), w);
-  } else if (w > 0.0) {
-    // and the pads on it green, in clusters: dark under, yellow-green where the light is
-    float l = dot(vCol, vec3(0.30, 0.59, 0.11));
-    vec3 pad = mix(vec3(0.16, 0.34, 0.2), vec3(0.62, 0.74, 0.36), smoothstep(0.3, 0.8, l));
-    vCol = mix(vCol, pad, w * 0.8);
-    vCol2 = mix(vCol2, pad * 1.1, w * 0.8);
   }
   vec4 cv = uCanvas * vec4(world, 1.0);
   vCanvas = cv.xy / max(abs(cv.w), 1e-3);
