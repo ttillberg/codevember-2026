@@ -112,11 +112,22 @@ const onDeck = (x: number, z: number) => Math.abs(z) < 0.38 && Math.abs(x) < BRI
 export function groundAt(x: number, z: number) {
   return onDeck(x, z) ? Math.max(0, deckTop(Math.max(-BRIDGE.half, Math.min(BRIDGE.half, x)))) : 0;
 }
-/** Where you can walk: the pond and its banks inside the trees, over the bridge, and the way to the house. */
+/**
+ * Where you can walk: round the pond and over the bridge, and on to the house. Through the canvas you are
+ * on the strip of bank where he stood, the water at your feet. Not on the water, nor in the reeds along it:
+ * down its left bank to the bridge, over it, and out at its north foot. The right bank and the far one are
+ * shut (trees, reeds), so the bridge is the only way.
+ */
 export function walkable(x: number, z: number) {
   if (onDeck(x, z)) return true;
   if (Math.abs(z) < 0.7 && Math.abs(x) < BRIDGE.half + 0.15) return false; // its rails, and the water under it
-  if (Math.hypot(x, z - 4) < 7) return true;
+  if (x > -9.8 && x < 7 && z > -1.5 && z < 9.6) {
+    // (round the pond, inside the trees: on the left out past the corner of the water, which widens toward him)
+    if (z < -0.7) return false; // the far bank, behind the bridge
+    if (z < WATER.z1 && Math.abs(x) < Math.abs(bankX(Math.sign(x) || 1, z)) + 0.4) return false; // the water and its reeds
+    if (x > 0 && z > 1.7 && z < WATER.z1 + 0.3) return false; // the right bank: only by its north foot
+    return true;
+  }
   const t = along(x, z), l = aside(x, z);
   if (t < -0.5 || t > AXIS.house - 1.6) return false;
   if (Math.abs(t - AXIS.fence) < 0.6 || Math.abs(t - AXIS.wall) < 0.6) return Math.abs(l) < 1.1; // the two gates
@@ -359,6 +370,12 @@ function bridge(b: Brush) {
 // ---- water
 
 const WATER = { x0: -9, x1: 9, z0: -1.1, z1: 7.2 };
+// The reeds that close the picture stand just inside the frame, which narrows toward the eye. The pond is
+// narrow at this end: the banks come in from both sides to the feet of the bridge, and open out again
+// toward where he stands. Left of the frame and right of it there is land, not more water.
+const edge = (z: number) => 0.302 * (10 - z);
+/** Where the water meets the bank on one side (−1 left, 1 right), at a distance z from the bridge. */
+const bankX = (side: number, z: number) => side * (edge(z) * (side < 0 ? 0.93 : 0.9) + Math.max(0, z - (side < 0 ? 5.0 : 4.2)) * 3.2);
 
 // The pond is laid out on the canvas, not on a plan: he painted islands of pads that are round on the
 // picture, so they are placed in the picture and then dropped onto the water along his line of sight.
@@ -551,7 +568,6 @@ function banks(b: Brush) {
   // the reeds that close the picture, on the near side of the bridge. On the left a dark mass from the
   // deck down to the second raft; on the right a browner one, shorter. Read off the canvas: they stand
   // just inside the frame, which narrows toward the eye.
-  const edge = (z: number) => 0.302 * (10 - z);
   // what a mass of reeds throws on the water at its foot: its own dark, dragged toward the eye
   const reflect = (x: number, z: number, c: RGB) => {
     for (let k = 0; k < 70; k++) {
@@ -563,7 +579,6 @@ function banks(b: Brush) {
   // The pond is narrow at this end: the banks come in from both sides to the feet of the bridge, and
   // open out again toward where he stands. The reeds grow along them. Left of the frame and right of
   // it there is land, not more water.
-  const bankX = (side: number, z: number) => side * (edge(z) * (side < 0 ? 0.93 : 0.9) + Math.max(0, z - (side < 0 ? 5.0 : 4.2)) * 3.2);
   for (const side of [-1, 1]) {
     // the reeds along the water's edge: on the left dark and tall, on the right browner and shorter
     for (let z = -1.0; z < 7.2; z += 0.3) {
@@ -1157,4 +1172,45 @@ export function paintGarden(seed = 1899): Strokes {
   }
   if (import.meta.env.DEV) console.info('strokes', tally);
   return b.done();
+}
+
+// ---- the plan, for the map
+
+/** Where a point of the garden is on the plan: metres along the axis from the north foot of the bridge, and to the east of it. */
+export const planOf = (x: number, z: number): [number, number] => [along(x, z), aside(x, z)];
+/** A point on the plan, in the garden: x and z. */
+export const fromPlan = (t: number, l: number): [number, number] => {
+  const p = at(t, l);
+  return [p[0], p[2]];
+};
+export const PLAN = {
+  water: WATER,
+  bridge: BRIDGE.half,
+  /** the walkable pond, a circle round the water */
+  pond: { x: 0, z: 4, r: 7 },
+  willows: [[4.6, -2.3], [6.2, 3.6]] as [number, number][],
+  arches: { first: AXIS.allee[0] + 1.9, span: 3.8, half: 2.2 },
+};
+
+export type Place = { name: string; canvas: string | null; at: string };
+/**
+ * What the place you stand in is called, and the canvas its strokes are in the colours of (RESEARCH.md,
+ * "The walk"). `at` names the station on the map. Between the canvases there is none: he painted nothing there.
+ */
+export function placeOf(x: number, z: number): Place {
+  if (onDeck(x, z)) return { name: 'The Japanese bridge', canvas: null, at: 'bridge' };
+  const t = along(x, z), l = Math.abs(aside(x, z));
+  const out = t > 6 ? 1 : ss(t, 0.5, 5) * (1 - ss(l, 2, 5));
+  if (out < 0.4) {
+    // the water is in the colours of 1899 at his bank, of the Nymphéas from 1903 on, nearer the bridge
+    if (z > 6.5) return { name: 'His bank', canvas: 'The Japanese Footbridge, 1899', at: 'bank' };
+    return pondYear(z) < Y(1903)
+      ? { name: 'The water-lily pond', canvas: 'The Japanese Footbridge, 1899', at: 'bank' }
+      : { name: 'The water-lily pond', canvas: 'Water Lilies, 1903–08', at: 'water' };
+  }
+  if (t < AXIS.fence) return { name: 'Under the willows', canvas: 'Weeping Willow, 1918–19', at: 'willow' };
+  if (t < AXIS.wall) return { name: 'The railway and the road', canvas: null, at: 'road' };
+  if (t < AXIS.allee[0]) return { name: 'The Clos Normand', canvas: null, at: 'gate' };
+  if (t < AXIS.allee[1]) return { name: 'The Grande Allée', canvas: 'Path under the Rose Arches, 1920–22', at: 'allee' };
+  return { name: 'The house', canvas: "The Artist's House Seen from the Rose Garden, 1922–24", at: 'house' };
 }

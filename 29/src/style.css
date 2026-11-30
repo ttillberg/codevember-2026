@@ -69,5 +69,46 @@ body.walked .keymap { opacity: 0.3; }
 .keymap:hover { opacity: 0.95; }
 @media (max-width: 899px) { .keymap { display: none; } }
 
+/* the map, top right: the year, the place, the canvas, and the plan of the way with you on it (map.ts) */
+.map {
+  --gold: #e2b04a;
+  position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 300px; padding: 12px 14px 10px; box-sizing: border-box; border-radius: 10px;
+  background: rgba(11, 11, 13, 0.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.16);
+  color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
+  font: 600 10px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  transition: opacity 0.3s;
+}
+.map .when { display: flex; align-items: baseline; gap: 10px; }
+.map .yr { font: 700 28px/1 "IBM Plex Sans", system-ui, sans-serif; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.map .canvas { margin-top: 5px; font-weight: 400; font-style: italic; letter-spacing: 0.01em; text-transform: none; font-size: 12px; opacity: 0.85; }
+.map .canvas.none { font-style: normal; opacity: 0.5; }
+.map svg { display: block; width: 100%; height: auto; margin-top: 10px; overflow: visible; }
+.map svg * { vector-effect: non-scaling-stroke; fill: none; stroke: rgba(244, 244, 242, 0.5); stroke-width: 1; }
+.map .water { fill: rgba(140, 180, 190, 0.22); stroke: none; }
+.map .bridge { stroke: #8fc7bd; stroke-width: 2.2; }
+.map .tree { fill: rgba(150, 175, 110, 0.25); stroke: none; }
+.map .room { stroke: rgba(244, 244, 242, 0.7); fill: rgba(244, 244, 242, 0.06); }
+.map .frame { stroke: var(--gold); stroke-width: 2.5; }
+.map .rail { stroke-dasharray: 2 2; }
+.map .road { fill: rgba(244, 244, 242, 0.1); stroke: none; }
+.map .arch { stroke: rgba(226, 150, 140, 0.6); }
+.map .house { fill: rgba(226, 176, 74, 0.25); stroke: rgba(244, 244, 242, 0.6); }
+.map .way { stroke: rgba(244, 244, 242, 0.35); stroke-dasharray: 1 3; stroke-width: 1.2; }
+.map .done { stroke: var(--gold); stroke-width: 2; stroke-linecap: round; }
+.map .station { fill: #0b0b0d; stroke: rgba(244, 244, 242, 0.75); stroke-width: 1.2; }
+.map .station.here { fill: var(--gold); stroke: var(--gold); }
+.map .you circle { fill: #f4f4f2; stroke: #0b0b0d; stroke-width: 1.5; }
+.map .you .look { stroke: #f4f4f2; stroke-width: 1.5; stroke-linecap: round; }
+body.nomap .map { opacity: 0; }
+/* a phone: along the bottom, over the hint */
+@media (max-width: 640px) {
+  .map { top: auto; right: max(16px, env(safe-area-inset-right)); left: max(16px, env(safe-area-inset-left)); bottom: calc(max(24px, env(safe-area-inset-bottom)) + 28px); width: auto; padding: 10px 12px 8px; }
+  .map .yr { font-size: 22px; }
+  .map .canvas { font-size: 11px; }
+  .map svg { max-height: 96px; margin-top: 6px; }
+}
+
 /* ?clean: the scene alone */
-.clean .plate, .clean .keymap, .clean .dock { display: none !important; }
+.clean .plate, .clean .keymap, .clean .dock, .clean .map { display: none !important; }

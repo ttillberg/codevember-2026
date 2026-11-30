@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { groundAt, paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS, fromPlan, groundAt, paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
 import { createGait, type Stride } from './walk';
+import { createMap } from './map';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -47,6 +48,7 @@ let lift = 0; // the ground under you over the level of the banks: the deck of t
 let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
 let smudge = Number(query.get('smudge') ?? 1.2); // wet into wet, 0…1.6
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
+const wade = query.has('wade'); // stepping into the canvas holds you back until it has opened
 
 function toVantage() {
   pose.x = vantage.x;
@@ -121,8 +123,8 @@ const OPENING = 3; // seconds the picture takes to open round you, once you are 
 const portal = { fade: 0, open: 0, timed: 0, hold: 1 };
 // The picture stays his, flat, until you are nearly in it: it covers four fifths of the screen, and the frame
 // still shows at its sides (on a wide screen; above and below it on a phone). From there it opens round you,
-// in its own time: the eye it is drawn from slides over to yours, and you are slowed, as if wading in. It
-// is a hole in the wall a hand short of the canvas, however fast you came.
+// in its own time if you stand, sooner if you walk on: the eye it is drawn from slides over to yours. It is
+// a hole in the wall a hand short of the canvas, however fast you came.
 // At a distance r it covers min(1, h/r) × min(1, w/r) of the screen, h and w the distances at which it just
 // fills the screen's height and its width.
 function approach(dt: number) {
@@ -138,14 +140,16 @@ function approach(dt: number) {
   const near = byRoom(eye.x) && d > 0;
   const into = near && reach < inside;
   portal.timed = THREE.MathUtils.clamp(portal.timed + (into ? dt : -dt) / OPENING, 0, 1);
+  // Walking on, it opens with the way still to go, so that it is open at the hole however fast you came.
+  // (?wade: you are held back instead, as if wading in, and it opens in its own time.)
   // (d, not reach: the eye is above the middle of the canvas, never that near it)
-  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, OPEN_AT + 0.2); // never short of open at the hole
+  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, inside * 0.95));
   portal.open = d > 0 ? Math.max(THREE.MathUtils.smoothstep(portal.timed, 0, 1), floor) : 1;
-  // wading in: you cannot get to the canvas before it has opened. What is left of the way, over what is left
-  // of the time, is as fast as you may go.
+  // wading: you cannot get to the canvas before it has opened. What is left of the way, over what is left of
+  // the time, is as fast as you may go.
   const left = (1 - portal.timed) * OPENING;
   const may = Math.max(0, d - OPEN_AT) / Math.max(left, 1e-3);
-  portal.hold = into && left > 0 ? THREE.MathUtils.clamp(may / gait.topSpeed(here), 0.06, 1) : 1;
+  portal.hold = wade && into && left > 0 ? THREE.MathUtils.clamp(may / gait.topSpeed(here), 0.06, 1) : 1;
 }
 const hw = CANVAS_W / 2, hh = CANVAS_H / 2;
 const easel = new THREE.PerspectiveCamera();
@@ -222,7 +226,6 @@ function placeOpening(eye: THREE.Vector3, d: number) {
 // ---- the years. The further in, the later (RESEARCH.md, "The walk"): the strokes of a place are of its
 // year, and the eye you look through is of the year of the place you stand in.
 const lens = createLens(renderer);
-const yearLine = document.querySelector<HTMLElement>('#year');
 let here = 0; // the year where you stand, 0 = 1899 … 1 = 1922
 function years() {
   // none of it from the room: there the canvas is the canvas of 1899. It comes over the first three metres in.
@@ -231,8 +234,23 @@ function years() {
   uniforms.uIn.value = inside;
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
-  const text = !studio && through(pose) > 0 ? `Giverny ${1899 + Math.round(here * 23)}` : '';
-  if (yearLine && yearLine.textContent !== text) yearLine.textContent = text;
+  if (map) map.update(pose.x, pose.z, pose.yaw, through(pose) <= 0, 1899 + Math.round(here * 23));
+}
+// The map: where you are on the way, the year, the place and its canvas (not in the workbench's ?garden).
+// M hides it, and it stays hidden next time.
+const map = studio ? null : createMap({
+  room: [[ROOM.min.x, ROOM.min.z], [ROOM.max.x, ROOM.min.z], [ROOM.max.x, ROOM.max.z], [ROOM.min.x, ROOM.max.z]],
+  canvas: [[CANVAS_C.x - CANVAS_W / 2, CANVAS_C.z], [CANVAS_C.x + CANVAS_W / 2, CANVAS_C.z]],
+  route: [[start.x, start.z], [0, CANVAS_C.z], [0, 7.7], [-8.8, 7.6], [-8.6, 6.4], [-5.6, 4.2], [-4.8, 0.1], [4.6, 0], [5.4, 0.6], fromPlan(1.5, 0), fromPlan(AXIS.house - 1.6, 0)],
+});
+if (map) {
+  document.body.append(map.el);
+  const remember = (hidden: boolean) => { try { localStorage.setItem('29-map', hidden ? 'off' : 'on'); } catch { /* no storage */ } };
+  try { if (localStorage.getItem('29-map') === 'off') document.body.classList.add('nomap'); } catch { /* no storage */ }
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyM' || e.repeat) return;
+    remember(document.body.classList.toggle('nomap'));
+  });
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
@@ -368,7 +386,8 @@ function tick(dt: number) {
   turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
   if (Math.abs(turning) < 1e-3 && !turnTo) turning = 0;
   pose.yaw += turning * dt;
-  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), strafe, studio ? 0 : here, wheel, portal.hold);
+  const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), strafe, studio ? 0 : here, wheel, portal.hold, run);
   wheel = went.wheel;
   stride = went.stride;
   if (stride.forward || stride.right) {

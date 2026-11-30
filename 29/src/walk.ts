@@ -1,6 +1,6 @@
 // How he walks, by the year of the place you stand in. Monet is 59 in 1899 and 82 in 1922.
 //
-// At 59 a brisk man's walk: about 1.5 m/s, steps of some 80 centimetres, two a second. The eye rides over each
+// At 59 a brisk man's walk, and half again for the sake of the visit: 2.3 m/s, metre-long steps, two a second. The eye rides over each
 // step like a weight on a stick (an inverted pendulum): highest over the foot, lowest as the other heel lands,
 // with a small give in the knee at that moment, and it sways once a stride toward the foot it stands on.
 // At 82, one eye all but blind with cataract and the other going: two thirds of the speed, shorter steps, slower
@@ -32,18 +32,21 @@ export function createGait() {
   let walking = 0; // 0 standing … 1 under way, eased
   let pauseIn = 5, pausing = 0, pauseLong = 1, halted = 0; // the hesitations
   let lastStep = 0;
+  let running = 0; // 0 walking … 1 running, eased
   const out: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
 
   /** how fast he walks at this age (0 = 1899, 1 = 1922), m/s */
-  const topSpeed = (age: number) => lerp(1.55, 1.05, age ** 1.15);
+  const topSpeed = (age: number) => lerp(2.3, 1.6, age ** 1.15);
 
   /**
    * One frame. `fwd` and `strafe` are what you ask for, −1…1. `age` 0 = 1899 … 1 = 1922.
    * `wheel`: metres asked for by the scroll wheel, walked at his pace; returns what is left of it.
-   * `hold`: what holds you back, 1 nothing (the picture as you step into it).
+   * `hold`: what holds you back, 1 nothing (the picture as you step into it). `run`: shift held.
    */
-  function step(dt: number, fwd: number, strafe: number, age: number, wheel: number, hold = 1) {
-    const top = topSpeed(age) * hold;
+  function step(dt: number, fwd: number, strafe: number, age: number, wheel: number, hold = 1, run = false) {
+    // running: twice the pace at 59, a hurried shuffle at 82; it takes a moment to break into it
+    running += ((run && fwd > 0 ? 1 : 0) - running) * Math.min(1, dt * lerp(4, 2, age));
+    const top = topSpeed(age) * hold * (1 + lerp(1, 0.55, age) * running);
     const late = ease(age, 0.5, 1); // the hesitant years
     // the wheel walks too, at his pace
     let wheelLeft = wheel;
@@ -91,7 +94,7 @@ export function createGait() {
     const moved = Math.hypot(forward, right);
 
     // the stride goes with the ground covered: shorter steps late
-    const stepLength = lerp(0.8, 0.6, age);
+    const stepLength = lerp(1.0, 0.75, age) * (1 + lerp(0.4, 0.15, age) * running);
     phase += (moved / stepLength) * Math.PI;
     const pace = moved / Math.max(dt, 1e-4);
     walking += (Math.min(1, pace / (0.35 * top)) - walking) * Math.min(1, dt * 5);
@@ -108,7 +111,7 @@ export function createGait() {
     const s2 = phase % Math.PI;
     // over the foot, highest at mid-stance; lowest as the other heel lands
     const rise = Math.sin(s2) ** 2 - 0.5;
-    out.up = rise * lerp(0.03, 0.012, age) * walking + dip * 0.012;
+    out.up = rise * lerp(0.03, 0.012, age) * (1 + lerp(1.3, 0.5, age) * running) * walking + dip * 0.012 * (1 + running);
     // toward the foot he stands on, once a stride; wider late, the feet further apart
     out.sway = Math.sin(phase) * lerp(0.011, 0.028, age) * walking;
     out.roll = Math.sin(phase) * lerp(0.003, 0.011, age) * walking;
