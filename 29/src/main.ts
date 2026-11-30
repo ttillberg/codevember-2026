@@ -404,11 +404,12 @@ const photoQuad = new THREE.Mesh(
 photoQuad.frustumCulled = false;
 const photoScene = new THREE.Scene().add(photoQuad);
 const flatCamera = new THREE.Camera(); // (the quad is in clip space already)
-let stirPreview = 0; // ?debug: the stir held on, to look at it without stepping in
+// the wind in the green: always this much, and as you step in up to this much more (?debug, set by eye)
+const wind = { always: 1, stepIn: 1 };
 /** Stepping in: the strokes stirring, most halfway; the photograph over them, where it was on the screen, going first. */
 function stepIn() {
   const t = portal.step, m = photoQuad.material as THREE.ShaderMaterial;
-  uniforms.uStir.value = stirPreview > 0 ? stirPreview : portal.active ? Math.sin(Math.PI * t) ** 2 : 0;
+  uniforms.uStir.value = wind.always + (portal.active ? wind.stepIn * Math.sin(Math.PI * t) ** 2 : 0);
   const tanV = Math.tan(THREE.MathUtils.degToRad(WALK_FOV / 2));
   // (the part of the canvas the screen holds: the screen's half extent at that distance over the canvas's)
   m.uniforms.uScale.value.set((portal.near * tanV * camera.aspect) / (CANVAS_W / 2), (portal.near * tanV) / (CANVAS_H / 2));
@@ -730,8 +731,7 @@ if (query.has('debug')) {
     smudge: smudger.uniforms,
     paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace, uLumpAmount: uniforms.uLumpAmount },
     stir: { uStirAmount: uniforms.uStirAmount, uStirSpeed: uniforms.uStirSpeed, uStirWave: uniforms.uStirWave, uStirCount: uniforms.uStirCount },
-    get stirPreview() { return stirPreview; },
-    set stirPreview(v: number) { stirPreview = v; },
+    wind,
     get wetness() { return smudge; },
     set wetness(v: number) { smudge = v; },
     get year() { return year; },

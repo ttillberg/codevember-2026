@@ -8,7 +8,7 @@ uniform float uYear;      // added to the year of the place, 0 = 1899, 1 = 1922
 uniform float uIn;        // how far in you are: 0 in the room and at the frame, where all of it is 1899
 uniform float uAhead;     // the latest year to be seen from where you stand
 uniform float uHere;      // the year of the place you stand in (0 in the room): the water is in its colours too
-uniform float uStir;      // stepping in, the strokes stir, 0 … 1 (main.ts): 0 the rest of the time
+uniform float uStir;      // the wind in the green, 0 … 1 and more: always some, more as you step in (main.ts)
 uniform float uStirAmount; // ?debug: how far, as a part of a stroke's length
 uniform float uStirSpeed;  // ?debug: how fast
 uniform float uStirWave;   // ?debug: 0 each stroke at its own pace, 1 a wave through the garden
@@ -74,6 +74,15 @@ vec3 late(vec3 c, float t, float seed) {
   vec3 pale = (k < 0.6 ? naples : k < 0.85 ? flesh : orange) * (0.45 + 0.7 * l);
   tube = mix(tube, pale, smoothstep(0.5, 0.7, l) * (1.0 - green) * (1.0 - blue));
   return mix(c, tube, smoothstep(0.5, 0.97, t));
+}
+
+/** How much of a mark on the water holds the leaves rather than the sky: green in his water of 1899, the green
+ * one of the four of the Nymphéas once it is in their colours (see nympheas, and where it is mixed in). */
+float leafInWater(float seed, float t) {
+  float green = smoothstep(0.0, 0.06, iCol.g - max(iCol.r, iCol.b));
+  float tw = max(t, uHere);
+  float w = smoothstep(0.13, 0.3, tw) * (1.0 - smoothstep(0.45, 0.6, tw));
+  return mix(green, step(hash(seed * 5.7 + 1.3), 0.3), w);
 }
 
 vec3 nympheas(vec3 c, float seed) {
@@ -144,12 +153,33 @@ void main() {
   if (flatK > 0.5) drift.y = 0.0;
   if (layer < 0.5) drift = vec3(0.0);                // the ground is a stain: it stays under what was laid on it
   p += drift;
-  p += T * sin(uTime * 0.7 + seed * 6.2831) * sway * uSway;
-  // stepping in, the paint is still wet: each stroke stirs, along itself and a little up and down, each at its
-  // own pace, by its own length (none of it at his bank, after, or anywhere else)
-  if (uStir > 0.0 && hash(seed * 71.1 + 3.3) < uStirCount) {
+  // (on the water the sky in it lies nearly still: only what holds the leaves sways)
+  float still = iGroup > 2.5 && iGroup < 3.5 ? mix(0.08, 1.0, leafInWater(seed, t)) : 1.0;
+  p += T * sin(uTime * 0.7 + seed * 6.2831) * sway * uSway * still;
+  // The wind in the green, a wave going through it (?debug: Step in, set by eye). Each thing its own way: the
+  // leaves of the trees along their strokes, the grass and the reeds over with the wind, the willow's ropes
+  // swinging across, more than the rest; of the bushes and heads only the green; the rose arches and the green
+  // of the borders and beds round them gently; the water and the pads on it
+  // only over its face, never up and down. The bridge, the house, the flowers, the roses, the sky: still.
+  // Stepping in it blows a little harder.
+  float onWater = iGroup > 2.5 && iGroup < 3.5 || iGroup > 16.5 && iGroup < 17.5 ? 1.0 : 0.0; // the water, the pads
+  float greenish = smoothstep(-0.02, 0.06, iCol.g - max(iCol.r, iCol.b));
+  float leaf = iGroup < 1.5 ? 1.0                                        // the trees round the pond
+             : iGroup < 2.5 ? 0.8                                        // the banks: grass and reeds
+             : iGroup < 3.5 ? 0.7 * still                                // the water: what holds the leaves, not the sky
+             : iGroup > 16.5 && iGroup < 17.5 ? 0.3                      // the pads
+             : iGroup > 4.5 && iGroup < 5.5 ? 1.3                        // the willows
+             : iGroup > 5.5 && iGroup < 6.5 ? 0.35 * greenish             // the way: the green of its borders
+             : iGroup > 6.5 && iGroup < 7.5 ? 0.2                        // the rose arches, roses and leaves: gently
+             : iGroup > 9.5 && iGroup < 10.5 ? 0.25 * greenish           // the rose beds: their green, gently
+             : iGroup > 99.5 ? 0.8 * greenish : 0.0;                     // a head: only if green
+  if (uStir > 0.0 && leaf > 0.0 && hash(seed * 71.1 + 3.3) < uStirCount) {
+    float across = iGroup > 4.5 && iGroup < 5.5 ? 0.8 : iGroup > 1.5 && iGroup < 2.5 ? 0.6 : iGroup > 6.5 && iGroup < 7.5 ? 0.15 : 0.3; // how much with the wind, not along itself (the arches: along their arcs)
+    vec3 wind = normalize(vec3(1.0, 0.0, 0.4));
     float ph = mix(seed * 37.0, dot(p.xz, vec2(0.9, 0.6)) * 1.5, uStirWave), ph2 = mix(seed * 53.0, dot(p.xz, vec2(-0.5, 0.8)) * 1.5, uStirWave);
-    p += (T * sin(uTime * 2.6 * uStirSpeed + ph) + vec3(0.0, 0.5, 0.0) * sin(uTime * 2.1 * uStirSpeed + ph2)) * size.x * uStirAmount * uStir;
+    vec3 way = normalize(mix(T, wind, across));
+    way = normalize(mix(way, vec3(way.x, 0.0, way.z) + wind * 1e-3, onWater)); // (on the water: over its face only)
+    p += (way * sin(uTime * 2.6 * uStirSpeed + ph) + vec3(0.0, 0.5 * (1.0 - across) * (1.0 - onWater), 0.0) * sin(uTime * 2.1 * uStirSpeed + ph2)) * size.x * uStirAmount * uStir * leaf;
   }
 
   // the mark fades out short of its quad (see the fragment shader: wet, softEnd, softSide): do not send
@@ -220,7 +250,7 @@ void main() {
   float w = flatK > 2.5 ? smoothstep(0.13, 0.3, tw) * (1.0 - smoothstep(0.45, 0.6, tw)) : 0.0;
   if (w > 0.0) {
     vCol = mix(vCol, nympheas(vCol, seed), w);
-    vCol2 = mix(vCol2, nympheas(vCol2, seed + 0.53), w);
+    vCol2 = mix(vCol2, nympheas(vCol2, seed), w); // (of the same one of the four: a mark holds the sky or the leaves, so it lies still or moves)
   }
   vec4 cv = uCanvas * vec4(world, 1.0);
   vCanvas = cv.xy / max(abs(cv.w), 1e-3);

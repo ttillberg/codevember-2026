@@ -1,5 +1,5 @@
-// ?debug: a panel, right under the canvas preview, to tune by eye. Four parts (the fourth, Step in: the strokes
-// stirring as you step through the canvas, how far, how fast, a wave or each its own, how many): the smudge pass (smudge.ts: on, its radius in the
+// ?debug: a panel, right under the canvas preview, to tune by eye. Four parts (the fourth, Wind: the green
+// stirring, always and more as you step in, how far, how fast, a wave or each its own, how many): the smudge pass (smudge.ts: on, its radius in the
 // garden early and late, how much, the gaps between strokes, how far off a neighbour may be), the paint
 // (stroke.vert.glsl: how wet, the year, the lens, the size of the strokes, the near cap, the sway), and the
 // traces of the brush (stroke.frag.glsl: each mark in a flat colour of its own, only the line it ran, or a
@@ -12,7 +12,7 @@ export interface DebugTargets {
   smudge: { uFill: U; uTol: U; uBump: U; uLumps: U };
   paint: { uSize: U; uNear: U; uSway: U; uTrace: U; uLumpAmount: U };
   stir: { uStirAmount: U; uStirSpeed: U; uStirWave: U; uStirCount: U };
-  stirPreview: number;
+  wind: { always: number; stepIn: number };
   wetness: number;
   year: number;
   lens: number | null;
@@ -110,9 +110,10 @@ export function debugPanel(t: DebugTargets) {
   slider('Near cap', 'paint.near', () => t.paint.uNear.value, (v) => (t.paint.uNear.value = v), 0.05, 1, 0.01);
   slider('Sway', 'paint.sway', () => t.paint.uSway.value, (v) => (t.paint.uSway.value = v), 0, 3, 0.01);
 
-  add(el, 'h4', { textContent: 'Step in' });
-  // (the strokes stirring as you step through the canvas: Preview holds it on, to look at it standing still)
-  slider('Preview', 'stir.preview', () => t.stirPreview, (v) => (t.stirPreview = v), 0, 1, 0.01);
+  add(el, 'h4', { textContent: 'Wind' });
+  // (the wind in the green: always this much, and this much more as you step in)
+  slider('Always', 'wind.always', () => t.wind.always, (v) => (t.wind.always = v), 0, 2, 0.01);
+  slider('Step in +', 'wind.stepIn', () => t.wind.stepIn, (v) => (t.wind.stepIn = v), 0, 3, 0.01);
   slider('Amount', 'stir.amount', () => t.stir.uStirAmount.value, (v) => (t.stir.uStirAmount.value = v), 0, 1, 0.01);
   slider('Speed', 'stir.speed', () => t.stir.uStirSpeed.value, (v) => (t.stir.uStirSpeed.value = v), 0, 4, 0.05);
   slider('Wave', 'stir.wave', () => t.stir.uStirWave.value, (v) => (t.stir.uStirWave.value = v), 0, 1, 0.01);
