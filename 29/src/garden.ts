@@ -138,8 +138,22 @@ export function lineOf(x: number, z: number): number | null {
   if (t < G1 - 3) return Y(1918.5 + (1921 - 1918.5) * ss(t, 6, G0 + 2));
   return Y(1921 + ss(t, G1 - 3, 78.6));
 }
-/** On the deck of the bridge, between its rails: you get on and off it only at its ends. */
-const onDeck = (x: number, z: number) => Math.abs(z) < 0.38 && Math.abs(x) < BRIDGE.half + 0.15;
+/**
+ * How far either side of the middle of the bridge you may be at x: between its rails, and at each end, where
+ * it comes down onto the bank, wider, so that it can be stepped onto from beside it and not only head on.
+ */
+const deckHalf = (x: number) => 0.38 + Math.min(0.75, Math.max(0, Math.abs(x) - (BRIDGE.half - 0.6))) * 1.1;
+/** On the deck of the bridge, between its rails: you get on and off it only at its ends (and its ends are wide). */
+const onDeck = (x: number, z: number) => Math.abs(x) < BRIDGE.half + 0.15 && Math.abs(z) < deckHalf(x);
+/**
+ * Beside an end of the bridge and walking in: the z that puts you on it, drawn in toward the middle as it
+ * narrows (the bank beside its ends is land, and you would walk on past it to the water). Elsewhere, z.
+ */
+export function ontoDeck(x: number, z: number) {
+  const end = Math.abs(x) < BRIDGE.half + 0.15 && Math.abs(x) > BRIDGE.half - 0.6 && Math.abs(z) < 1.4;
+  const onIt = Math.abs(x) < BRIDGE.half + 0.15 && Math.abs(z) < 1.4 && onDeck(x, Math.sign(z) * Math.min(Math.abs(z), deckHalf(x)));
+  return end || onIt ? Math.sign(z) * Math.min(Math.abs(z), deckHalf(x) - 1e-3) : z;
+}
 /** How high the ground is under you: the deck over its arch, else the level of the banks. */
 export function groundAt(x: number, z: number) {
   return onDeck(x, z) ? Math.max(0, deckTop(Math.max(-BRIDGE.half, Math.min(BRIDGE.half, x)))) : 0;

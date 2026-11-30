@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, groundAt, lineOf, onAxis, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -111,6 +111,9 @@ function keepIn(from: { x: number; z: number }) {
   if (studio) return;
   if (!byRoom(pose.x) || (pose.z <= SILL.garden && from.z <= SILL.garden)) {
     // in the garden: inside the trees, round the bridge, and out by the path. Along an edge you slide.
+    // beside an end of the bridge, or on it, and going in: up onto it, drawn in toward the middle, instead of
+    // on past it along the bank or stopped at its rails
+    if (Math.abs(pose.x) < Math.abs(from.x) && (groundAt(from.x, from.z) > 0 || Math.abs(from.x) > 3.6)) pose.z = ontoDeck(pose.x, pose.z);
     if (!walkable(from.x, from.z) || walkable(pose.x, pose.z)) return;
     if (walkable(pose.x, from.z)) pose.z = from.z;
     else if (walkable(from.x, pose.z)) pose.x = from.x;
