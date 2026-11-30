@@ -76,13 +76,59 @@ export function baseHalfWidthAt(hNorm: number): number {
   return hw;
 }
 
-export interface HeatSpot {
-  x: number;
-  y: number;
-  /** Optional 3D depth side where warmth was applied so front/back faces carve directionally */
-  z?: number;
-  /** Accumulated local thermal melt dose [0..1.45] */
-  heat: number;
+const HEAT_GRID_W = 21;
+const HEAT_GRID_H = 33;
+const HEAT_GRID_X_MIN = -0.75;
+const HEAT_GRID_X_MAX = 0.75;
+const HEAT_GRID_Y_MIN = -1.15;
+const HEAT_GRID_Y_MAX = 1.25;
+const HEAT_GRID_DX = (HEAT_GRID_X_MAX - HEAT_GRID_X_MIN) / (HEAT_GRID_W - 1);
+const HEAT_GRID_DY = (HEAT_GRID_Y_MAX - HEAT_GRID_Y_MIN) / (HEAT_GRID_H - 1);
+const HEAT_GRID_INV_DX = (HEAT_GRID_W - 1) / (HEAT_GRID_X_MAX - HEAT_GRID_X_MIN);
+const HEAT_GRID_INV_DY = (HEAT_GRID_H - 1) / (HEAT_GRID_Y_MAX - HEAT_GRID_Y_MIN);
+const HEAT_MAX = 1.35;
+
+/**
+ * Monotonic persistent local-melt carving grid (front +Z and back -Z faces).
+ * Cells only ever accumulate heat upward and are never evicted, guaranteeing carved ice
+ * can never snap back or revert while pressing/dragging across any number of spots.
+ */
+export interface LocalHeatGrid {
+  front: Float32Array;
+  back: Float32Array;
+  hasHeat: boolean;
+  version: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export function createLocalHeatGrid(): LocalHeatGrid {
+  const n = HEAT_GRID_W * HEAT_GRID_H;
+  return {
+    front: new Float32Array(n),
+    back: new Float32Array(n),
+    hasHeat: false,
+    version: 0,
+    minX: 99,
+    maxX: -99,
+    minY: 99,
+    maxY: -99,
+  };
+}
+
+export function resetLocalHeatGrid(grid: LocalHeatGrid): void {
+  if (grid.hasHeat) {
+    grid.front.fill(0);
+    grid.back.fill(0);
+    grid.hasHeat = false;
+    grid.version++;
+    grid.minX = 99;
+    grid.maxX = -99;
+    grid.minY = 99;
+    grid.maxY = -99;
+  }
 }
 
 export interface MeltFieldState {
@@ -92,8 +138,8 @@ export interface MeltFieldState {
   time: number;
   /** Seed offset for deterministic organic melt waves */
   seedOffset: number;
-  /** Persistent local heat spots painted by pointer hover / press */
-  heatSpots: HeatSpot[];
+  /** Persistent monotonic local thermal melt grid painted by pointer hover / press */
+  heatGrid?: LocalHeatGrid;
   /** Current live pointer warmth on popsicle plane (0..1) */
   pointerHeat: number;
   pointerX: number;
@@ -108,44 +154,106 @@ export interface MeltFieldState {
   pendantPull?: [number, number, number, number];
 }
 
+export function hasLocalHeat(state: MeltFieldState): boolean {
+  return state.heatGrid !== undefined && state.heatGrid.hasHeat;
+}
+
 /**
- * Evaluates accumulated local pointer-induced melt boost at (x, y[, z]).
- * Uses an asymmetric gravity-runoff kernel (tighter above, trailing smoothly downward below)
- * so melting a wall never leaves an unmelted shelf/foot sticking out beneath it, plus normalized
- * front/back face bias so edges, middle, and base all melt smoothly at full strength.
+ * Monotonically stamps localized pointer warmth into the persistent front/back melt grid
+ * using an asymmetric gravity-runoff kernel (tighter above, trailing smoothly downward below).
  */
-export function sampleLocalHeat(x: number, y: number, state: MeltFieldState, z?: number): number {
-  const spots = state.heatSpots;
-  const len = spots.length;
-  if (len === 0) return 0;
-  let boost = 0;
-  const hasZ = z !== undefined;
-  const zNorm = hasZ ? z * (1.0 / POPSICLE.halfDepth) : 0;
-  for (let i = 0; i < len; i++) {
-    const s = spots[i];
-    const h = s.heat;
-    if (h <= 0.0005) continue;
-    const dx = x - s.x;
-    if (dx > 0.92 || dx < -0.92) continue;
-    const dyRaw = y - s.y;
-    // Gravity runoff: warm meltwater trails downward below a heated spot (dyRaw < 0),
-    // preventing overhanging shelves or protruding unmelted corners at the base!
+export function depositLocalHeat(
+  state: MeltFieldState,
+  sx: number,
+  sy: number,
+  dose: number,
+  sz?: number,
+): void {
+  if (dose <= 0) return;
+  let grid = state.heatGrid;
+  if (!grid) {
+    grid = createLocalHeatGrid();
+    state.heatGrid = grid;
+  }
+  const ix0 = Math.max(0, Math.floor((sx - 0.92 - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX));
+  const ix1 = Math.min(HEAT_GRID_W - 1, Math.ceil((sx + 0.92 - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX));
+  const iy0 = Math.max(0, Math.floor((sy - 1.95 - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY));
+  const iy1 = Math.min(HEAT_GRID_H - 1, Math.ceil((sy + 0.90 - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY));
+  if (ix0 > ix1 || iy0 > iy1) return;
+
+  const frontW = sz === undefined || sz >= -0.02 ? 1.0 : 0.52;
+  const backW = sz === undefined || sz <= 0.02 ? 1.0 : 0.52;
+  const front = grid.front;
+  const back = grid.back;
+  let changed = false;
+
+  for (let iy = iy0; iy <= iy1; iy++) {
+    const gy = HEAT_GRID_Y_MIN + iy * HEAT_GRID_DY;
+    const dyRaw = gy - sy;
     const dy = dyRaw < 0 ? dyRaw * 0.46 : dyRaw * 1.05;
-    const d2 = dx * dx + dy * dy;
-    if (d2 > 0.88) continue;
-    let sideW = 1.0;
-    if (hasZ && s.z !== undefined) {
-      const sz = s.z;
-      if (sz > 0.02 || sz < -0.02) {
-        const t = (zNorm * (sz > 0 ? 1 : -1) + 0.75) * 1.05;
-        sideW = t <= 0 ? 0.52 : t >= 1 ? 1.0 : 0.52 + 0.48 * t * t * (3 - 2 * t);
+    const dy2 = dy * dy;
+    if (dy2 >= 0.88) continue;
+    const row = iy * HEAT_GRID_W;
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const gx = HEAT_GRID_X_MIN + ix * HEAT_GRID_DX;
+      const dx = gx - sx;
+      const d2 = dx * dx + dy2;
+      if (d2 >= 0.88) continue;
+      const u = 1.0 / (1.0 + d2 * 9.5);
+      const add = dose * u * u;
+      if (add <= 1e-6) continue;
+      const idx = row + ix;
+      const nf = front[idx] + add * frontW;
+      const clampedF = nf > HEAT_MAX ? HEAT_MAX : nf;
+      if (clampedF > front[idx]) {
+        front[idx] = clampedF;
+        changed = true;
+      }
+      const nb = back[idx] + add * backW;
+      const clampedB = nb > HEAT_MAX ? HEAT_MAX : nb;
+      if (clampedB > back[idx]) {
+        back[idx] = clampedB;
+        changed = true;
       }
     }
-    // Fast branchless rational bell curve (zero Math.exp() -> ~8x faster on mobile CPUs!)
-    const u = 1.0 / (1.0 + d2 * 9.5);
-    boost += h * u * u * sideW;
   }
-  return boost > 1.35 ? 1.35 : boost;
+
+  if (changed) {
+    grid.hasHeat = true;
+    grid.version++;
+    if (sx - 0.92 < grid.minX) grid.minX = sx - 0.92;
+    if (sx + 0.92 > grid.maxX) grid.maxX = sx + 0.92;
+    if (sy - 1.95 < grid.minY) grid.minY = sy - 1.95;
+    if (sy + 0.90 > grid.maxY) grid.maxY = sy + 0.90;
+  }
+}
+
+/**
+ * Evaluates accumulated local pointer-induced melt boost at (x, y[, z]) in O(1) via bilinear lookup.
+ */
+export function sampleLocalHeat(x: number, y: number, state: MeltFieldState, z?: number): number {
+  const grid = state.heatGrid;
+  if (!grid || !grid.hasHeat) return 0;
+  const fx = clamp((x - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX, 0, HEAT_GRID_W - 1.0001);
+  const fy = clamp((y - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY, 0, HEAT_GRID_H - 1.0001);
+  const ix = fx | 0;
+  const iy = fy | 0;
+  const tx = fx - ix;
+  const ty = fy - iy;
+  const i00 = iy * HEAT_GRID_W + ix;
+  const i10 = i00 + 1;
+  const i01 = i00 + HEAT_GRID_W;
+  const i11 = i01 + 1;
+  const f = grid.front;
+  const fVal = (f[i00] + (f[i10] - f[i00]) * tx) * (1 - ty) + (f[i01] + (f[i11] - f[i01]) * tx) * ty;
+  if (z === undefined) return fVal;
+  const zNorm = clamp(z * (1.0 / POPSICLE.halfDepth), -1, 1);
+  if (zNorm >= 0.5) return fVal;
+  const b = grid.back;
+  const bVal = (b[i00] + (b[i10] - b[i00]) * tx) * (1 - ty) + (b[i01] + (b[i11] - b[i01]) * tx) * ty;
+  if (zNorm <= -0.5) return bVal;
+  const w = smoothstep(-0.5, 0.5, zNorm);
+  return bVal + (fVal - bVal) * w;
 }
 
 export interface MeltBounds {
@@ -370,15 +478,7 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.pullR0 = pull ? pull[2] : 0;
   out.pullR1 = pull ? pull[3] : 0;
 
-  let hasHeat = false;
-  const spots = state.heatSpots;
-  for (let i = 0; i < spots.length; i++) {
-    if (spots[i].heat > 0.0005) {
-      hasHeat = true;
-      break;
-    }
-  }
-  out.hasHeatSpots = hasHeat;
+  out.hasHeatSpots = hasLocalHeat(state);
   return out;
 }
 
@@ -502,8 +602,10 @@ export function evaluatePopsicleVertex(
   const absSinT = Math.abs(sinT);
   const absCosT = Math.abs(cosT);
 
-  let x = sgnX * Math.pow(absSinT, row.invExpX) * row.halfW;
-  let z = sgnZ * Math.pow(absCosT, row.invExpZ) * row.halfD;
+  const baseXNorm = sgnX * Math.pow(absSinT, row.invExpX);
+  const baseZNorm = sgnZ * Math.pow(absCosT, row.invExpZ);
+  let x = baseXNorm * row.halfW;
+  let z = baseZNorm * row.halfD;
 
   // Local pointer heat carves immediately wherever warmed (no waiting for global frost clear!)
   const localHeat = frame.hasHeatSpots ? sampleLocalHeat(x, y, state, z) : 0;
@@ -548,21 +650,24 @@ export function evaluatePopsicleVertex(
     y += baseMeltUp - domeMeltDown;
   }
 
-  // Organic wet melt surface undulation + post-1/3 porous crystalline micro-erosion bumps (anchored via yLocal!)
+  // Organic wet melt surface undulation + porous crystalline micro-erosion bumps anchored in material space
+  // so local pointer carving & melt shrinkage never sweep vertices across high-freq noise crests (zero boiling/bounce!).
   const so = frame.so;
-  const yLocal = y - frame.slideY;
-  const nMacro = sampleFastFbm3(x * 2.4 + so, yLocal * 1.7 + frame.timeMacroY, z * 2.4) - 0.5;
-  const nRivulet = sampleFastFbm3(x * 7.8 + so * 1.7, yLocal * 1.9 + frame.timeRivY, z * 4.5) - 0.5;
+  const matX = baseXNorm * POPSICLE.halfWidthBottom;
+  const matY = POPSICLE.yBottom + row.hNorm * (POPSICLE.yTop - POPSICLE.yBottom);
+  const matZ = baseZNorm * POPSICLE.halfDepth;
+  const nMacro = sampleFastFbm3(matX * 2.4 + so, matY * 1.7 + frame.timeMacroY, matZ * 2.4) - 0.5;
+  const nRivulet = sampleFastFbm3(matX * 7.8 + so * 1.7, matY * 1.9 + frame.timeRivY, matZ * 4.5) - 0.5;
   const slushFactor = smoothstep(0.08, 0.45, effMelt);
   const nSlush =
     slushFactor > 0 || frame.erodeScale > 0
-      ? sampleFastFbm3(x * 18.0 + so * 2.3, yLocal * 17.0, z * 18.0) - 0.5
+      ? sampleFastFbm3(matX * 18.0 + so * 2.3, matY * 17.0, matZ * 18.0) - 0.5
       : 0;
-  // Crisp eroded crystalline micro-tooth along the melted silhouette & body after ~1/3 in (calm on bottom liquid pouch!)
+  // Crisp eroded crystalline micro-tooth along the melted silhouette & body (calm on bottom liquid pouch!)
   const erodeBodyMask = 1.0 - row.botProximity * 0.84;
   let crystalErode = 0;
   if (frame.erodeScale > 0.002 && erodeBodyMask > 0.02) {
-    const nToothRaw = sampleFastFbm3(x * 34.0 + so * 4.1, yLocal * 36.0, z * 34.0);
+    const nToothRaw = sampleFastFbm3(matX * 34.0 + so * 4.1, matY * 36.0, matZ * 34.0);
     const nTooth = (nToothRaw - 0.5) * 1.18 + (Math.abs(nToothRaw - 0.5) - 0.22) * 0.55;
     crystalErode = (nSlush * 0.020 + nTooth * 0.018) * frame.erodeScale * erodeBodyMask;
   }

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { clamp } from './rng';
 import {
+  createLocalHeatGrid,
   DEFAULT_INITIAL_MELT,
+  depositLocalHeat,
   evaluatePopsicleVertex,
   FROST_CLEAR_MELT,
   getMeltBounds,
@@ -11,6 +13,7 @@ import {
   POPSICLE,
   prepareProfileFrame,
   prepareProfileRow,
+  resetLocalHeatGrid,
 } from './shape';
 import { getSharedNoise3DTexture } from './noise3d';
 import { createMacroStudioEnv, disposeSeedTextureCache } from './textures';
@@ -728,7 +731,7 @@ const meltState: MeltFieldState = {
   melt: initialMelt,
   time: 0,
   seedOffset: currentSeed * 13.7,
-  heatSpots: [],
+  heatGrid: createLocalHeatGrid(),
   pointerHeat: 0,
   pointerX: 0,
   pointerY: 0,
@@ -737,8 +740,6 @@ const meltState: MeltFieldState = {
   bottomLobes: [1, 1, 1, 1],
   pendantPull: [0, 0, 0, 0],
 };
-
-const MAX_HEAT_SPOTS = isMobile ? 12 : 20;
 
 let currentRecipe: PopsicleRecipe = {
   base: DEFAULT_RECIPE.base,
@@ -767,7 +768,7 @@ function syncSystemsToMelt(targetMelt: number, resetTransient = false) {
   meltState.melt = clamp(Number.isFinite(targetMelt) ? targetMelt : DEFAULT_INITIAL_MELT, 0, 1.0);
   fallFocusBlend = 0;
   if (resetTransient || meltState.melt <= DEFAULT_INITIAL_MELT + 0.005) {
-    meltState.heatSpots = [];
+    if (meltState.heatGrid) resetLocalHeatGrid(meltState.heatGrid);
     meltState.pointerHeat = 0;
     meltState.bottomLobes = [1, 1, 1, 1];
     meltState.pendantPull = [0, 0, 0, 0];
@@ -822,7 +823,7 @@ function buildPopsicle(seed: number, startMelt = initialMelt) {
   meltState.melt = clamp(startMelt, 0, 1.0);
   meltState.time = 0;
   meltState.seedOffset = seed * 13.7;
-  meltState.heatSpots = [];
+  if (meltState.heatGrid) resetLocalHeatGrid(meltState.heatGrid);
   meltState.pointerHeat = 0;
   meltState.bottomPool = dropDebug.bottomPool;
   meltState.bottomLobes = [1, 1, 1, 1];
@@ -919,7 +920,7 @@ function resetMelt() {
   releaseActiveGrab();
   meltState.melt = DEFAULT_INITIAL_MELT;
   meltState.time = 0;
-  meltState.heatSpots = [];
+  if (meltState.heatGrid) resetLocalHeatGrid(meltState.heatGrid);
   meltState.pointerHeat = 0;
   meltState.bottomPool = dropDebug.bottomPool;
   meltState.bottomLobes = [1, 1, 1, 1];
@@ -1100,33 +1101,7 @@ function updatePointerWorld(clientX: number, clientY: number) {
 }
 
 function depositHeatSpot(x: number, y: number, dose: number, z?: number) {
-  const spots = meltState.heatSpots;
-  const effZ = z ?? POPSICLE.halfDepth;
-  // Merge into closest existing spot on the same face within ~0.145 units so sculpted trails stay crisp!
-  for (let i = 0; i < spots.length; i++) {
-    const dx = spots[i].x - x;
-    const dy = spots[i].y - y;
-    const dz = (spots[i].z ?? effZ) - effZ;
-    if (dx * dx + dy * dy + dz * dz * 0.45 < 0.032) {
-      spots[i].heat = clamp(spots[i].heat + dose, 0, 1.35);
-      // Smoothly blend spot Z rather than snapping so lifting/glancing never shifts carved face depth!
-      spots[i].z = (spots[i].z ?? effZ) * 0.85 + effZ * 0.15;
-      return;
-    }
-  }
-  if (spots.length < MAX_HEAT_SPOTS) {
-    spots.push({ x, y, z: effZ, heat: clamp(dose, 0, 1.35) });
-  } else {
-    // Replace weakest spot
-    let minIdx = 0;
-    for (let i = 1; i < spots.length; i++) {
-      if (spots[i].heat < spots[minIdx].heat) minIdx = i;
-    }
-    spots[minIdx].x = x;
-    spots[minIdx].y = y;
-    spots[minIdx].z = effZ;
-    spots[minIdx].heat = clamp(dose, 0, 1.35);
-  }
+  depositLocalHeat(meltState, x, y, dose, z ?? POPSICLE.halfDepth);
 }
 
 function releaseActiveGrab() {
@@ -2146,7 +2121,6 @@ function createWireLoader(seed: number, startMelt: number): WireLoader {
     melt: clamp(startMelt, 0, 1.0),
     time: 0,
     seedOffset: seed * 13.7,
-    heatSpots: [],
     pointerHeat: 0,
     pointerX: 0,
     pointerY: 0,
@@ -2823,7 +2797,7 @@ if (paused && !holdLoader) {
     meltState.pointerHeat = 1.0;
     if (iceSystem && fruitAssembly && waterDrops && liquidFilm) {
       liquidFilm.update(meltState, 0.033, simParams.speed);
-      iceSystem.update(meltState, simParams.bubbles);
+      iceSystem.update(meltState, simParams.bubbles, true);
       fruitAssembly.update(meltState, 0.033, liquidFilm.stickWetness, liquidFilm);
       waterDrops.update(meltState, iceSystem, liquidFilm, 0.033, simParams.speed);
     }

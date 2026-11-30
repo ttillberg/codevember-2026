@@ -7,6 +7,7 @@ import {
   ExactIceSurfaceInfo,
   FROST_CLEAR_MELT,
   getMeltBounds,
+  hasLocalHeat,
   iceContainmentDepth,
   MeltFieldState,
   POPSICLE,
@@ -3070,7 +3071,6 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     melt: 0,
     time: 0,
     seedOffset: seed * 13.7,
-    heatSpots: [],
     pointerHeat: 0,
     pointerX: 0,
     pointerY: 0,
@@ -3354,8 +3354,9 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       const iceHalfWBound = POPSICLE.halfWidthBottom + 0.24;
       const iceHalfDBound = POPSICLE.halfDepth + 0.24;
       // Skip rebuilding all 3,400 clinging grain matrices during Phase 1 frozen state when popsicle silhouette hasn't moved!
+      const hasHeat = hasLocalHeat(meltState);
       const clingShapeDirty =
-        meltState.melt !== lastClingMelt || meltState.heatSpots.length > 0 || meltState.melt > FROST_CLEAR_MELT;
+        meltState.melt !== lastClingMelt || hasHeat || meltState.melt > FROST_CLEAR_MELT;
       if (clingShapeDirty) lastClingMelt = meltState.melt;
       let anyUpdated = false;
 
@@ -3375,7 +3376,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
             placeClingingGrain(i, g, liveProfileFrame, meltState);
             anyUpdated = true;
           }
-          const localHeat = meltState.heatSpots.length > 0 ? sampleLocalHeat(g.px, g.py, meltState, g.pz) : 0;
+          const localHeat = hasHeat ? sampleLocalHeat(g.px, g.py, meltState, g.pz) : 0;
           const pdx = g.px - meltState.pointerX;
           const pdy = g.py - meltState.pointerY;
           const pdz = g.pz - (meltState.pointerZ ?? POPSICLE.halfDepth);

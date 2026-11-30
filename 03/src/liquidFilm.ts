@@ -598,27 +598,18 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     const subDt = Math.min(0.033, dt);
     const halfW = POPSICLE.halfWidthBottom * (1.0 - clamp(state.melt, 0, 1) * 0.45);
     const hasPointer = state.pointerHeat > 0.01;
-    const hasHeatSpots = state.heatSpots.length > 0;
+    const heatGrid = state.heatGrid;
+    const hasHeatSpots = heatGrid !== undefined && heatGrid.hasHeat;
     const activeMeltPhase = state.melt >= FROST_CLEAR_MELT;
 
     // Phase 1 & Phase 2 (frost clearing + post-frost wait): hold the liquid glaze film completely calm
     // and dry — ONLY clear freezer hoarfrost until Phase 3 melting actually begins!
     if (activeMeltPhase) {
-    // Cheap AABB over active heat spots so untouched rows/columns skip sampleLocalHeat in O(1)!
-    let heatMinX = 99;
-    let heatMaxX = -99;
-    let heatMinY = 99;
-    let heatMaxY = -99;
-    if (hasHeatSpots) {
-      for (let i = 0; i < state.heatSpots.length; i++) {
-        const s = state.heatSpots[i];
-        if (s.heat <= 0.0005) continue;
-        if (s.x - 0.92 < heatMinX) heatMinX = s.x - 0.92;
-        if (s.x + 0.92 > heatMaxX) heatMaxX = s.x + 0.92;
-        if (s.y - 1.95 < heatMinY) heatMinY = s.y - 1.95;
-        if (s.y + 0.90 > heatMaxY) heatMaxY = s.y + 0.90;
-      }
-    }
+    // Cheap O(1) AABB from monotonic local heat grid so untouched rows/columns skip sampleLocalHeat!
+    const heatMinX = hasHeatSpots && heatGrid ? heatGrid.minX : 99;
+    const heatMaxX = hasHeatSpots && heatGrid ? heatGrid.maxX : -99;
+    const heatMinY = hasHeatSpots && heatGrid ? heatGrid.minY : 99;
+    const heatMaxY = hasHeatSpots && heatGrid ? heatGrid.maxY : -99;
 
     // 1. Source term: pulsing viscous syrup surges along the upper dome & warmed shoulders/ridges
     //    Hold ambient syrup pooling back while frost is still clearing so frost disappears cleanly first!

@@ -7,6 +7,7 @@ import {
   evaluatePopsicleVertex,
   FROST_CLEAR_MELT,
   getMeltBounds,
+  hasLocalHeat,
   iceContainmentDepth,
   mapPopsicleVNorm,
   MeltFieldState,
@@ -1511,7 +1512,6 @@ function createInternalBubbles(seed: number): {
     melt: DEFAULT_INITIAL_MELT,
     time: 0,
     seedOffset: seed * 13.7,
-    heatSpots: [],
     pointerHeat: 0,
     pointerX: 0,
     pointerY: 0,
@@ -1678,6 +1678,7 @@ export function createPopsicleIceSystem(
   let lastMeshTime = -999;
   let lastMeshSeed = -999;
   let lastMeshPool = -999;
+  let lastHeatVersion = -1;
   let lastPull0 = -999;
   let lastPull1 = -999;
   let lastPull2 = -999;
@@ -1717,9 +1718,11 @@ export function createPopsicleIceSystem(
     // Smart dirty-skip: cap mesh rebuild cadence on mobile (~30Hz) & desktop (~55Hz), and skip pure-time
     // vertex rebuilds during Phase 1 frozen state (melt <= FROST_CLEAR_MELT with no active heat spots)!
     const meshDt = Math.abs(state.time - lastMeshTime);
-    const activeShapeMotion = state.melt > FROST_CLEAR_MELT || state.heatSpots.length > 0;
+    const curHeatVersion = state.heatGrid ? state.heatGrid.version : 0;
+    const activeShapeMotion = state.melt > FROST_CLEAR_MELT || hasLocalHeat(state);
     const dynamicDirty =
       Math.abs(state.melt - lastMeshMelt) > 0.00025 ||
+      curHeatVersion !== lastHeatVersion ||
       Math.abs(curBottomPool - lastMeshPool) > 0.005 ||
       Math.abs(curPull0 - lastPull0) > 0.004 ||
       Math.abs(curPull1 - lastPull1) > 0.004 ||
@@ -1734,6 +1737,7 @@ export function createPopsicleIceSystem(
       lastMeshTime = state.time;
       lastMeshSeed = state.seedOffset;
       lastMeshPool = curBottomPool;
+      lastHeatVersion = curHeatVersion;
       lastPull0 = curPull0;
       lastPull1 = curPull1;
       lastPull2 = curPull2;
