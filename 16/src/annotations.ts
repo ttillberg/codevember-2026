@@ -66,9 +66,15 @@ function codeOf(id: string) {
   return String(100 + ((h >>> 0) % 899));
 }
 
+const LABEL_W = 280;
+const LABEL_H = 38;
+const LABEL_PAD = 6;
+
 export class Annotations {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private labelCanvas: HTMLCanvasElement;
+  private labelCtx: CanvasRenderingContext2D;
   private tracks = new Map<string, Track>();
   private proj = new THREE.Vector3();
   private camDir = new THREE.Vector3();
@@ -85,6 +91,8 @@ export class Annotations {
     this.canvas.setAttribute('aria-hidden', 'true');
     document.body.append(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
+    this.labelCanvas = document.createElement('canvas');
+    this.labelCtx = this.labelCanvas.getContext('2d')!;
     this.enabled = startOn;
     this.resize();
     addEventListener('resize', () => this.resize());
@@ -108,6 +116,8 @@ export class Annotations {
     this.h = innerHeight;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    this.labelCanvas.width = Math.round(LABEL_W * this.dpr);
+    this.labelCanvas.height = Math.round(LABEL_H * this.dpr);
   }
 
   update(dt: number, camera: THREE.PerspectiveCamera) {
@@ -326,16 +336,20 @@ export class Annotations {
       ctx.fillRect(tr.sx - 1, tr.sy - 1, 2, 2);
     }
 
-    // 3. Featured corner-bracket reticles, tiny crimson '+' ticks, and uppercase tech/botanical labels
-    ctx.textBaseline = 'alphabetic';
+    // 3. Featured corner-bracket reticles, tiny crimson '+' ticks, and subpixel-antialiased tech/botanical labels
+    const lctx = this.labelCtx;
+    (lctx as CanvasRenderingContext2D & { textRendering?: string }).textRendering = 'geometricPrecision';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     for (const tr of active) {
       if (!tr.featured) continue;
       const a = tr.alpha * this.masterAlpha;
       const s = Math.max(36, tr.box);
       const h = s * 0.5;
       const arm = Math.min(11, Math.max(6, s * 0.2));
-      const x0 = Math.round(tr.sx - h) + 0.5, y0 = Math.round(tr.sy - h) + 0.5;
-      const x1 = Math.round(tr.sx + h) - 0.5, y1 = Math.round(tr.sy + h) - 0.5;
+      // Keep exact floating-point coordinates (no Math.round snapping) so brackets & text glide smoothly
+      const x0 = tr.sx - h, y0 = tr.sy - h;
+      const x1 = tr.sx + h, y1 = tr.sy + h;
 
       // Skip software shadowBlur on phones (notoriously slow on mobile 2D canvas); use fast 1px dark offset instead
       if (!coarse) {
@@ -362,24 +376,33 @@ export class Annotations {
       ctx.moveTo(tr.sx, tr.sy - 3.5); ctx.lineTo(tr.sx, tr.sy + 3.5);
       ctx.stroke();
 
-      // Crisp uppercase specimen label + normalized X/Y coordinates & Latin binomial
-      const tx = x0;
-      const ty = y0 - 8;
+      // Render label at fixed integer origin into an offscreen buffer, then drawImage at fractional (x0, y0)
+      // so GPU bilinear filtering animates the glyphs smoothly without OS pixel-grid baseline jumping.
       const line1 = `${tr.name.toUpperCase()}-${tr.code}`;
       const line2 = `X${tr.nx.toFixed(3)} Y${tr.ny.toFixed(3)}  ${tr.latin.toUpperCase()}`;
+      lctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      lctx.clearRect(0, 0, LABEL_W, LABEL_H);
+      lctx.textBaseline = 'alphabetic';
       if (!coarse) {
-        ctx.shadowColor = `rgba(10, 8, 5, ${(0.85 * a).toFixed(3)})`;
-        ctx.shadowBlur = 5;
+        lctx.shadowColor = 'rgba(10, 8, 5, 0.85)';
+        lctx.shadowBlur = 5;
+      } else {
+        lctx.shadowBlur = 0;
       }
-      ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-      if (coarse) { ctx.fillStyle = `rgba(10, 8, 5, ${(0.75 * a).toFixed(3)})`; ctx.fillText(line1, tx + 1, ty - 10); }
-      ctx.fillStyle = `rgba(244, 244, 242, ${(0.96 * a).toFixed(3)})`;
-      ctx.fillText(line1, tx, ty - 11);
+      lctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      if (coarse) { lctx.fillStyle = 'rgba(10, 8, 5, 0.75)'; lctx.fillText(line1, LABEL_PAD + 1, LABEL_PAD + 12); }
+      lctx.fillStyle = 'rgba(244, 244, 242, 0.96)';
+      lctx.fillText(line1, LABEL_PAD, LABEL_PAD + 11);
 
-      ctx.font = '400 9px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-      if (coarse) { ctx.fillStyle = `rgba(10, 8, 5, ${(0.7 * a).toFixed(3)})`; ctx.fillText(line2, tx + 1, ty + 1); }
-      ctx.fillStyle = `rgba(244, 244, 242, ${(0.68 * a).toFixed(3)})`;
-      ctx.fillText(line2, tx, ty);
+      lctx.font = '400 9px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      if (coarse) { lctx.fillStyle = 'rgba(10, 8, 5, 0.7)'; lctx.fillText(line2, LABEL_PAD + 1, LABEL_PAD + 23); }
+      lctx.fillStyle = 'rgba(244, 244, 242, 0.68)';
+      lctx.fillText(line2, LABEL_PAD, LABEL_PAD + 22);
+
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.drawImage(this.labelCanvas, x0 - LABEL_PAD, y0 - 8 - (LABEL_PAD + 22), LABEL_W, LABEL_H);
+      ctx.restore();
     }
 
     ctx.restore();

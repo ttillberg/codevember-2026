@@ -16,7 +16,8 @@ import { buildFronds } from './fronds';
 import { Props } from './props';
 import { buildPreviewBoulder } from './boulders';
 import { buildRock, deadAt, pillowAt, domeAt } from './rock';
-import { squirrelGeometry, makeSquirrelMesh, evalBones, type AnimMode } from './squirrels';
+import { squirrelGeometry, makeSquirrelMesh, evalBones, boundSpeedSurge, boundElevation, type AnimMode } from './squirrels';
+import { evalClimbMorphs, CLIMB_STRIDE, type ClimbMorphAtlas, type ClimbEvalOut } from './squirrelClimb';
 import { buildPreviewAnts } from './ants';
 import { dressSurface, SPECIES as MOSS_SPECIES, type WorldHooks } from './world';
 import { makeDewMaterial, buildDew } from './dew';
@@ -719,33 +720,89 @@ function buildSculptedRockSpecimen(ctx: BuildContext): BuiltSpecimen {
   };
 }
 
-/** Build the Eurasian Red Squirrel with live animated poses & spore-dusted toggle. */
+/** Build a seamless procedural furrowed spruce-bark CanvasTexture for synchronized climbing inspection. */
+function makeBarkPreviewTexture(): THREE.CanvasTexture {
+  const w = 256, h = 256;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#4c3a2b';
+  g.fillRect(0, 0, w, h);
+  const r = mulberry32(9137);
+  // Vertical furrowed bark plates & ridges (seamless wrap in X and Y)
+  for (let i = 0; i < 240; i++) {
+    const x = r() * w, y = r() * h;
+    const rw = 4 + r() * 14, rh = 22 + r() * 68;
+    const tone = r();
+    g.fillStyle = tone < 0.35 ? 'rgba(32, 23, 16, 0.55)' : tone < 0.72 ? 'rgba(96, 74, 54, 0.42)' : 'rgba(128, 102, 74, 0.32)';
+    for (const oy of [-h, 0, h]) {
+      for (const ox of [-w, 0, w]) {
+        if (x + ox + rw < 0 || x + ox > w || y + oy + rh < 0 || y + oy > h) continue;
+        g.fillRect(x + ox, y + oy, rw, rh);
+      }
+    }
+  }
+  // Horizontal bark crevices & subtle lichen flecks so vertical bark travel & paw lock read unmistakably
+  for (let i = 0; i < 95; i++) {
+    const x = r() * w, y = r() * h;
+    const lw = 8 + r() * 24, lh = 1.5 + r() * 2.5;
+    g.fillStyle = r() < 0.35 ? 'rgba(154, 166, 134, 0.34)' : 'rgba(24, 17, 12, 0.55)';
+    g.fillRect(x, y, lw, lh);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(2, 2); // 1 full V repeat = BARK_TILE_H metres vertically
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Build the Eurasian Red Squirrel with live animated poses, morph-target climb & spore-dusted toggle. */
 function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
   const root = new THREE.Group();
   const geo = squirrelGeometry();
-  const { mesh, mat, bones } = makeSquirrelMesh(geo, ctx.share, ctx.seed * 0.37 + 2.1);
+  const { mesh, mat, bones, morphW } = makeSquirrelMesh(geo, ctx.share, ctx.seed * 0.37 + 2.1);
   root.add(mesh);
 
-  // Subtle vertical bark cylinder shown in Climb / Perch mode so trunk clinging reads clearly
-  const postGeo = new THREE.CylinderGeometry(0.11, 0.12, 0.9, 24);
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x2f2419, roughness: 0.95 });
+  // Textured vertical spruce-bark trunk shown in Climb / Perch mode (scrolls 1:1 with climb stride!)
+  const POST_R = 0.115;
+  const POST_H = 1.0;
+  const BARK_TILE_H = POST_H / 2; // matches barkTex.repeat.y = 2
+  const barkTex = makeBarkPreviewTexture();
+  const postGeo = new THREE.CylinderGeometry(POST_R, POST_R * 1.04, POST_H, 32, 1, false);
+  const postMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.94, metalness: 0.02 });
   const post = new THREE.Mesh(postGeo, postMat);
-  post.position.set(0, 0.24, -0.118);
+  post.position.set(0, 0.24, -POST_R - 0.002);
   post.visible = false;
   root.add(post);
 
   // Fill light only for the bark post standard material (squirrel itself uses custom mossLighting)
-  const postLight = new THREE.DirectionalLight(0xffe6c2, 1.4);
-  postLight.position.set(1, 2, 1);
-  const postAmb = new THREE.AmbientLight(0x6e7688, 0.7);
+  const postLight = new THREE.DirectionalLight(0xffe6c2, 1.9);
+  postLight.position.set(1, 2, 2);
+  const postAmb = new THREE.AmbientLight(0x8c96a8, 1.15);
   root.add(postLight, postAmb);
 
+  // Subtle ground track ring shown when Half-Bound Gallop runs in a circle so stride & speed read clearly
+  const CIRCLE_R = 0.54;
+  const trackGeo = new THREE.RingGeometry(CIRCLE_R - 0.004, CIRCLE_R + 0.004, 72);
+  trackGeo.rotateX(-Math.PI * 0.5);
+  const trackMat = new THREE.MeshBasicMaterial({ color: 0xe8dcc2, transparent: true, opacity: 0.22, depthWrite: false });
+  const track = new THREE.Mesh(trackGeo, trackMat);
+  track.position.y = 0.003;
+  track.visible = false;
+  root.add(track);
+
   let mode: AnimMode = (ctx.params.pose as AnimMode) || 'sit';
+  let runCircle = Boolean(ctx.params.circle ?? true);
   let sporedOn = Boolean(ctx.params.spored ?? false);
   let spored = sporedOn ? 1 : 0;
   let sporeGrow = sporedOn ? 1 : 0;
   let hop = 0;
+  let climbCycle = 0;
+  let circleAngle = 0;
   let headYaw = 0, headTarget = 0, headPitch = 0, headPitchTarget = 0, headTimer = 0.5;
+  const climbOut: ClimbEvalOut = { weights: morphW, strideU: 0, velNorm: 1, accelNorm: 0 };
   const rand = mulberry32(ctx.seed + 71);
 
   const applyPoseMeta = () => {
@@ -753,12 +810,14 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
     post.visible = onTrunk;
     postLight.visible = onTrunk;
     postAmb.visible = onTrunk;
+    track.visible = mode === 'bound' && runCircle;
   };
   applyPoseMeta();
 
   const updatePose = (dt: number, simTime: number) => {
-    if (mode === 'bound') hop += dt * 13.5;
-    else if (mode === 'climb') hop += dt * 15;
+    const strideVar = 1 + 0.06 * Math.sin(simTime * 0.8 + ctx.seed);
+    if (mode === 'bound') hop += dt * 16.5 * strideVar; // ~0.38s/bound (~2.6 Hz): crisp, readable 6-phase wave!
+    else if (mode === 'climb') climbCycle += (dt / 0.52) * strideVar; // ~0.52s per vertical morph-target bound!
 
     if (sporedOn) {
       spored = Math.min(1, spored + dt * 3.5);
@@ -788,30 +847,57 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
     headYaw += (headTarget - headYaw) * hEase;
     headPitch += (headPitchTarget - headPitch) * hEase;
 
-    evalBones(bones, {
-      mode,
-      phase: hop,
-      time: simTime,
-      headYaw,
-      headPitch,
-      headRoll: headYaw * 0.2,
-      tailFlick: mode === 'alert' ? 1.1 : mode === 'perch' ? 0.7 : 0.35,
-      spored,
-      seed: ctx.seed * 0.37 + 2.1,
-    });
-
     if (mode === 'climb') {
-      mesh.position.set(0, 0.16, 0);
-      mesh.rotation.set(-Math.PI * 0.5, 0, 0);
-    } else if (mode === 'perch') {
-      mesh.position.set(0, 0.18, 0);
-      mesh.rotation.set(Math.PI * 0.5, 0, 0);
-    } else if (mode === 'bound') {
-      mesh.position.set(0, Math.max(0, Math.sin(hop - 0.35)) * 0.045, 0);
-      mesh.rotation.set(0, 0, 0);
+      // Pure morph-target vertical climbing (zero skeletal bone matrices!)
+      evalClimbMorphs(climbOut, climbCycle, ctx.seed);
+      mat.uniforms.uMorphMix.value = 1.0;
+      mat.uniforms.uTrunkR.value = POST_R;
+      mat.uniforms.uClimbAccel.value = climbOut.accelNorm;
+      // Scroll bark texture downward at exact 1:1 synchronized root climb velocity so gripping paws stay glued to bark!
+      const dy = (CLIMB_STRIDE / 0.52) * climbOut.velNorm * strideVar * dt;
+      barkTex.offset.y = (barkTex.offset.y + dy / BARK_TILE_H) % 1;
+      // Subtle root spring bounce inside the camera frame while bark scrolls past
+      const bobY = (climbOut.velNorm - 1.0) * 0.007;
+      mesh.position.set(0, 0.20 + bobY, 0.004);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.set(-Math.PI * 0.5, Math.PI, 0);
     } else {
-      mesh.position.set(0, 0, 0);
-      mesh.rotation.set(0, 0, 0);
+      mat.uniforms.uMorphMix.value = 0.0;
+      mat.uniforms.uTrunkR.value = 0.0;
+      mat.uniforms.uClimbAccel.value = 0.0;
+      evalBones(bones, {
+        mode,
+        phase: hop,
+        time: simTime,
+        headYaw: mode === 'bound' && runCircle ? -0.18 : headYaw,
+        headPitch,
+        headRoll: headYaw * 0.2,
+        tailFlick: mode === 'alert' ? 1.1 : mode === 'perch' ? 0.7 : 0.35,
+        spored,
+        seed: ctx.seed * 0.37 + 2.1,
+      });
+
+      if (mode === 'perch') {
+        mesh.position.set(0, 0.22, 0.008);
+        mesh.rotation.order = 'YXZ';
+        mesh.rotation.set(Math.PI * 0.5, 0, 0);
+      } else if (mode === 'bound') {
+        const surge = boundSpeedSurge(hop);
+        const lift = Math.max(0, boundElevation(hop) - 0.20) * 0.032;
+        if (runCircle) {
+          const speed = 1.65 * surge;
+          circleAngle += (speed / CIRCLE_R) * dt;
+          mesh.position.set(Math.cos(circleAngle) * CIRCLE_R, lift, Math.sin(circleAngle) * CIRCLE_R);
+          mesh.rotation.order = 'YXZ';
+          mesh.rotation.set(0, -circleAngle, 0.14);
+        } else {
+          mesh.position.set(0, lift, 0);
+          mesh.rotation.set(0, 0, 0);
+        }
+      } else {
+        mesh.position.set(0, 0, 0);
+        mesh.rotation.set(0, 0, 0);
+      }
     }
     mat.uniforms.uSpored.value = spored;
     mat.uniforms.uGrow.value = sporeGrow;
@@ -823,9 +909,13 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
 
   return {
     root,
-    bounds: new THREE.Box3(new THREE.Vector3(-0.14, 0, -0.22), new THREE.Vector3(0.14, 0.28, 0.16)),
+    bounds: new THREE.Box3(
+      new THREE.Vector3(mode === 'bound' && runCircle ? -0.62 : -0.18, 0, mode === 'bound' && runCircle ? -0.62 : -0.24),
+      new THREE.Vector3(mode === 'bound' && runCircle ? 0.62 : 0.18, 0.34, mode === 'bound' && runCircle ? 0.62 : 0.20),
+    ),
     onParamChange(p) {
       mode = (p.pose as AnimMode) || 'sit';
+      runCircle = Boolean(p.circle ?? true);
       const nextSpore = Boolean(p.spored ?? false);
       if (nextSpore && !sporedOn) { spored = 1; sporeGrow = 0.08; }
       sporedOn = nextSpore;
@@ -837,16 +927,21 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
     },
     forShadow(on) {
       mesh.count = on ? 1 : 24;
+      track.visible = !on && mode === 'bound' && runCircle;
     },
     hidePlinth() {
       return mode === 'climb' || mode === 'perch';
     },
     dispose() {
+      (geo.userData.climbAtlas as ClimbMorphAtlas | undefined)?.texture.dispose();
       geo.dispose();
       mat.dispose();
       mesh.dispose();
       postGeo.dispose();
       postMat.dispose();
+      barkTex.dispose();
+      trackGeo.dispose();
+      trackMat.dispose();
     },
   };
 }
@@ -1309,6 +1404,7 @@ const animalAssets: AssetDefinition[] = [
           { value: 'perch', label: 'Head-Down Perch' },
         ],
       },
+      { kind: 'toggle', key: 'circle', label: 'Run in Circle', default: true },
       { kind: 'toggle', key: 'spored', label: 'Spore-Dusted', default: false },
     ],
     build: buildSquirrelSpecimen,

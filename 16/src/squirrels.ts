@@ -7,6 +7,7 @@ import { mossLighting } from './shaders';
 import { groundHeight, mossAt, puddleAt } from './world';
 import { trunkFoot, trunkRadius, type Trunk } from './trees';
 import { COARSE } from './perf';
+import { buildClimbMorphAtlas, evalClimbMorphs, MORPH_COUNT, CLIMB_STRIDE, type ClimbMorphAtlas, type ClimbEvalOut } from './squirrelClimb';
 
 const coarse = COARSE;
 const COUNT = coarse ? 1 : 3;
@@ -52,6 +53,7 @@ interface PoseParams {
   tailFlick: number;
   spored: number;
   seed: number;
+  blend?: { rot: THREE.Euler[]; off: THREE.Vector3[]; alpha: number };
 }
 
 // Reusable scratch objects for zero-allocation bone evaluation
@@ -63,6 +65,47 @@ const _off = Array.from({ length: BONE_COUNT }, () => new THREE.Vector3());
 const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _s1 = new THREE.Vector3(1, 1, 1);
+
+// Cyclic Catmull-Rom spline over N uniform frame samples: C1 continuous, hits exact peaks with zero flat-slope stops.
+function catmullCycle(u: number, v: readonly number[]): number {
+  const n = v.length;
+  const f = (((u % 1) + 1) % 1) * n;
+  const i = Math.floor(f);
+  const t = f - i;
+  const p0 = v[(i - 1 + n) % n];
+  const p1 = v[i % n];
+  const p2 = v[(i + 1) % n];
+  const p3 = v[(i + 2) % n];
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * (
+    (2 * p1) +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
+// 6-phase bounding locomotion curves sampled across 20 frames (indices 0..9 = frames 0, 2, 4, 6, 8, 10, 12, 14, 16, 18):
+//   01 Compression (f0-3) -> 02 Propulsion (f3-6) -> 03 Airborne extension (f6-9) ->
+//   04 Front paw landing (f9-12) -> 05 Hind leg recovery (f12-16) -> 06 Hind paw landing (f16-20)
+const B_ELEV    = [0.20, 0.15, 0.45, 0.85, 1.00, 0.60, 0.30, 0.40, 0.35, 0.25];
+const B_EXT     = [0.10, 0.20, 0.65, 1.00, 0.95, 0.75, 0.45, 0.20, 0.05, 0.05];
+const B_TAIL_EL = [0.80, 0.90, 0.75, 0.45, 0.25, 0.40, 0.60, 0.85, 0.95, 0.85];
+const B_PELV_RX = [-0.24, -0.30, -0.36, -0.14, 0.10, 0.28, 0.26, 0.08, -0.10, -0.20];
+const B_ARM_RX  = [-0.24, -0.45, -0.74, -0.82, -0.62, -0.20, 0.36, 0.48, 0.16, -0.08];
+const B_THGH_RX = [-0.68, -0.58, 0.42, 0.98, 0.92, 0.40, -0.25, -0.72, -0.82, -0.76];
+const B_FT_RX   = [0.68, 0.62, 0.24, 0.12, 0.16, 0.34, 0.56, 0.72, 0.78, 0.74];
+const B_SPEED   = [0.22, 0.20, 1.15, 1.75, 1.70, 1.25, 0.72, 0.68, 0.45, 0.28];
+
+/** Normalized forward-speed multiplier [~0.2..1.75] for a bounding cycle phase (rad), syncing ground contact to stride. */
+export function boundSpeedSurge(phase: number): number {
+  return Math.max(0.15, catmullCycle(phase / (Math.PI * 2), B_SPEED));
+}
+
+/** Normalized body elevation [0..1] for a bounding cycle phase (rad). */
+export function boundElevation(phase: number): number {
+  return THREE.MathUtils.clamp(catmullCycle(phase / (Math.PI * 2), B_ELEV), 0, 1.1);
+}
 
 /** Evaluate all 14 hierarchical skinning matrices for the requested wildlife pose/animation. */
 function evalBones(out: THREE.Matrix4[], p: PoseParams) {
@@ -80,72 +123,120 @@ function evalBones(out: THREE.Matrix4[], p: PoseParams) {
     return Math.sign(w) * Math.pow(Math.abs(w), 1.8) * (0.06 + 0.34 * tailFlick);
   };
 
-  if (mode === 'sit' || mode === 'alert') {
-    const al = mode === 'alert' ? 1 : 0;
-    // Cozy curved squirrel sitting C-arch (haunches settled low, rounded back, head tucked comfortably over paws)
-    const sitTilt = -0.58 - al * 0.10;
-    _off[B_PELVIS].set(0, -0.014 + al * 0.006, 0);
-    _rot[B_PELVIS].set(sitTilt, 0, shiver * 0.4);
-    _rot[B_SPINE].set(0.18 + breath - al * 0.06, 0, shiver);
-    _rot[B_CHEST].set(0.24 - al * 0.04 - breath * 0.5, 0, -shiver * 0.7);
-    _rot[B_NECK].set(0.12 + al * 0.08 + headPitch * 0.35, headYaw * 0.38, headRoll * 0.3);
-    _rot[B_HEAD].set(0.06 + headPitch * 0.65, headYaw * 0.62, headRoll * 0.7 + shiver * 0.6);
+  if (mode === 'sit') {
+    // Low 4-legged crouched forage / sniff (reference: horizontal hunched back, paws on moss, low wavy trailing tail)
+    const sniff = THREE.MathUtils.clamp((headPitch - 0.12) / 0.4, 0, 1);
+    const dig = sniff * Math.sin(t * 14.0 + seed) * 0.08;
+    const sitTilt = -0.14 + sniff * 0.12;
+    _off[B_PELVIS].set(0, -0.012 - sniff * 0.006, 0);
+    _rot[B_PELVIS].set(sitTilt, 0, shiver * 0.35);
+    _rot[B_SPINE].set(0.24 + sniff * 0.12 + breath, 0, shiver * 0.8);
+    _rot[B_CHEST].set(0.18 + sniff * 0.10 - breath * 0.5, 0, -shiver * 0.6);
+    _rot[B_NECK].set(-0.16 + headPitch * 0.42 + dig * 0.4, headYaw * 0.38, headRoll * 0.3);
+    _rot[B_HEAD].set(-0.12 + headPitch * 0.62 + dig * 0.6, headYaw * 0.62, headRoll * 0.7 + shiver * 0.6);
 
-    // Hind legs tucked naturally beneath the rounded haunches with feet planted flat on y = 0
-    _rot[B_THIGH_L].set(-sitTilt - 0.04, -0.10, 0.08);
-    _rot[B_THIGH_R].set(-sitTilt - 0.04, 0.10, -0.08);
-    _rot[B_FOOT_L].set(0.04, -0.08, -0.06);
-    _rot[B_FOOT_R].set(0.04, 0.08, 0.06);
+    // Hind legs tucked low beneath haunches, feet flat on the moss
+    _rot[B_THIGH_L].set(-sitTilt + 0.04, -0.10, 0.08);
+    _rot[B_THIGH_R].set(-sitTilt + 0.04, 0.10, -0.08);
+    _rot[B_FOOT_L].set(0.06, -0.08, -0.06);
+    _rot[B_FOOT_R].set(0.06, 0.08, 0.06);
 
-    // Forepaws tucked naturally near the chest/chin; cute rapid nibbling fidgets when foraging
-    const nibCycle = Math.max(0, Math.sin(t * 0.85 + seed * 1.7) - 0.15) * (1 - al);
-    const nibL = Math.sin(t * 16 + seed) * 0.10 * nibCycle;
-    const nibR = Math.sin(t * 16 + seed + 1.4) * 0.10 * nibCycle;
-    _rot[B_ARM_L].set(-0.32 - al * 0.16 + nibL, -0.22, -0.10);
-    _rot[B_ARM_R].set(-0.32 - al * 0.16 + nibR, 0.22, 0.10);
+    // Forearms planted forward-down on the moss (quick micro-digging paw patters when sniffing nose-down)
+    const pawL = Math.sin(t * 18 + seed) * 0.12 * sniff;
+    const pawR = Math.sin(t * 18 + seed + 1.8) * 0.12 * sniff;
+    _rot[B_ARM_L].set(0.18 - sniff * 0.14 + pawL, -0.14, -0.06);
+    _rot[B_ARM_R].set(0.18 - sniff * 0.14 + pawR, 0.14, 0.06);
 
-    // Tail rises gracefully behind the curved back with crisp alert flicks
+    // Tail flows LOW & backward in a soft wavy horizontal plume (accounting for the curved rest geometry)
+    const f0 = flickWave(0), f1 = flickWave(0.65), f2 = flickWave(1.3);
+    const lift = tailFlick * 0.32;
+    const sway = Math.sin(t * 2.8 + seed) * (0.05 + 0.12 * tailFlick);
+    _rot[B_TAIL0].set(-0.62 + lift + f0 * 0.55, sway, 0);
+    _rot[B_TAIL1].set(-0.86 + lift * 0.45 + f1 * 0.68, sway * 0.85, 0);
+    _rot[B_TAIL2].set(-0.62 + lift * 0.25 + f2 * 0.80, sway * 0.65, 0);
+  } else if (mode === 'alert') {
+    // Bolt-upright sentinel stand on hind legs (reference: ~70 deg vertical torso, paws tucked at chest, tail flat on ground behind!)
+    const upTilt = -1.04;
+    _off[B_PELVIS].set(0, 0.008, -0.006);
+    _rot[B_PELVIS].set(upTilt, 0, shiver * 0.35);
+    _rot[B_SPINE].set(-0.14 + breath * 0.7, 0, shiver * 0.6);
+    _rot[B_CHEST].set(-0.06 - breath * 0.4, 0, -shiver * 0.5);
+    // Neck & head counter-pitch forward so eyes stay crisp and level scanning horizontally
+    _rot[B_NECK].set(0.56 + headPitch * 0.35, headYaw * 0.42, headRoll * 0.25);
+    _rot[B_HEAD].set(0.64 + headPitch * 0.65, headYaw * 0.58, headRoll * 0.55 + shiver * 0.5);
+
+    // Hind legs planted firmly flat on moss supporting upright torso
+    _rot[B_THIGH_L].set(-upTilt - 0.05, -0.10, 0.08);
+    _rot[B_THIGH_R].set(-upTilt - 0.05, 0.10, -0.08);
+    _rot[B_FOOT_L].set(0.05, -0.08, -0.06);
+    _rot[B_FOOT_R].set(0.05, 0.08, 0.06);
+
+    // Forearms tucked neatly against the pale belly/chest with dangling paws
+    const fidget = Math.sin(t * 9 + seed) * 0.04;
+    _rot[B_ARM_L].set(0.46 + fidget, -0.26, -0.14);
+    _rot[B_ARM_R].set(0.46 - fidget, 0.26, 0.14);
+
+    // Tail rests LOW & FLAT along the ground behind the rump as a counterbalance (with brisk tip flicks)
     const f0 = flickWave(0), f1 = flickWave(0.7), f2 = flickWave(1.4);
-    const sway = Math.sin(t * 3.2 + seed) * (0.04 + 0.12 * tailFlick);
-    _rot[B_TAIL0].set(-sitTilt * 0.82 + f0 * 0.55, sway, 0);
-    _rot[B_TAIL1].set(0.10 + f1 * 0.75, sway * 0.8, 0);
-    _rot[B_TAIL2].set(0.14 + f2 * 0.95, sway * 0.6, 0);
+    const sway = Math.sin(t * 3.0 + seed) * (0.04 + 0.10 * tailFlick);
+    _rot[B_TAIL0].set(0.24 + f0 * 0.30, sway, 0);
+    _rot[B_TAIL1].set(-0.92 + f1 * 0.45, sway * 0.8, 0);
+    _rot[B_TAIL2].set(-0.68 + f2 * 0.70, sway * 0.6, 0);
   } else if (mode === 'bound') {
-    // True 4-phase squirrel half-bound gallop:
-    // ext = +1 -> stretched airborne extension; ext = -1 -> tightly coiled C-curve gather
-    const ext = Math.sin(ph);
-    const vel = Math.cos(ph);
-    const air = Math.max(0, Math.sin(ph - 0.35));
+    // 6-phase hind-leg-driven bounding locomotion driven by C1 Catmull-Rom curves:
+    //   Compression (f0-3) -> Propulsion (f3-6) -> Airborne extension (f6-9) ->
+    //   Front landing (f9-12) -> Arched hind recovery (f12-16) -> Hind landing (f16-20)
+    const u = ((ph / (Math.PI * 2)) % 1 + 1) % 1;
+    const elev = THREE.MathUtils.clamp(catmullCycle(u, B_ELEV), 0, 1.1);
+    const ext  = THREE.MathUtils.clamp(catmullCycle(u, B_EXT), 0, 1.05);
+    const comp = 1 - ext; // 1 = compressed arched spring, 0 = fully elongated airborne
 
-    // Horizontal running posture: pelvis drops low in gather, springs up in airborne stretch
-    _off[B_PELVIS].set(0, -0.008 + air * 0.050, ext * 0.012);
-    _rot[B_PELVIS].set(0.06 - vel * 0.20 - ext * 0.14, 0, shiver * 0.3);
-    // Spine arches tightly when coiled (ext = -1) and flattens completely straight when airborne (ext = +1)
-    _rot[B_SPINE].set(0.14 - ext * 0.34, 0, shiver * 0.5);
-    _rot[B_CHEST].set(0.10 - ext * 0.18, 0, 0);
-    // Neck + head counter-stabilize so the eyes stay locked level straight ahead!
-    _rot[B_NECK].set(-0.14 + ext * 0.28 + vel * 0.10, headYaw * 0.3, 0);
-    _rot[B_HEAD].set(-0.14 + ext * 0.24 + vel * 0.08, headYaw * 0.5, 0);
+    // Pelvis vertical displacement + forward tuck on compression / slight rear anchor on launch
+    const pelvisRx = catmullCycle(u, B_PELV_RX);
+    const spineRx  = -0.22 * ext + 0.48 * comp + breath * 0.5;
+    // Chest dips slightly on front-paw impact (f9-12) while unfolding flat in airborne extension
+    const impactDip = Math.exp(-Math.pow((u - 0.56) / 0.11, 2)) * 0.18;
+    const chestRx  = -0.14 * ext + 0.20 * comp + impactDip - breath * 0.3;
 
-    // Hind legs: +rx kicks backward on push-off, -rx tucks forward beneath belly on gather!
-    // Foot ALWAYS counter-pitches positively (+rx) so toes never stab upward into the belly!
-    const hL = Math.sin(ph - 0.20);
-    const hR = Math.sin(ph - 0.42);
-    _rot[B_THIGH_L].set(0.12 + hL * 0.82, -0.06, 0.06);
-    _rot[B_THIGH_R].set(0.12 + hR * 0.82, 0.06, -0.06);
-    _rot[B_FOOT_L].set(0.42 - Math.min(0, hL) * 0.55 + Math.max(0, hL) * 0.50, 0, 0);
-    _rot[B_FOOT_R].set(0.42 - Math.min(0, hR) * 0.55 + Math.max(0, hR) * 0.50, 0, 0);
+    // Pronounced longitudinal body elongation in flight vs tight abdominal compression on gather!
+    const stretchZ = (ext - 0.35) * 0.024;
+    const latSway = Math.sin(ph) * 0.055;
+    _off[B_PELVIS].set(0, -0.016 + elev * 0.054, -stretchZ * 0.65);
+    _off[B_SPINE].set(0, 0.006 * comp, stretchZ * 0.72);
+    _off[B_CHEST].set(0, 0.004 * comp, stretchZ * 0.72);
+    _off[B_NECK].set(0, 0, stretchZ * 0.25);
 
-    // Forelimbs: -rx reaches far forward ahead of shoulders to catch landing, +rx sweeps back beneath chest
-    const aL = Math.sin(ph + 0.65);
-    const aR = Math.sin(ph + 0.38);
-    _rot[B_ARM_L].set(0.18 - aL * 0.68, -0.08, 0.08);
-    _rot[B_ARM_R].set(0.18 - aR * 0.68, 0.08, -0.08);
+    _rot[B_PELVIS].set(pelvisRx, -latSway * 0.7, shiver * 0.25);
+    _rot[B_SPINE].set(spineRx, latSway, shiver * 0.35);
+    _rot[B_CHEST].set(chestRx, -latSway * 0.5, 0);
 
-    // Tail streams horizontally behind as an aerodynamic rudder with a fluid travelling wave!
-    _rot[B_TAIL0].set(-0.76 + Math.sin(ph - 0.7) * 0.18, Math.sin(ph * 0.5) * 0.08, 0);
-    _rot[B_TAIL1].set(-0.24 + Math.sin(ph - 1.4) * 0.22, Math.sin(ph * 0.5 - 0.6) * 0.10, 0);
-    _rot[B_TAIL2].set(-0.04 + Math.sin(ph - 2.1) * 0.26, Math.sin(ph * 0.5 - 1.2) * 0.12, 0);
+    // Head stabilization: counteracts ~82% of the spine's vertical pitch so gaze stays locked ahead
+    const torsoRx = pelvisRx + spineRx + chestRx;
+    _rot[B_NECK].set(-torsoRx * 0.40 - 0.05, headYaw * 0.35, 0);
+    _rot[B_HEAD].set(-torsoRx * 0.44 - 0.04, headYaw * 0.55, 0);
+
+    // Front paws: staggered contact (~4.5% cycle lead), reaching far forward in flight and absorbing landing
+    const uArmL = u;
+    const uArmR = (u + 0.048) % 1;
+    _rot[B_ARM_L].set(catmullCycle(uArmL, B_ARM_RX), -0.06, 0.06);
+    _rot[B_ARM_R].set(catmullCycle(uArmR, B_ARM_RX), 0.06, -0.06);
+
+    // Hind legs: explosive synchronous push-off (slight 3% lead), swinging forward under the arched spine
+    const uLegL = u;
+    const uLegR = (u + 0.032) % 1;
+    _rot[B_THIGH_L].set(catmullCycle(uLegL, B_THGH_RX), -0.06, 0.06);
+    _rot[B_THIGH_R].set(catmullCycle(uLegR, B_THGH_RX), 0.06, -0.06);
+    _rot[B_FOOT_L].set(catmullCycle(uLegL, B_FT_RX), 0, 0);
+    _rot[B_FOOT_R].set(catmullCycle(uLegR, B_FT_RX), 0, 0);
+
+    // Dynamic counterbalance tail wave propagating from base -> mid -> tip with increasing lag & softness
+    const t0 = THREE.MathUtils.clamp(catmullCycle(u - 0.03, B_TAIL_EL), 0, 1);
+    const t1 = THREE.MathUtils.clamp(catmullCycle(u - 0.12, B_TAIL_EL), 0, 1);
+    const t2 = THREE.MathUtils.clamp(catmullCycle(u - 0.22, B_TAIL_EL), 0, 1);
+    const sway = Math.sin(ph * 0.5) * 0.06;
+    _rot[B_TAIL0].set(THREE.MathUtils.lerp(-0.84, -0.20, t0), sway, 0);
+    _rot[B_TAIL1].set(THREE.MathUtils.lerp(-1.02, -0.44, t1), sway * 1.25, 0);
+    _rot[B_TAIL2].set(THREE.MathUtils.lerp(-0.92, -0.32, t2), sway * 1.5, 0);
   } else if (mode === 'climb') {
     // Flattened body pressed tight against tree bark, limbs splayed wide, rapid alternating scramble!
     const sc = Math.sin(ph);
@@ -166,12 +257,12 @@ function evalBones(out: THREE.Matrix4[], p: PoseParams) {
     _rot[B_ARM_R].set(-0.45 - Math.sin(ph + 1.6) * 0.68, 0.25, -0.48);
 
     // Tail pressed straight down along the bark for balance
-    _rot[B_TAIL0].set(-1.02 + Math.sin(ph - 0.6) * 0.10, -sc * 0.14, 0);
-    _rot[B_TAIL1].set(-0.32, -sc * 0.16, 0);
-    _rot[B_TAIL2].set(-0.12, -sc * 0.18, 0);
+    _rot[B_TAIL0].set(-0.80 + Math.sin(ph - 0.6) * 0.08, -sc * 0.14, 0);
+    _rot[B_TAIL1].set(-0.96, -sc * 0.16, 0);
+    _rot[B_TAIL2].set(-0.82, -sc * 0.18, 0);
   } else {
     // 'perch': classic squirrel head-down trunk cling! Hind legs anchor wide on bark, head cranes out to watch you
-    _off[B_PELVIS].set(0, -0.020, 0);
+    _off[B_PELVIS].set(0, -0.012, 0);
     _rot[B_PELVIS].set(0.06, 0, 0);
     _rot[B_SPINE].set(-0.22 + breath, 0, 0);
     _rot[B_CHEST].set(-0.28, 0, 0);
@@ -187,9 +278,23 @@ function evalBones(out: THREE.Matrix4[], p: PoseParams) {
     _rot[B_ARM_R].set(-0.38, 0.24, -0.44);
 
     const f0 = flickWave(0), f1 = flickWave(0.7), f2 = flickWave(1.4);
-    _rot[B_TAIL0].set(-0.35 + f0 * 0.55, Math.sin(t * 3 + seed) * 0.1, 0);
-    _rot[B_TAIL1].set(0.28 + f1 * 0.75, 0, 0);
-    _rot[B_TAIL2].set(0.22 + f2 * 0.95, 0, 0);
+    _rot[B_TAIL0].set(-0.62 + f0 * 0.45, Math.sin(t * 3 + seed) * 0.1, 0);
+    _rot[B_TAIL1].set(-0.78 + f1 * 0.60, 0, 0);
+    _rot[B_TAIL2].set(-0.56 + f2 * 0.75, 0, 0);
+  }
+
+  // Optional per-bone muscle smoothing so transitions (crouch <-> upright sentinel <-> bound) never pop in 1 frame
+  if (p.blend) {
+    const a = p.blend.alpha;
+    for (let i = 0; i < BONE_COUNT; i++) {
+      const br = p.blend.rot[i];
+      br.x += (_rot[i].x - br.x) * a;
+      br.y += (_rot[i].y - br.y) * a;
+      br.z += (_rot[i].z - br.z) * a;
+      _rot[i].copy(br);
+      p.blend.off[i].lerp(_off[i], a);
+      _off[i].copy(p.blend.off[i]);
+    }
   }
 
   for (let i = 0; i < BONE_COUNT; i++) {
@@ -533,18 +638,30 @@ function squirrelGeometry() {
   g.setAttribute('aFur', new THREE.Float32BufferAttribute(fur, 1));
   g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
   g.setIndex(idx);
+  // Build & attach the 14 coherent anatomical vertical-climbing morph targets + GPU DataTexture atlas
+  g.userData.climbAtlas = buildClimbMorphAtlas(g);
   return g;
 }
 
-/** Create one shell-furred, 14-bone-skinned squirrel InstancedMesh. */
+/** Create one shell-furred squirrel InstancedMesh (14-bone skeletal rig + 14-target morph climbing atlas). */
 function makeSquirrelMesh(geo: THREE.BufferGeometry, setup: (m: THREE.ShaderMaterial) => void, seed: number) {
   const bones = Array.from({ length: BONE_COUNT }, () => new THREE.Matrix4());
+  const morphW = new Float32Array(MORPH_COUNT);
+  const atlas = geo.userData.climbAtlas as ClimbMorphAtlas;
   const mat = new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
-    defines: { FUR_SHELLS, BONE_COUNT },
+    defines: { FUR_SHELLS, BONE_COUNT, MORPH_COUNT },
     uniforms: {
       uBones: { value: bones },
+      uMorphTex: { value: atlas.texture },
+      uMorphTexW: { value: atlas.texWidth },
+      uMorphTexH: { value: atlas.texHeight },
+      uMorphRows: { value: atlas.rowsPerTarget },
+      uMorphW: { value: morphW },
+      uMorphMix: { value: 0 },
+      uTrunkR: { value: 0 },
+      uClimbAccel: { value: 0 },
       uSpored: { value: 0 },
       uGrow: { value: 0 },
       uCapCol: { value: new THREE.Color(0xc42212) },
@@ -557,7 +674,7 @@ function makeSquirrelMesh(geo: THREE.BufferGeometry, setup: (m: THREE.ShaderMate
   for (let i = 0; i < FUR_SHELLS; i++) mesh.setMatrixAt(i, id);
   mesh.instanceMatrix.needsUpdate = true;
   mesh.frustumCulled = false;
-  return { mesh, mat, bones };
+  return { mesh, mat, bones, morphW };
 }
 
 interface Sq {
@@ -568,7 +685,9 @@ interface Sq {
   yaw: number;
   pitch: number;
   state: State;
+  sub: 'sniff' | 'look' | 'stand';
   timer: number;
+  subTimer: number;
   tx: number; tz: number;
   hopPhase: number;
   speed: number;
@@ -585,6 +704,11 @@ interface Sq {
   sporeEmit: number;
   lodShells: number;
   seed: number;
+  curRot: THREE.Euler[];
+  curOff: THREE.Vector3[];
+  climbCycle: number;
+  morphMix: number;
+  climbOut: ClimbEvalOut;
 }
 
 export class Squirrels {
@@ -603,12 +727,12 @@ export class Squirrels {
     this.onChatter = hooks?.chatter;
     this.onTrail = hooks?.trail;
     for (let i = 0; i < COUNT; i++) {
-      const { mesh, mat, bones } = makeSquirrelMesh(this.geo, setup, i * 17.3 + 2.1);
+      const { mesh, mat, bones, morphW } = makeSquirrelMesh(this.geo, setup, i * 17.3 + 2.1);
       this.root.add(mesh);
       const sq: Sq = {
         mesh, mat, bones,
         x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
-        state: 'forage', timer: 1 + i * 0.9,
+        state: 'forage', sub: i % 2 === 0 ? 'sniff' : 'stand', timer: 1 + i * 0.9, subTimer: 0.6 + i * 0.4,
         tx: 0, tz: 0, hopPhase: 0, speed: 0,
         trunk: null, phi: 0, climbH: 0, targetH: 3.5,
         headYaw: 0, headTarget: 0, headPitch: 0, headPitchTarget: 0, headTimer: 0.4 + i * 0.3,
@@ -616,6 +740,11 @@ export class Squirrels {
         spored: 0, sporeGrow: 0, sporeEmit: 0,
         lodShells: FUR_SHELLS,
         seed: i * 31 + 7,
+        curRot: Array.from({ length: BONE_COUNT }, () => new THREE.Euler(0, 0, 0, 'YXZ')),
+        curOff: Array.from({ length: BONE_COUNT }, () => new THREE.Vector3()),
+        climbCycle: i * 0.37,
+        morphMix: 0,
+        climbOut: { weights: morphW, strideU: 0, velNorm: 1, accelNorm: 0 },
       };
       this.placeNear(sq, 0, 0, 0, -1, 5.2 + i * 2.2, (i - 0.5) * 0.7);
       this.list.push(sq);
@@ -755,30 +884,60 @@ export class Squirrels {
 
       if (sq.state === 'forage') {
         sq.pitch += (0 - sq.pitch) * Math.min(1, dt * 8);
+        sq.subTimer -= dt;
+        // Staccato real-squirrel foraging cycle: nose-down sniff -> crouched head-up freeze -> bolt-upright sentinel stand
+        if (sq.subTimer <= 0) {
+          const r = Math.random();
+          if (sq.sub === 'stand') {
+            sq.sub = r < 0.65 ? 'sniff' : 'look';
+            sq.subTimer = 0.55 + Math.random() * 0.95;
+          } else if (sq.sub === 'sniff') {
+            sq.sub = r < 0.35 ? 'stand' : 'look';
+            sq.subTimer = sq.sub === 'stand' ? 0.9 + Math.random() * 1.1 : 0.45 + Math.random() * 0.75;
+            if (sq.sub === 'stand') sq.tailWag = Math.max(sq.tailWag, 0.45);
+          } else {
+            sq.sub = r < 0.30 ? 'stand' : 'sniff';
+            sq.subTimer = sq.sub === 'stand' ? 0.85 + Math.random() * 1.15 : 0.6 + Math.random() * 1.1;
+          }
+          sq.headTimer = 0; // trigger immediate snappy head pose for the new sub-state
+        }
+        animMode = sq.sub === 'stand' ? 'alert' : 'sit';
         if (sq.headTimer <= 0) {
-          // Snappy saccadic head darts with dead-still pauses
-          sq.headTarget = (Math.random() - 0.5) * 1.25;
-          sq.headPitchTarget = (Math.random() - 0.45) * 0.35;
-          sq.headTimer = 0.35 + Math.random() * 1.15;
+          if (sq.sub === 'sniff') {
+            sq.headTarget = (Math.random() - 0.5) * 0.65;
+            sq.headPitchTarget = 0.38 + Math.random() * 0.18; // nose tucked down into the moss
+            sq.headTimer = 0.28 + Math.random() * 0.55;
+          } else if (sq.sub === 'stand') {
+            sq.headTarget = (Math.random() - 0.5) * 1.25;
+            sq.headPitchTarget = -0.04 + (Math.random() - 0.5) * 0.12;
+            sq.headTimer = 0.32 + Math.random() * 0.75;
+          } else {
+            sq.headTarget = (Math.random() - 0.5) * 1.15;
+            sq.headPitchTarget = -0.06 + (Math.random() - 0.5) * 0.14;
+            sq.headTimer = 0.35 + Math.random() * 0.85;
+          }
         }
         if (sq.timer <= 0) {
-          if (Math.random() < 0.45) {
-            const a = Math.random() * Math.PI * 2, d = 0.8 + Math.random() * 1.6;
-            const nx = sq.x + Math.cos(a) * d, nz = sq.z + Math.sin(a) * d;
+          if (Math.random() < 0.55) {
+            // Short staccato 1-3 hop bursts (0.5m - 1.5m) to a nearby mossy patch
+            const a = sq.yaw + (Math.random() - 0.5) * 2.4;
+            const d = 0.55 + Math.random() * 1.05;
+            const nx = sq.x + Math.sin(a) * d, nz = sq.z + Math.cos(a) * d;
             const pd = puddleAt(nx, nz);
             if ((!pd || pd.u > 1.15) && Math.hypot(nx - px, nz - pz) > ALERT_DIST) {
               sq.tx = nx; sq.tz = nz;
               sq.trunk = null;
               sq.state = 'flee';
-              sq.speed = 1.6;
+              sq.speed = 1.75 + Math.random() * 0.35;
+              sq.hopPhase = -0.4; // start cleanly from coiled launch
             }
           }
-          sq.tailWag = Math.max(sq.tailWag, 0.35 + Math.random() * 0.45);
-          sq.timer = 0.7 + Math.random() * 1.8;
+          sq.tailWag = Math.max(sq.tailWag, 0.30 + Math.random() * 0.45);
+          sq.timer = 0.65 + Math.random() * 1.55;
         }
         if (dist < ALERT_DIST) {
           sq.state = 'alert';
-          sq.timer = 0.24 + Math.random() * 0.30;
+          sq.timer = 0.32 + Math.random() * 0.42;
           sq.tailWag = 1.15;
           this.onChatter?.(pos.set(sq.x, sq.y + 0.14, sq.z), 0.7);
         }
@@ -788,16 +947,19 @@ export class Squirrels {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         sq.headTarget = THREE.MathUtils.clamp(diff, -1.05, 1.05);
-        sq.headPitchTarget = 0.08;
+        sq.headPitchTarget = 0.04;
         sq.tailWag = Math.max(sq.tailWag, 0.95);
         if (dist < FLEE_DIST || (sq.timer <= 0 && dist < ALERT_DIST + 0.5)) {
           this.pickEscape(sq, px, pz, trunks);
           sq.state = 'flee';
-          sq.speed = 2.6 + Math.random() * 0.5;
+          sq.speed = 2.65 + Math.random() * 0.55;
+          sq.hopPhase = -0.4;
           this.onChatter?.(pos.set(sq.x, sq.y + 0.14, sq.z), 1.0);
         } else if (dist > ALERT_DIST + 1.2) {
           sq.state = 'forage';
-          sq.timer = 1.2;
+          sq.sub = 'look';
+          sq.subTimer = 0.6;
+          sq.timer = 1.1;
         }
       } else if (sq.state === 'flee') {
         animMode = 'bound';
@@ -810,25 +972,31 @@ export class Squirrels {
             sq.climbH = 0.18;
           } else {
             sq.state = 'forage';
-            sq.timer = 0.9 + Math.random() * 1.4;
+            sq.sub = Math.random() < 0.65 ? 'sniff' : 'look';
+            sq.subTimer = 0.55 + Math.random() * 0.9;
+            sq.timer = 0.8 + Math.random() * 1.4;
+            sq.tailWag = Math.max(sq.tailWag, 0.55); // brisk landing tail flick
           }
         } else {
-          const v = Math.max(sq.speed, dist < FLEE_DIST ? 2.8 : 1.6);
-          const step = Math.min(rem, v * dt);
+          const v = Math.max(sq.speed, dist < FLEE_DIST ? 2.85 : 1.75);
+          // Sync forward velocity & vertical lift directly to the 6-phase bounding curves (with 7% organic stride variation)
+          const strideVar = 1 + 0.07 * Math.sin(this.elapsed * 0.9 + sq.seed);
+          const surge = boundSpeedSurge(sq.hopPhase);
+          const step = Math.min(rem, v * surge * dt);
           sq.x += (toX / rem) * step;
           sq.z += (toZ / rem) * step;
           const targetYaw = Math.atan2(toX, toZ);
           let dy = targetYaw - sq.yaw;
           while (dy > Math.PI) dy -= Math.PI * 2;
           while (dy < -Math.PI) dy += Math.PI * 2;
-          sq.yaw += dy * Math.min(1, dt * 14);
+          sq.yaw += dy * Math.min(1, dt * 16);
           sq.headTarget = 0;
           sq.headPitchTarget = 0;
-          sq.hopPhase += dt * v * 6.8;
+          sq.hopPhase += dt * (v > 2.2 ? 19.5 : 15.5) * strideVar;
           const g = groundHeight(sq.x, sq.z);
           const pd = puddleAt(sq.x, sq.z);
           const surf = Math.max(g + 0.04 * mossAt(sq.x, g, sq.z), pd && pd.u < 1 ? pd.puddle.y : -Infinity);
-          const leap = Math.max(0, Math.sin(sq.hopPhase - 0.35)) * (v > 2 ? 0.09 : 0.045);
+          const leap = Math.max(0, boundElevation(sq.hopPhase) - 0.20) * (v > 2.2 ? 0.055 : 0.032);
           sq.y = surf + leap;
           sq.pitch = 0;
         }
@@ -836,20 +1004,29 @@ export class Squirrels {
         animMode = 'climb';
         const t = sq.trunk;
         const dir = Math.sign(sq.targetH - sq.climbH) || 1;
-        const v = 2.4;
-        sq.climbH += dir * v * dt;
+        // Morph-target-driven 5-phase bounding climb: ~0.48s per stride, synchronized root velocity!
+        const climbDur = 0.48;
+        sq.climbCycle += dt / climbDur;
+        evalClimbMorphs(sq.climbOut, sq.climbCycle, sq.seed);
+        const climbSpeed = (CLIMB_STRIDE / climbDur) * sq.climbOut.velNorm * 5.2;
+        sq.climbH += dir * climbSpeed * dt;
         const awayPhi = Math.atan2(t.z - pz, t.x - px);
         let dPhi = awayPhi - sq.phi;
         while (dPhi > Math.PI) dPhi -= Math.PI * 2;
         while (dPhi < -Math.PI) dPhi += Math.PI * 2;
-        sq.phi += THREE.MathUtils.clamp(dPhi, -1.6 * dt, 1.6 * dt) + dir * 0.55 * dt;
-        const R = trunkRadius(t, sq.phi, Math.max(0, sq.climbH)) + 0.015;
+        sq.phi += THREE.MathUtils.clamp(dPhi, -1.6 * dt, 1.6 * dt) + dir * 0.45 * dt;
+        const trunkR = trunkRadius(t, sq.phi, Math.max(0, sq.climbH));
+        const R = trunkR + 0.008;
         sq.x = t.x + Math.cos(sq.phi) * R;
         sq.z = t.z + Math.sin(sq.phi) * R;
         sq.y = trunkFoot(t) + Math.max(0.05, sq.climbH);
-        sq.yaw = Math.atan2(-Math.cos(sq.phi), -Math.sin(sq.phi));
+        // Keep back facing outward from trunk for both climbing up (pitch -pi/2) and climbing down (pitch +pi/2)
+        sq.yaw = dir > 0
+          ? Math.atan2(-Math.cos(sq.phi), -Math.sin(sq.phi))
+          : Math.atan2(Math.cos(sq.phi), Math.sin(sq.phi));
         sq.pitch = dir > 0 ? -Math.PI * 0.49 : Math.PI * 0.49;
-        sq.hopPhase += dt * 18;
+        sq.mat.uniforms.uTrunkR.value = Math.max(0.06, trunkR);
+        sq.mat.uniforms.uClimbAccel.value = sq.climbOut.accelNorm;
         if ((dir > 0 && sq.climbH >= sq.targetH) || (dir < 0 && sq.climbH <= 0.15)) {
           if (dir < 0) {
             sq.trunk = null;
@@ -864,6 +1041,7 @@ export class Squirrels {
       } else if (sq.state === 'perch' && sq.trunk) {
         animMode = 'perch';
         const t = sq.trunk;
+        sq.yaw = Math.atan2(Math.cos(sq.phi), Math.sin(sq.phi));
         sq.pitch += (Math.PI * 0.48 - sq.pitch) * Math.min(1, dt * 8);
         if (sq.headTimer <= 0) {
           sq.headTarget = (Math.random() - 0.5) * 0.9;
@@ -894,17 +1072,23 @@ export class Squirrels {
       sq.headPitch += (sq.headPitchTarget - sq.headPitch) * hEase;
       sq.tailWag = Math.max(0, sq.tailWag - dt * 0.55);
 
-      evalBones(sq.bones, {
-        mode: animMode,
-        phase: sq.hopPhase,
-        time: this.elapsed,
-        headYaw: sq.headYaw,
-        headPitch: sq.headPitch,
-        headRoll: sq.headYaw * 0.18,
-        tailFlick: sq.tailWag,
-        spored: sq.spored,
-        seed: sq.seed,
-      });
+      const wantMorph = animMode === 'climb' ? 1 : 0;
+      sq.morphMix += (wantMorph - sq.morphMix) * (1 - Math.exp(-dt * 16));
+      sq.mat.uniforms.uMorphMix.value = sq.morphMix;
+      if (sq.morphMix < 0.999) {
+        evalBones(sq.bones, {
+          mode: animMode,
+          phase: sq.hopPhase,
+          time: this.elapsed,
+          headYaw: sq.headYaw,
+          headPitch: sq.headPitch,
+          headRoll: sq.headYaw * 0.18,
+          tailFlick: sq.tailWag,
+          spored: sq.spored,
+          seed: sq.seed,
+          blend: { rot: sq.curRot, off: sq.curOff, alpha: 1 - Math.exp(-dt * 15) },
+        });
+      }
 
       sq.mesh.position.set(sq.x, sq.y, sq.z);
       sq.mesh.rotation.order = 'YXZ';
@@ -1090,8 +1274,17 @@ attribute float aPart;
 attribute vec4 aMask; // x=ivoryBelly/eyeRing, y=darkSpine/tuft, z=glossyEye/nose, w=innerEarOrShroomPart
 attribute float aFur;
 attribute vec3 aFlow;
+attribute float aVertId;
 
 uniform mat4 uBones[BONE_COUNT];
+uniform sampler2D uMorphTex;
+uniform float uMorphTexW;
+uniform float uMorphTexH;
+uniform float uMorphRows;
+uniform float uMorphW[MORPH_COUNT];
+uniform float uMorphMix;
+uniform float uTrunkR;
+uniform float uClimbAccel;
 uniform float uGrow;
 uniform float uSpored;
 
@@ -1105,6 +1298,13 @@ varying float vFur;
 varying vec3 vLocal;
 varying vec3 vFlow;
 
+vec3 fetchMorph(int slot, float vid) {
+  float row = floor(vid / uMorphTexW);
+  float col = vid - row * uMorphTexW;
+  float y = float(slot) * uMorphRows + row;
+  return texture2D(uMorphTex, vec2((col + 0.5) / uMorphTexW, (y + 0.5) / uMorphTexH)).xyz;
+}
+
 void main() {
   float sh = float(gl_InstanceID) / float(FUR_SHELLS - 1);
   vec3 p = position;
@@ -1117,26 +1317,60 @@ void main() {
     p = pivot + (p - pivot) * s;
   }
 
-  // 4-bone Linear Blend Skinning (seamless across spine, neck, head, tail, and limbs!)
-  mat4 skin =
-    uBones[int(aBoneI.x + 0.5)] * aBoneW.x +
-    uBones[int(aBoneI.y + 0.5)] * aBoneW.y +
-    uBones[int(aBoneI.z + 0.5)] * aBoneW.z +
-    uBones[int(aBoneI.w + 0.5)] * aBoneW.w;
+  vec3 sp = p;
+  vec3 sn = n;
+  vec3 sf = normalize(aFlow + vec3(1e-4));
 
-  vec3 sp = (skin * vec4(p, 1.0)).xyz;
-  mat3 skinN = mat3(skin);
-  vec3 sn = normalize(skinN * n);
-  vec3 sf = normalize(skinN * aFlow + vec3(1e-4));
+  // Skeletal path (ground poses: sit, sentinel alert, half-bound, head-down perch)
+  if (uMorphMix < 0.999) {
+    mat4 skin =
+      uBones[int(aBoneI.x + 0.5)] * aBoneW.x +
+      uBones[int(aBoneI.y + 0.5)] * aBoneW.y +
+      uBones[int(aBoneI.z + 0.5)] * aBoneW.z +
+      uBones[int(aBoneI.w + 0.5)] * aBoneW.w;
+    sp = (skin * vec4(p, 1.0)).xyz;
+    mat3 skinN = mat3(skin);
+    sn = normalize(skinN * n);
+    sf = normalize(skinN * aFlow + vec3(1e-4));
+  }
 
-  // Extrude fur shells AFTER skinning so fur thickness & downward drape stay exact in every pose
+  // Pure morph-target path (vertical tree climbing: 14 coherent anatomical targets + curved trunk wrap)
+  if (uMorphMix > 0.001) {
+    vec3 mp = p;
+    vec3 mn = n;
+    for (int m = 0; m < MORPH_COUNT; m++) {
+      float w = uMorphW[m];
+      if (abs(w) > 0.0005) {
+        mp += fetchMorph(m * 2, aVertId) * w;
+        mn += fetchMorph(m * 2 + 1, aVertId) * w;
+      }
+    }
+    mn = normalize(mn + vec3(1e-5));
+    // Conform paws, claws & underside seamlessly to the curved cylindrical bark surface
+    if (uTrunkR > 0.01) {
+      float wrapY = (mp.x * mp.x) / (2.0 * uTrunkR);
+      float hug = 1.0 - smoothstep(0.015, 0.13, max(0.0, mp.y));
+      mp.y -= wrapY * (0.45 + 0.55 * hug);
+    }
+    vec3 mf = normalize(aFlow + vec3(0.0, 0.0, -0.35 - 0.18 * clamp(uClimbAccel, -1.5, 1.5)) + vec3(1e-4));
+    if (uMorphMix >= 0.999) {
+      sp = mp; sn = mn; sf = mf;
+    } else {
+      sp = mix(sp, mp, uMorphMix);
+      sn = normalize(mix(sn, mn, uMorphMix));
+      sf = normalize(mix(sf, mf, uMorphMix));
+    }
+  }
+
+  // Extrude fur shells AFTER deformation so fur thickness & acceleration drag stay exact in every pose
   // Ear tufts sweep almost straight upward along sf (pencil-brush tips instead of sideways Q-tip clubs!)
   if (sh > 0.001 && aFur > 0.0004 && aPart < 4.5) {
     bool isEar = aPart > 0.5 && aPart < 1.5;
     float sweep = (aPart > 1.5 && aPart < 2.5) ? 0.56 : 0.42;
+    vec3 inertia = vec3(0.0, -0.10 * sh * sh * (1.0 - uMorphMix), -0.14 * clamp(uClimbAccel, -1.5, 1.5) * sh * uMorphMix);
     vec3 dir = isEar
       ? normalize(sn * 0.22 + sf * 0.98)
-      : normalize(sn + sf * sweep * sh + vec3(0.0, -0.10 * sh * sh, 0.0));
+      : normalize(sn + sf * sweep * sh + inertia);
     sp += dir * (aFur * sh);
   }
 
