@@ -157,7 +157,7 @@ const isMobile =
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 function targetPixelRatio(): number {
-  return Math.min(window.devicePixelRatio || 1, isMobile ? 1.35 : 2);
+  return Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 2);
 }
 
 const _cachedViewport = {
@@ -579,18 +579,20 @@ function rebuildRenderTargets() {
   const vp = safeViewportSize();
   rtWidth = Math.max(2, Math.floor(vp.w * dpr));
   rtHeight = Math.max(2, Math.floor(vp.h * dpr));
-  const halfW = Math.max(2, rtWidth >> 1);
-  const halfH = Math.max(2, rtHeight >> 1);
-  const qtrW = Math.max(2, rtWidth >> 2);
-  const qtrH = Math.max(2, rtHeight >> 2);
-  const eighthW = Math.max(2, rtWidth >> 3);
-  const eighthH = Math.max(2, rtHeight >> 3);
-  const zW = isMobile ? Math.max(2, Math.floor(rtWidth * 0.4)) : halfW;
-  const zH = isMobile ? Math.max(2, Math.floor(rtHeight * 0.4)) : halfH;
-  const intZW = isMobile ? Math.max(2, Math.floor(rtWidth * 0.75)) : rtWidth;
-  const intZH = isMobile ? Math.max(2, Math.floor(rtHeight * 0.75)) : rtHeight;
-  const bubW = isMobile ? Math.max(2, Math.floor(rtWidth * 0.75)) : rtWidth;
-  const bubH = isMobile ? Math.max(2, Math.floor(rtHeight * 0.75)) : rtHeight;
+  const b1W = isMobile ? Math.max(2, Math.floor(rtWidth * 0.36)) : Math.max(2, rtWidth >> 1);
+  const b1H = isMobile ? Math.max(2, Math.floor(rtHeight * 0.36)) : Math.max(2, rtHeight >> 1);
+  const b2W = isMobile ? Math.max(2, Math.floor(rtWidth * 0.18)) : Math.max(2, rtWidth >> 2);
+  const b2H = isMobile ? Math.max(2, Math.floor(rtHeight * 0.18)) : Math.max(2, rtHeight >> 2);
+  const b3W = isMobile ? Math.max(2, Math.floor(rtWidth * 0.09)) : Math.max(2, rtWidth >> 3);
+  const b3H = isMobile ? Math.max(2, Math.floor(rtHeight * 0.09)) : Math.max(2, rtHeight >> 3);
+  const zW = isMobile ? Math.max(2, Math.floor(rtWidth * 0.38)) : Math.max(2, rtWidth >> 1);
+  const zH = isMobile ? Math.max(2, Math.floor(rtHeight * 0.38)) : Math.max(2, rtHeight >> 1);
+  // Keep interiorZRT and bubblesRT identically sized on mobile so hardware depth blit (interiorZRT -> bubblesRT)
+  // always succeeds in Pass 3b instead of re-rendering solidScene a 4th time every frame!
+  const intZW = isMobile ? Math.max(2, Math.floor(rtWidth * 0.65)) : rtWidth;
+  const intZH = isMobile ? Math.max(2, Math.floor(rtHeight * 0.65)) : rtHeight;
+  const bubW = intZW;
+  const bubH = intZH;
 
   backIceZRT?.dispose();
   interiorZRT?.dispose();
@@ -613,12 +615,12 @@ function rebuildRenderTargets() {
   interiorZRT = makeRT(intZW, intZH, true, false);
   bgRT = makeRT(rtWidth, rtHeight, true, true);
   bubblesRT = makeRT(bubW, bubH, true, true, isMobile ? THREE.UnsignedByteType : THREE.HalfFloatType);
-  blurTemp1RT = makeRT(halfW, halfH, false, true);
-  bgBlur1RT = makeRT(halfW, halfH, false, true);
-  blurTemp2RT = makeRT(qtrW, qtrH, false, true);
-  bgBlur2RT = makeRT(qtrW, qtrH, false, true);
-  blurTemp3RT = makeRT(eighthW, eighthH, false, true);
-  bgBlur3RT = makeRT(eighthW, eighthH, false, true);
+  blurTemp1RT = makeRT(b1W, b1H, false, true);
+  bgBlur1RT = makeRT(b1W, b1H, false, true);
+  blurTemp2RT = makeRT(b2W, b2H, false, true);
+  bgBlur2RT = makeRT(b2W, b2H, false, true);
+  blurTemp3RT = makeRT(b3W, b3H, false, true);
+  bgBlur3RT = makeRT(b3W, b3H, false, true);
   postIceRT = makeRT(rtWidth, rtHeight, true, true);
   dropFieldRT = makeRT(rtWidth, rtHeight, true, true);
   compositeRT = makeRT(rtWidth, rtHeight, true, true);
@@ -849,7 +851,7 @@ function buildPopsicle(seed: number, startMelt = initialMelt) {
   iceSystem.uniforms.uRimeTex.value = liquidFilm.rimeTexture;
   iceSystem.uniforms.uChocTex.value = liquidFilm.chocTexture;
 
-  waterDrops = createWaterDropSystem(seed, currentDropMode, currentRecipe);
+  waterDrops = createWaterDropSystem(seed, currentDropMode, currentRecipe, isMobile);
   waterDrops.setDebugParams(dropDebug);
   dropsScene.add(waterDrops.pendantGroup);
 
@@ -2353,7 +2355,8 @@ function renderPicturePasses() {
   if (hasIce && iceSystem.bubblesMesh.visible) {
     renderer.setRenderTarget(bubblesRT);
     renderer.setClearColor(clearColorDark, 0);
-    if (tryBlitRT(bgRT, bubblesRT, gl.DEPTH_BUFFER_BIT)) {
+    // Blit depth from interiorZRT (matches bubblesRT size on BOTH desktop & mobile!) to avoid re-rendering solidScene!
+    if (tryBlitRT(interiorZRT, bubblesRT, gl.DEPTH_BUFFER_BIT) || tryBlitRT(bgRT, bubblesRT, gl.DEPTH_BUFFER_BIT)) {
       renderer.clear(true, false, false);
     } else {
       renderer.clear(true, true, false);
@@ -2426,13 +2429,24 @@ function renderPicturePasses() {
   }
 
   // 6b. Resolve merged liquid droplets + berry-ice capillary seam optically over postIceRT!
-  renderer.setRenderTarget(compositeRT);
-  renderer.clear(true, false, false);
-  renderer.render(waterDrops.resolveScene, fsCam);
+  // When ice is completely gone and there are no surface drop splats, fast-blit postIceRT directly into compositeRT!
+  const needsDropResolve = hasIce || waterDrops.hasDropField();
+  let compositeHasDepth = false;
+  if (needsDropResolve) {
+    renderer.setRenderTarget(compositeRT);
+    renderer.clear(true, false, false);
+    renderer.render(waterDrops.resolveScene, fsCam);
+  } else if (tryBlitRT(postIceRT, compositeRT, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)) {
+    compositeHasDepth = true;
+  } else {
+    renderer.setRenderTarget(compositeRT);
+    renderer.clear(true, false, false);
+    renderer.render(waterDrops.resolveScene, fsCam);
+  }
 
   // 6c. Reuse postIceRT depth buffer + render 3D Rayleigh-Plateau bottom pendants & stick flow streams (skip when dry!)
   if (waterDrops.hasVisiblePendants()) {
-    if (!tryBlitRT(postIceRT, compositeRT, gl.DEPTH_BUFFER_BIT)) {
+    if (!compositeHasDepth && !tryBlitRT(postIceRT, compositeRT, gl.DEPTH_BUFFER_BIT)) {
       renderer.clear(false, true, false);
       solidScene.overrideMaterial = depthOnlyMat;
       if (hasIce) iceScene.overrideMaterial = depthOnlyMat;

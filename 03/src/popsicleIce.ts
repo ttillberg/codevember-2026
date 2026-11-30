@@ -111,7 +111,10 @@ function createCameraDepthMaterial(tag: number, side: THREE.Side): THREE.ShaderM
  * - Dedicated crisp refracted internal air micro-bubbles layered INSIDE the coral ice (never punching white holes!)
  * - Delicate silky twin vertical flute highlight hairlines + wet thawing micro-ripples
  */
-function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: THREE.ShaderMaterial; uniforms: IceUniforms } {
+function createOpticalIceMaterial(
+  initialRecipe: PopsicleRecipe,
+  isMobile = false,
+): { material: THREE.ShaderMaterial; uniforms: IceUniforms } {
   const pal = resolveOpticalPalette(initialRecipe);
   const uniforms: IceUniforms = {
     uBgTex: { value: null },
@@ -156,6 +159,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
 
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
+    defines: isMobile ? { MOBILE_FAST: 1 } : {},
     side: THREE.FrontSide,
     transparent: false,
     depthTest: true,
@@ -372,8 +376,12 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         float h0 = texture(uNoise3D, sp).r;
         float hx = texture(uNoise3D, sp + vec3(eW, 0.0, 0.0)).r;
         float hy = texture(uNoise3D, sp + vec3(0.0, eW, 0.0)).r;
+        #ifdef MOBILE_FAST
+        vec3 wetGrad = vec3(hx - h0, hy - h0, 0.0) / 0.048;
+        #else
         float hz = texture(uNoise3D, sp + vec3(0.0, 0.0, eW)).r;
         vec3 wetGrad = vec3(hx - h0, hy - h0, hz - h0) / 0.048;
+        #endif
 
         // Clean multi-scale wet porous ice-pebble relief emerging smoothly after 1/3 melt:
         // Keeps normals physically bounded (never chaotic white static!) so rich juicy color dominates
@@ -387,21 +395,21 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         float matPx = max(length(dFdx(p)), length(dFdy(p)));
         float nyqCoarse = 1.0 - smoothstep(0.18, 0.42, matPx * 26.0);
         float nyqMed = 1.0 - smoothstep(0.15, 0.36, matPx * 44.0);
-        float nyqCell = 1.0 - smoothstep(0.13, 0.30, matPx * 74.0);
-        float nyqMicro = 1.0 - smoothstep(0.11, 0.25, matPx * 124.0);
 
         // Subtle organic eroded melt dimples (~8mm scale) — gentle undulation without big white blotches
         vec3 coarsePert = vec3(0.0);
         float coarseDimple = 0.5;
         if (postThirdTex > 0.005 && nyqCoarse > 0.01) {
           vec3 cp = (p * 26.0 + vec3(uSeedOffset * 1.9, -2.4, 1.3)) * INV_P6;
-          float eD = 0.020;
           vec4 cd0 = texture(uNoise3D, cp);
+          coarseDimple = mix(0.5, cd0.b * 0.65 + cd0.g * 0.35, nyqCoarse);
+          #ifndef MOBILE_FAST
+          float eD = 0.020;
           float cdX = texture(uNoise3D, cp + vec3(eD, 0.0, 0.0)).b;
           float cdY = texture(uNoise3D, cp + vec3(0.0, eD, 0.0)).b;
           float cdZ = texture(uNoise3D, cp + vec3(0.0, 0.0, eD)).b;
           coarsePert = vec3(cd0.b - cdX, cd0.b - cdY, cd0.b - cdZ) * (2.4 * nyqCoarse);
-          coarseDimple = mix(0.5, cd0.b * 0.65 + cd0.g * 0.35, nyqCoarse);
+          #endif
         }
 
         // Primary porous icy-granita pebbles (~3mm scale — crisp tactile bumps & recessed wet pores!)
@@ -413,14 +421,23 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           vec4 md0 = texture(uNoise3D, mp);
           float mdX = texture(uNoise3D, mp + vec3(eM, 0.0, 0.0)).b;
           float mdY = texture(uNoise3D, mp + vec3(0.0, eM, 0.0)).b;
+          #ifdef MOBILE_FAST
+          medPert = vec3(md0.b - mdX, md0.b - mdY, 0.0) * (3.4 * nyqMed);
+          #else
           float mdZ = texture(uNoise3D, mp + vec3(0.0, 0.0, eM)).b;
           medPert = vec3(md0.b - mdX, md0.b - mdY, md0.b - mdZ) * (3.2 * nyqMed);
+          #endif
           medCell = mix(0.5, md0.b, nyqMed);
         }
 
-        // Fine wet micro-pebbles (band-limited so sub-pixel cells fade smoothly instead of aliasing!)
+        // Fine wet micro-pebbles (compiled out on mobile where sub-pixel Nyquist attenuation is already ~0!)
         vec3 cellPert = vec3(0.0);
         float cellVal = 0.5;
+        vec3 microFacetPert = vec3(0.0);
+        float cfVal = 0.5;
+        #ifndef MOBILE_FAST
+        float nyqCell = 1.0 - smoothstep(0.13, 0.30, matPx * 74.0);
+        float nyqMicro = 1.0 - smoothstep(0.11, 0.25, matPx * 124.0);
         if (nyqCell > 0.01) {
           vec3 cmP = (p * 74.0 + vec3(uSeedOffset * 1.3)) * INV_P8;
           float eC = 0.026;
@@ -432,13 +449,15 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           cellVal = mix(0.5, cm0.b, nyqCell);
         }
 
-        vec3 microFacetPert = vec3(0.0);
-        float cfVal = 0.5;
         if (nyqMicro > 0.01) {
           vec4 cf = texture(uNoise3D, (p * 124.0 + vec3(uSeedOffset * 2.9)) * INV_P12);
           microFacetPert = vec3(cf.r - 0.5, cf.g - 0.5, cf.a - 0.5) * (0.12 * slushAmt * nyqMicro);
           cfVal = mix(0.5, cf.a, nyqMicro);
         }
+        #else
+        cellVal = coarseDimple;
+        cfVal = medCell;
+        #endif
         microGrain = clamp(mix(cfVal * 0.42 + cellVal * 0.58, medCell * 0.62 + cellVal * 0.28 + cfVal * 0.10, postThirdTex), 0.0, 1.0);
         slushBump = slushAmt * smoothstep(0.32, 0.90, microGrain);
         slushCavity = postThirdTex * clamp(
@@ -615,6 +634,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         // Distinct curved liquid meniscus normal along advancing sticky syrup wave fronts!
         vec3 meniscusBend = (T * filmSlope.x + B * filmSlope.y) * (0.46 * smoothstep(0.09, 0.44, filmH) * (1.0 - rimeMaskPre * 0.80));
 
+        #ifndef MOBILE_FAST
         if (bottomPoolZone > 0.01) {
           vec3 pPool = vMatPos * vec3(24.0, 26.0, 22.0) + vec3(uSeedOffset * 1.9, 0.0, 0.0);
           float poolU = vnoiseTex(pPool + vec3(0.35, 0.0, 0.0)) - vnoiseTex(pPool - vec3(0.35, 0.0, 0.0));
@@ -622,6 +642,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           // Keep hanging liquid pouches taut & surface-tension smooth like real clear droplets (no crinkly ripple noise!)
           meniscusBend += (T * poolU + B * poolV) * (0.24 * bottomPoolZone * (1.0 - hangClear * 0.86));
         }
+        #endif
         // Smooth out meniscus noise inside crystal-clear hanging drop pouches so they curve like taut glass drops!
         meniscusBend *= (1.0 - hangClear * 0.65);
         vec3 N_glaze = normalize(N0 - meniscusBend);
@@ -675,12 +696,16 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         vec3 innerPosA = icePos - V * clamp(parallaxDist * 0.36, 0.018, 0.095);
         vec3 innerPosB = icePos - V * clamp(parallaxDist * 0.72, 0.040, 0.19);
         vec4 inSampA = texture(uNoise3D, (innerPosA * 18.0 + warpOff * 2.2 + vec3(uSeedOffset * 1.7)) * INV_P6);
-        vec4 inSampFine = texture(uNoise3D, (innerPosA * 56.0 + vec3(uSeedOffset * 3.1)) * INV_P12);
         vec4 inSampB = texture(uNoise3D, (innerPosB * 24.0 + vec3(-3.1, 6.4, 2.2)) * INV_P6);
-
-        float innerGranuleCoarse = inSampA.r * 0.72 + inSampA.a * 0.28;
+        #ifdef MOBILE_FAST
+        vec4 inSampFine = vec4(inSampA.b, inSampB.g, inSampA.a, inSampB.a);
+        #else
+        vec4 inSampFine = texture(uNoise3D, (innerPosA * 56.0 + vec3(uSeedOffset * 3.1)) * INV_P12);
+        #endif
         float innerGranuleFine = inSampFine.r;
         float innerGranuleMicro = inSampFine.a;
+
+        float innerGranuleCoarse = inSampA.r * 0.72 + inSampA.a * 0.28;
         float deepGranule = inSampB.g * 0.72 + inSampB.a * 0.28;
 
         // Feathery internal freeze-fracture planes & granular snow-ice pockets
@@ -1471,15 +1496,15 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
  * - Razor-crisp dark ruby-brown TIR ring around its outer rim
  * - Tiny sparkling white specular pinpoint!
  */
-function createInternalBubbles(seed: number): {
+function createInternalBubbles(seed: number, isMobile = false): {
   mesh: THREE.InstancedMesh;
   data: Array<{ pos: THREE.Vector3; radius: number; stretchY: number; cosR: number; sinR: number }>;
   dispose(): void;
 } {
-  const count = 760;
+  const count = isMobile ? 320 : 760;
   const rand = mulberry32(seed * 251 + 89);
 
-  const geo = new THREE.SphereGeometry(1, 14, 10);
+  const geo = new THREE.SphereGeometry(1, isMobile ? 8 : 14, isMobile ? 6 : 10);
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -1598,8 +1623,8 @@ export function createPopsicleIceSystem(
   isMobile = false,
   initialRecipe: PopsicleRecipe = DEFAULT_RECIPE,
 ): PopsicleIceSystem {
-  const segU = isMobile ? 84 : 112;
-  const segV = isMobile ? 56 : 96;
+  const segU = isMobile ? 68 : 112;
+  const segV = isMobile ? 48 : 96;
   const vertexCount = (segU + 1) * (segV + 1);
   const positions = new Float32Array(vertexCount * 3);
   const normals = new Float32Array(vertexCount * 3);
@@ -1641,7 +1666,7 @@ export function createPopsicleIceSystem(
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
 
-  const { material: iceMat, uniforms } = createOpticalIceMaterial(initialRecipe);
+  const { material: iceMat, uniforms } = createOpticalIceMaterial(initialRecipe, isMobile);
 
   function setRecipe(nextRecipe: PopsicleRecipe) {
     const pal = resolveOpticalPalette(nextRecipe);
@@ -1681,7 +1706,7 @@ export function createPopsicleIceSystem(
   // DoubleSide so thin curved toppings (e.g. shaved-lemon ribbons) write valid interior depth from both sides
   const solidWorldZMat = createCameraDepthMaterial(1.0, THREE.DoubleSide);
 
-  const bubbles = createInternalBubbles(seed);
+  const bubbles = createInternalBubbles(seed, isMobile);
   bubbles.mesh.frustumCulled = false;
 
   const tmpPos: { x: number; y: number; z: number; hang?: number } = { x: 0, y: 0, z: 0, hang: 0 };
@@ -1759,8 +1784,8 @@ export function createPopsicleIceSystem(
   let meshVersion = 0;
   const isMobileMesh =
     isMobile || (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-  const minMeshDt = isMobileMesh ? 0.032 : 0.018;
-  const minBubbleDt = isMobileMesh ? 0.055 : 0.032;
+  const minMeshDt = isMobileMesh ? 0.040 : 0.018;
+  const minBubbleDt = isMobileMesh ? 0.064 : 0.032;
 
   function update(state: MeltFieldState, bubbleDensity: number, forceMesh = false) {
     uniforms.uTime.value = state.time;

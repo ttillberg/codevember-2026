@@ -41,6 +41,12 @@ import {
   ToppingTextureSet,
 } from './textures';
 
+/** Coarse-pointer or phone-sized viewport uses lighter fruit tessellation (~45% fewer solid triangles). */
+const IS_COMPACT_FRUIT =
+  typeof window !== 'undefined' &&
+  (window.matchMedia('(pointer: coarse)').matches ||
+    Math.min(window.innerWidth, window.innerHeight) <= 820);
+
 export interface FruitItem {
   kind: ToppingId;
   mesh: THREE.Mesh;
@@ -188,7 +194,9 @@ function createStrawberrySliceGeometry(seed: number, thickness = 0.16, variant =
   const isQuarter = variant === 2;
   const isLittlePiece = variant === 3;
 
-  const segAng = isLittlePiece ? 36 : 54;
+  const segAng = isLittlePiece
+    ? IS_COMPACT_FRUIT ? 24 : 36
+    : IS_COMPACT_FRUIT ? 36 : 54;
   const faceRings = [0.0, 0.22, 0.46, 0.68, 0.85, 0.955, 0.995];
   // Outer bevel rings transitioning from front (+halfT) around curved skin/cut rim to back (-halfT)
   const bevelProfile: Array<{ rMul: number; zFrac: number; uvR: number }> = [
@@ -468,8 +476,8 @@ function createBlueberryGeometry(seed: number, variant = 0): THREE.BufferGeometr
   const latSpreadX = 0.96 + rand() * 0.07;
   const latSpreadZ = 0.96 + rand() * 0.07;
 
-  const segU = 32;
-  const segV = 24;
+  const segU = IS_COMPACT_FRUIT ? 20 : 32;
+  const segV = IS_COMPACT_FRUIT ? 14 : 24;
   const geo = new THREE.SphereGeometry(1, segU, segV);
   const pos = geo.attributes.position as THREE.BufferAttribute;
 
@@ -950,8 +958,8 @@ function createRaspberryGeometry(seed: number, variant = 0): THREE.BufferGeometr
     vertBase += rings.length * stride;
   }
 
-  const segU = 12;
-  const segV = 8;
+  const segU = IS_COMPACT_FRUIT ? 8 : 12;
+  const segV = IS_COMPACT_FRUIT ? 6 : 8;
 
   function addDrupelet(
     cxRaw: number,
@@ -1253,7 +1261,11 @@ function createRaspberryGeometry(seed: number, variant = 0): THREE.BufferGeometr
  */
 function createChocolateChunkGeometry(seed: number): THREE.BufferGeometry {
   const rand = mulberry32(seed * 101 + 37);
-  const geo = new THREE.SphereGeometry(1.0, 22, 16);
+  const geo = new THREE.SphereGeometry(
+    1.0,
+    IS_COMPACT_FRUIT ? 14 : 22,
+    IS_COMPACT_FRUIT ? 10 : 16,
+  );
   const pos = geo.attributes.position as THREE.BufferAttribute;
 
   const off = rand() * 25;
@@ -3126,10 +3138,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       state: number;
     }
 
-    const isCompactDevice =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(max-width: 860px)').matches || navigator.maxTouchPoints > 0);
-    const grainCount = isCompactDevice ? 1700 : 3400;
+    const grainCount = IS_COMPACT_FRUIT ? 1600 : 3400;
     const tRand = mulberry32(seed * 977 + 431);
     const tGeo = createTajinFlakeGeometry(seed * 313 + 71);
     const tMat = createTajinMaterial();

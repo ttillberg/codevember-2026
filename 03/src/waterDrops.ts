@@ -200,7 +200,6 @@ interface PendantDrop {
 const MAX_SURFACE_DROPS = 520;
 const MAX_TRAIL_NODES = 1200;
 const MAX_FROST_DROPS = 180;
-const TOTAL_METABALLS = MAX_SURFACE_DROPS + MAX_TRAIL_NODES + MAX_FROST_DROPS;
 
 // Persistent 2D surface wetness & micro-roughness grid wrapped around (uNorm, vNorm)
 // Enables REAL liquid memory: sliding drops paint low-friction wet rivulets that pull subsequent drops into shared meandering streams!
@@ -359,8 +358,9 @@ function createMetaballSplatMaterial(sharedUniforms: WaterDropUniforms): THREE.S
  * Resolves BOTH tall hemispherical merged droplets (`plump ≈ 1.0`) AND delicate flatter
  * glistening wet rivulet traces (`plump ≈ 0.35..0.55`) seamlessly from the SAME unified liquid field!
  */
-function createMetaballResolveMaterial(sharedUniforms: WaterDropUniforms): THREE.ShaderMaterial {
+function createMetaballResolveMaterial(sharedUniforms: WaterDropUniforms, isMobile = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    defines: isMobile ? { MOBILE_FAST: 1 } : {},
     depthTest: false,
     depthWrite: false,
     uniforms: {
@@ -434,18 +434,58 @@ function createMetaballResolveMaterial(sharedUniforms: WaterDropUniforms): THREE
         if (baseTag > 0.42) {
           bool isSolidPx = baseTag > 0.78;
           vec2 r1 = (2.0 * pxScale) * tx;
-          vec2 r2 = (4.2 * pxScale) * tx;
           vec2 pR = (6.2 * pxScale) * tx;
-
-          vec4 p0 = texture2D(uSceneTex, vUv + vec2( pR.x,   0.0));
-          vec4 p1 = texture2D(uSceneTex, vUv + vec2(-pR.x,   0.0));
-          vec4 p2 = texture2D(uSceneTex, vUv + vec2(  0.0,  pR.y));
-          vec4 p3 = texture2D(uSceneTex, vUv + vec2(  0.0, -pR.y));
 
           vec4 c0 = texture2D(uSceneTex, vUv + vec2( r1.x,  r1.y));
           vec4 c1 = texture2D(uSceneTex, vUv + vec2(-r1.x,  r1.y));
           vec4 c2 = texture2D(uSceneTex, vUv + vec2( r1.x, -r1.y));
           vec4 c3 = texture2D(uSceneTex, vUv + vec2(-r1.x, -r1.y));
+
+          #ifdef MOBILE_FAST
+          float oppProbe = 0.0;
+          if (isSolidPx) {
+            oppProbe += ((c0.a > 0.40 && c0.a < 0.72) ? 1.0 : 0.0) + ((c1.a > 0.40 && c1.a < 0.72) ? 1.0 : 0.0)
+                      + ((c2.a > 0.40 && c2.a < 0.72) ? 1.0 : 0.0) + ((c3.a > 0.40 && c3.a < 0.72) ? 1.0 : 0.0);
+          } else {
+            oppProbe += ((c0.a > 0.78) ? 1.0 : 0.0) + ((c1.a > 0.78) ? 1.0 : 0.0)
+                      + ((c2.a > 0.78) ? 1.0 : 0.0) + ((c3.a > 0.78) ? 1.0 : 0.0);
+          }
+          if (oppProbe > 0.01) {
+            vec4 p0 = texture2D(uSceneTex, vUv + vec2( pR.x,   0.0));
+            vec4 p1 = texture2D(uSceneTex, vUv + vec2(-pR.x,   0.0));
+            vec4 p2 = texture2D(uSceneTex, vUv + vec2(  0.0,  pR.y));
+            vec4 p3 = texture2D(uSceneTex, vUv + vec2(  0.0, -pR.y));
+
+            vec3 blurSum = baseScene * 1.15;
+            float wSum = 1.15;
+            float sSum = isSolidPx ? 1.15 : 0.0;
+            float iSum = isSolidPx ? 0.0 : 1.15;
+
+            if (c0.a > 0.15) { blurSum += c0.rgb * 1.00; wSum += 1.00; if (c0.a > 0.78) sSum += 1.00; else if (c0.a > 0.40) iSum += 1.00; }
+            if (c1.a > 0.15) { blurSum += c1.rgb * 1.00; wSum += 1.00; if (c1.a > 0.78) sSum += 1.00; else if (c1.a > 0.40) iSum += 1.00; }
+            if (c2.a > 0.15) { blurSum += c2.rgb * 1.00; wSum += 1.00; if (c2.a > 0.78) sSum += 1.00; else if (c2.a > 0.40) iSum += 1.00; }
+            if (c3.a > 0.15) { blurSum += c3.rgb * 1.00; wSum += 1.00; if (c3.a > 0.78) sSum += 1.00; else if (c3.a > 0.40) iSum += 1.00; }
+
+            if (p0.a > 0.15) { blurSum += p0.rgb * 0.56; wSum += 0.56; if (p0.a > 0.78) sSum += 0.56; else if (p0.a > 0.40) iSum += 0.56; }
+            if (p1.a > 0.15) { blurSum += p1.rgb * 0.56; wSum += 0.56; if (p1.a > 0.78) sSum += 0.56; else if (p1.a > 0.40) iSum += 0.56; }
+            if (p2.a > 0.15) { blurSum += p2.rgb * 0.56; wSum += 0.56; if (p2.a > 0.78) sSum += 0.56; else if (p2.a > 0.40) iSum += 0.56; }
+            if (p3.a > 0.15) { blurSum += p3.rgb * 0.56; wSum += 0.56; if (p3.a > 0.78) sSum += 0.56; else if (p3.a > 0.40) iSum += 0.56; }
+
+            vec3 seamBlur = blurSum / wSum;
+            float sFrac = sSum / wSum;
+            float iFrac = iSum / wSum;
+            float seamBell = clamp(4.0 * sFrac * iFrac, 0.0, 1.0);
+            baseScene = mix(baseScene, seamBlur, smoothstep(0.0, 0.92, seamBell) * 0.95);
+            float shadowBell = pow(seamBell, 1.45);
+            vec3 creaseTint = mix(vec3(0.36, 0.34, 0.34), uShadowTint, 0.78);
+            baseScene = mix(baseScene, baseScene * creaseTint, shadowBell * 0.46);
+          }
+          #else
+          vec2 r2 = (4.2 * pxScale) * tx;
+          vec4 p0 = texture2D(uSceneTex, vUv + vec2( pR.x,   0.0));
+          vec4 p1 = texture2D(uSceneTex, vUv + vec2(-pR.x,   0.0));
+          vec4 p2 = texture2D(uSceneTex, vUv + vec2(  0.0,  pR.y));
+          vec4 p3 = texture2D(uSceneTex, vUv + vec2(  0.0, -pR.y));
 
           float oppProbe = 0.0;
           if (isSolidPx) {
@@ -512,6 +552,7 @@ function createMetaballResolveMaterial(sharedUniforms: WaterDropUniforms): THREE
             vec3 creaseTint = mix(vec3(0.36, 0.34, 0.34), uShadowTint, 0.78);
             baseScene = mix(baseScene, baseScene * creaseTint, shadowBell * 0.46);
           }
+          #endif
         }
 
         // Skip all drop-field fetches when Pass 6a had zero active splats (still keeps berry-ice seam blur above!)
@@ -2427,11 +2468,16 @@ export function createWaterDropSystem(
   seed: number,
   initialMode: DropMode = 'off',
   initialRecipe: PopsicleRecipe = DEFAULT_RECIPE,
+  isMobile = false,
 ): WaterDropSystem {
   const disposables: Array<{ dispose(): void }> = [];
   let dropMode: DropMode = initialMode;
   const debugParams: DropDebugParams = { ...DEFAULT_DROP_DEBUG };
   const initPal = resolveOpticalPalette(initialRecipe);
+  const surfaceDropBudget = isMobile ? 260 : MAX_SURFACE_DROPS;
+  const trailNodeBudget = isMobile ? 600 : MAX_TRAIL_NODES;
+  const frostDropBudget = isMobile ? 96 : MAX_FROST_DROPS;
+  const metaballBudget = surfaceDropBudget + trailNodeBudget + frostDropBudget;
 
   const uniforms: WaterDropUniforms = {
     uSceneTex: { value: null },
@@ -2468,10 +2514,10 @@ export function createWaterDropSystem(
   instGeo.index = baseQuad.index;
   instGeo.attributes.position = baseQuad.attributes.position;
 
-  const centersArr = new Float32Array(TOTAL_METABALLS * 3);
-  const normalsArr = new Float32Array(TOTAL_METABALLS * 3);
-  const paramsArr = new Float32Array(TOTAL_METABALLS * 4);
-  const motionArr = new Float32Array(TOTAL_METABALLS * 3);
+  const centersArr = new Float32Array(metaballBudget * 3);
+  const normalsArr = new Float32Array(metaballBudget * 3);
+  const paramsArr = new Float32Array(metaballBudget * 4);
+  const motionArr = new Float32Array(metaballBudget * 3);
 
   const centersAttr = new THREE.InstancedBufferAttribute(centersArr, 3);
   const normalsAttr = new THREE.InstancedBufferAttribute(normalsArr, 3);
@@ -2486,7 +2532,7 @@ export function createWaterDropSystem(
   instGeo.setAttribute('aNormal', normalsAttr);
   instGeo.setAttribute('aParams', paramsAttr);
   instGeo.setAttribute('aMotion', motionAttr);
-  instGeo.instanceCount = TOTAL_METABALLS;
+  instGeo.instanceCount = metaballBudget;
 
   const splatMat = createMetaballSplatMaterial(uniforms);
   const splatMesh = new THREE.Mesh(instGeo, splatMat);
@@ -2499,7 +2545,7 @@ export function createWaterDropSystem(
 
   // === PASS 6b: FULLSCREEN LIQUID METABALL RESOLVE ===
   const resolveGeo = new THREE.PlaneGeometry(2, 2);
-  const resolveMat = createMetaballResolveMaterial(uniforms);
+  const resolveMat = createMetaballResolveMaterial(uniforms, isMobile);
   const resolveScene = new THREE.Scene();
   resolveScene.add(new THREE.Mesh(resolveGeo, resolveMat));
   disposables.push(resolveGeo, resolveMat);
@@ -2518,7 +2564,7 @@ export function createWaterDropSystem(
   // Crisp jewel refraction + restrained soft studio reflection for vertical stick-edge droplets (no blown-out white D-ring!)
   const stickEdgeDropMat = createPendantDropMaterial(uniforms, 0.028, 0.58, true, true);
   // Pure unit sphere so detached fallMesh matches pinching bulb radius 1:1 with zero size jump!
-  const fallGeo = new THREE.SphereGeometry(1, 24, 18);
+  const fallGeo = new THREE.SphereGeometry(1, isMobile ? 14 : 24, isMobile ? 10 : 18);
   const stickEdgeDropGeo = createStickEdgeDropGeometry();
   disposables.push(pendantMat, pendantFallMat, stickEdgeDropMat, fallGeo, stickEdgeDropGeo);
 
@@ -2645,8 +2691,8 @@ export function createWaterDropSystem(
   const rand = mulberry32(seed * 409 + 19);
   const drops: SurfaceDrop[] = [];
 
-  for (let i = 0; i < MAX_SURFACE_DROPS; i++) {
-    const isRim = i < Math.floor(MAX_SURFACE_DROPS * 0.52);
+  for (let i = 0; i < surfaceDropBudget; i++) {
+    const isRim = i < Math.floor(surfaceDropBudget * 0.52);
     let uNorm: number;
     let vNorm: number;
     let initRadius: number;
@@ -2692,7 +2738,7 @@ export function createWaterDropSystem(
   }
 
   // === CONTINUOUS WET RIVULET TRAIL RING BUFFER ===
-  const trailPool: TrailNode[] = Array.from({ length: MAX_TRAIL_NODES }, () => ({
+  const trailPool: TrailNode[] = Array.from({ length: trailNodeBudget }, () => ({
     uNorm: 0,
     vNorm: 0,
     baseRadius: 0,
@@ -2716,7 +2762,7 @@ export function createWaterDropSystem(
     lifetime: number,
   ) {
     const tn = trailPool[trailCursor];
-    trailCursor = (trailCursor + 1) % MAX_TRAIL_NODES;
+    trailCursor = (trailCursor + 1) % trailNodeBudget;
     tn.uNorm = uNorm;
     tn.vNorm = vNorm;
     tn.baseRadius = radius;
@@ -3800,7 +3846,7 @@ export function createWaterDropSystem(
   }
 
   const frostRand = mulberry32(seed * 1217 + 53);
-  const frostMeltDrops: FrostMeltDrop[] = Array.from({ length: MAX_FROST_DROPS }, () => ({
+  const frostMeltDrops: FrostMeltDrop[] = Array.from({ length: frostDropBudget }, () => ({
     uNorm: 0,
     vNorm: 0,
     radius: 0,
@@ -4743,7 +4789,7 @@ export function createWaterDropSystem(
 
     // Pack glistening small condensation beads spawned instantly where the pointer melted freezer frost!
     if (dropMode !== 'off' && !iceGone && activeIceScale > 0.05) {
-      for (let i = 0; i < frostMeltDrops.length && slot < TOTAL_METABALLS; i++) {
+      for (let i = 0; i < frostMeltDrops.length && slot < metaballBudget; i++) {
         const fd = frostMeltDrops[i];
         if (!fd.alive) continue;
         const baseBevelTuck = smoothstep(0.026, 0.070, fd.vNorm);
