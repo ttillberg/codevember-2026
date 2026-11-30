@@ -489,7 +489,13 @@ function renderAssetControls() {
       const label = document.createElement('div');
       label.className = 'ctrl-label';
       const out = document.createElement('output');
-      const fmt = (n: number) => (ctrl.step >= 1 ? String(Math.round(n)) : n.toFixed(2));
+      const fmt = (n: number) => {
+        if (ctrl.labels) {
+          const idx = Math.round((n - ctrl.min) / ctrl.step);
+          if (idx >= 0 && idx < ctrl.labels.length) return ctrl.labels[idx];
+        }
+        return ctrl.step >= 1 ? String(Math.round(n)) : n.toFixed(2);
+      };
       out.textContent = fmt(val);
       label.innerHTML = `<span>${ctrl.label}</span>`;
       label.append(out);

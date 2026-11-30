@@ -193,7 +193,6 @@ void main() {
 const fragmentShader = /* glsl */ `
 precision highp float;
 uniform vec3 uLightDir;
-uniform float uTime;
 ${mossLighting}
 varying vec2 vUv;
 varying vec3 vCentre;

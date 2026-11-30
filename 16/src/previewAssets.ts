@@ -8,7 +8,7 @@ import { Fungi, type FungusKind, type Cluster } from './fungi';
 import { SPECIES } from './fungarium';
 import { loadModels } from './models';
 import { buildPreviewTrunk, trunkFoot, type Trunk } from './trees';
-import { Foliage } from './foliage';
+import { Foliage, type FoliageLod } from './foliage';
 import { loadOakGeometry, createOakMaterial } from './oak';
 import { buildPreviewFern } from './ferns';
 import { buildPreviewFloorKind } from './floor';
@@ -32,7 +32,7 @@ export const CATEGORY_ORDER: AssetCategory[] = ['Mushrooms', 'Trees', 'Greens', 
 
 export type ControlDef =
   | { kind: 'select'; key: string; label: string; options: { value: string; label: string }[]; default: string; rebuild?: boolean }
-  | { kind: 'range'; key: string; label: string; min: number; max: number; step: number; default: number; rebuild?: boolean }
+  | { kind: 'range'; key: string; label: string; min: number; max: number; step: number; default: number; labels?: string[]; rebuild?: boolean }
   | { kind: 'toggle'; key: string; label: string; default: boolean; rebuild?: boolean };
 
 export interface AssetDefinition {
@@ -416,24 +416,38 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   crownOffset.position.set(-tx, -footY, -tz);
   root.add(crownOffset);
 
+  const mapLodStep = (stepVal: unknown): FoliageLod => {
+    const n = Math.round(Number(stepVal ?? 0));
+    if (n === 1) return 2; // Far · LOD 2
+    if (n === 2) return 1; // Mid · LOD 1
+    if (n === 3) return 0; // Close · LOD 0
+    return -1; // Auto (Distance)
+  };
+
   if (showCrown) {
-    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, leaf: 500, near: 260 });
+    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, mid: 1800, leaf: 500, near: 650 });
     crownOffset.add(foliage.root);
     // Pass camera position transformed into foliage's local space so near-bough 3D needles switch accurately
     const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
     foliage.update([trunk], camLocal);
+    if (!birch) foliage.setLodOverride(mapLodStep(ctx.params.lodStep));
   }
 
   const totalH = 30 * h;
-  const crownR = birch ? 3.2 : spruce ? 4.4 : 4.2;
+  const crownR = birch ? 3.2 : spruce ? 3.4 : 4.2;
   const bounds = new THREE.Box3(
     new THREE.Vector3(-crownR, 0, -crownR),
-    new THREE.Vector3(crownR, totalH * 0.96, crownR),
+    new THREE.Vector3(crownR, totalH * 0.98, crownR),
   );
 
   return {
     root,
     bounds,
+    onParamChange(p) {
+      if (foliage && !birch) {
+        foliage.setLodOverride(mapLodStep(p.lodStep));
+      }
+    },
     update() {
       if (foliage) {
         const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
@@ -1016,15 +1030,30 @@ const TREE_CONTROLS: ControlDef[] = [
   { kind: 'toggle', key: 'showCrown', label: 'Show Crown Foliage', default: true, rebuild: true },
 ];
 
+const CONIFER_TREE_CONTROLS: ControlDef[] = [
+  {
+    kind: 'range',
+    key: 'lodStep',
+    label: 'LOD Step',
+    min: 0,
+    max: 3,
+    step: 1,
+    default: 0,
+    labels: ['Auto (Dist)', 'Far · LOD 2', 'Mid · LOD 1', 'Close · LOD 0'],
+  },
+  ...TREE_CONTROLS,
+];
+
 const treeAssets: AssetDefinition[] = [
   {
     id: 'tree-spruce',
     name: 'Norway Spruce',
-    subtitle: 'Picea abies · trunk + whorled boughs',
+    subtitle: 'Picea abies · 3-tier LOD whorled crown',
     category: 'Trees',
     sourceFile: 'trees.ts · foliage.ts',
     defaultSeed: 14,
-    controls: TREE_CONTROLS,
+    defaultPreset: 'front',
+    controls: CONIFER_TREE_CONTROLS,
     build: (ctx) => buildProceduralTree('spruce', ctx),
   },
   {
@@ -1034,7 +1063,7 @@ const treeAssets: AssetDefinition[] = [
     category: 'Trees',
     sourceFile: 'trees.ts · foliage.ts',
     defaultSeed: 27,
-    controls: TREE_CONTROLS,
+    controls: CONIFER_TREE_CONTROLS,
     build: (ctx) => buildProceduralTree('pine', ctx),
   },
   {

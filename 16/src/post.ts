@@ -57,7 +57,7 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
       uMist: { value: 0.0 }, // ground mist density
       uMistStart: { value: 0.6 }, // clear air out to here
       uGroundY: { value: 0 }, // the ground under the eye: the mist lies on it, not on y = 0
-      uBeam: { value: 0.9 }, // the beams in the air: how much brighter the lit air, darker the shaded
+      uBeam: { value: 0.0 }, // canopy beams on fog off by default (clean haze + depth-based sun shafts only)
       uCanopyMap: { value: null as THREE.Texture | null }, // the crowns' shade from above (foliage.ts), as the floor's
       uCanopyBox: { value: new THREE.Vector3(0, 0, 1) },
       uCanopyAmt: { value: 1 }, // shared with the scene's (main.ts)
@@ -156,9 +156,12 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
           vec3 hz = bg;
           float lum = dot(c, vec3(0.3, 0.55, 0.15)), hl = dot(hz, vec3(0.3, 0.55, 0.15));
           float thin = 1.0 - 0.4 * smoothstep(1.0, 2.5, lum / max(hl, 1e-3));
-          // the mist first, in its own colour, then the haze over distance in the sky's
+          // the mist first, in its own colour, then the haze over distance in the sky's;
+          // gently soften exponential rolloff past 14 m so distant dark trunk silhouettes linger in layered depth
+          float fogZ = max(z - 1.2, 0.0);
+          fogZ = fogZ - max(fogZ - 14.0, 0.0) * 0.58;
           c = mix(c, mistCol(r), mist);
-          c = mix(c, hz, 1.0 - exp(-max(z - 1.2, 0.0) * uFog * thin));
+          c = mix(c, hz, 1.0 - exp(-fogZ * uFog * thin));
         }
         // beams in the air: step along the view ray through the air, out to thirty metres, and at each step ask whether
         // the sun gets down through the crowns there. Lit air brighter, shaded air darker, the difference from the

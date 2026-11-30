@@ -12,7 +12,7 @@ import { World, groundHeight, land, mossAt, puddleAt, type WorldHooks } from './
 import { Puddles } from './puddles';
 import { Props } from './props';
 import { Ferns } from './ferns';
-import { Trees, trunkFoot, trunkRadius, type Trunk } from './trees';
+import { Trees, TREE_RANGE, trunkFoot, trunkRadius, type Trunk } from './trees';
 import { makeDewMaterial } from './dew';
 import { makeAtmosPass, makeLensPass } from './post';
 import { Fungi, type FungusKind } from './fungi';
@@ -205,13 +205,56 @@ float n3(vec3 p) {
              mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 void main() {
-  vec3 N = normalize(vN);
+  vec3 N0 = normalize(vN);
   vec3 L = normalize(uLightDir);
-  // dark green carpet with patches of brown humus
-  vec3 base = mix(vec3(0.016, 0.03, 0.008), vec3(0.05, 0.03, 0.012), smoothstep(0.35, 0.65, n3(vWorldPos * 1.5)));
-  float sun = max(dot(N, L), 0.0) * mix(uShadowFloor, 1.0, canopyAt(vWorldPos));
-  vec3 c = base * (0.45 * skyTint(N, 1.0) + 2.2 * sun);
-  gl_FragColor = vec4(tonemap(grade(c)), 1.0);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+
+  // Multi-scale forest floor relief that stays visibly textured across 6..28 m (never smooth plastic hills)
+  float px = length(fwidth(vWorldPos.xz));
+  float midFade = 1.0 - smoothstep(0.12, 0.55, px);
+  float fineFade = 1.0 - smoothstep(0.05, 0.28, px);
+
+  float macro = n3(vWorldPos * 0.65 + vec3(2.3, 0.0, 4.1));
+  float hummock = n3(vWorldPos * 2.4 + vec3(7.1, 0.0, 1.9));
+  float tuft = mix(0.5, n3(vWorldPos * 6.5 + vec3(11.3, 0.0, 5.7)), midFade);
+  float grain = mix(0.5, n3(vWorldPos * 16.0 + vec3(3.7, 0.0, 8.3)), fineFade);
+  // Crisp mossy clump height + deep dark micro-crevices (simulates the shaded cavities of the 10-shell near moss!)
+  float clump = hummock * 0.48 + tuft * 0.34 + grain * 0.18;
+  float creviceAO = mix(0.32, 1.0, smoothstep(0.22, 0.74, clump));
+
+  // Strong bump normal from mossy pillows & tufts so sunlit slopes break up into bumpy woodland relief
+  float nx = (hummock - 0.5) * 0.45 + (tuft - 0.5) * 0.42 * midFade + (grain - 0.5) * 0.22 * fineFade;
+  float nz = (n3(vWorldPos * 2.4 + vec3(15.2, 0.0, 9.4)) - 0.5) * 0.45 + (n3(vWorldPos * 6.5 + vec3(4.1, 0.0, 13.8)) - 0.5) * 0.42 * midFade;
+  vec3 N = normalize(N0 + vec3(nx, 0.0, nz));
+  float ndv = max(dot(N, V), 0.0);
+
+  // Fade sharp canopy dapples softly into the fog so distant hills don't zebra-stripe
+  float camDist = distance(cameraPosition, vWorldPos);
+  float farCanopy = mix(canopyAt(vWorldPos), 0.36, smoothstep(5.0, 13.0, camDist));
+  float shadow = mix(uShadowFloor, 1.0, farCanopy);
+  float wrap = pow(max(dot(N, L) * 0.62 + 0.38, 0.0), 1.8) * shadow;
+  float sheen = pow(1.0 - ndv, 2.8) * 0.09 * creviceAO * mix(0.35, 1.0, shadow);
+
+  // Deep earthy Nordic forest-floor palette (darker & more olive-peat than raw shell tips so sunny hills never read neon)
+  vec3 deep = mix(vec3(0.005, 0.013, 0.003), vec3(0.008, 0.022, 0.005), smoothstep(0.30, 0.75, macro));
+  vec3 moss = mix(vec3(0.018, 0.052, 0.009), vec3(0.032, 0.066, 0.013), smoothstep(0.35, 0.78, hummock));
+  // Dark peat / pine-needle humus hollows & fallen autumn leaf speckles breaking up every sunny hillside
+  float humus = smoothstep(0.56, 0.82, n3(vWorldPos * 1.35 + vec3(11.0, 0.0, 6.4))) * (1.0 - smoothstep(0.32, 0.72, clump));
+  float leafSpeck = smoothstep(0.70, 0.88, n3(vWorldPos * 10.5 + vec3(9.2, 0.0, 2.7))) * 0.45 * midFade;
+  moss = mix(moss, vec3(0.075, 0.048, 0.014), leafSpeck);
+  deep = mix(deep, vec3(0.022, 0.014, 0.006), leafSpeck * 0.6);
+
+  vec3 velvet = mix(deep, moss, (0.06 + 0.78 * clump) * wrap) + moss * sheen;
+  velvet *= creviceAO;
+  vec3 humusCol = vec3(0.010, 0.008, 0.005) * (0.45 + 1.05 * wrap);
+  velvet = mix(velvet, humusCol, humus * 0.78);
+
+  velvet *= skyTint(N, 1.0 - 0.6 * wrap);
+  velvet += rimLight(N, V) * moss * 0.65 * creviceAO * rimShade(shadow);
+  // Subtle sunlit warmth only on raised mossy crests (never flooding the whole hillside!)
+  velvet += (moss * 0.75 + SUN_GLOW * moss * 0.65) * 0.16 * withSun(V, L) * sunCatch(vWorldPos, shadow) * clump * clump;
+
+  gl_FragColor = vec4(tonemap(grade(velvet)), 1.0);
   #include <colorspace_fragment>
 }
 `;
@@ -234,8 +277,8 @@ scene.add(puddles.root);
 // boulders grown over with the ground's moss
 const boulders = new Boulders(hooks);
 scene.add(boulders.root);
-// the crowns: spruce boughs and birch leaves on the trunks, the light coming down through them
-const foliage = new Foliage(share, lightDir);
+// the crowns: spruce boughs and birch leaves on the trunks within TREE_RANGE (beyond that, pure dark trunk silhouettes)
+const foliage = new Foliage(share, lightDir, { fadeFar: TREE_RANGE });
 scene.add(foliage.root);
 // old oaks in the clearings (a Blender model, loaded on its own)
 const oaks = new Oaks(share);
@@ -252,9 +295,9 @@ const squirrels = new Squirrels(share, {
 });
 scene.add(squirrels.root);
 
-// the floor beyond the chunks: a big plane under the moss following the hills, recentred as you go
+// the floor beyond the chunks: wide rolling terrain extending out past the far silhouette trunk ring (52 m)
 const farSegs = coarse ? 64 : 110;
-const farGeo = new THREE.PlaneGeometry(60, 60, farSegs, farSegs);
+const farGeo = new THREE.PlaneGeometry(108, 108, farSegs, farSegs);
 farGeo.rotateX(-Math.PI / 2);
 const farBase = Float32Array.from((farGeo.attributes.position as THREE.BufferAttribute).array as Float32Array);
 const farFloor = new THREE.Mesh(farGeo, farMat);

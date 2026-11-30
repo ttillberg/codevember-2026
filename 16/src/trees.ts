@@ -9,11 +9,14 @@ import { mossLighting } from './shaders';
 import { groundHeight, TREE_CELL, trunkInCell, type Trunk } from './world';
 import { COARSE } from './perf';
 
-const RANGE = COARSE ? 25 : 34; // trunks are placed this far out
+const RANGE = COARSE ? 20 : 25; // full textured trunks + crowns up to here
+const FAR_RANGE = COARSE ? 38 : 52; // dark trunk silhouettes beyond RANGE into the golden mist (zero foliage cost)
 const LOD_DIST = COARSE ? [3.2, 9] : [4.5, 12]; // fine up to here, mid up to the next, far beyond
 const HEIGHT = 30;
-const MAX = COARSE ? 320 : 600;
+const MAX = COARSE ? 240 : 420;
+const MAX_SIL = COARSE ? 420 : 1200;
 
+export const TREE_RANGE = RANGE;
 export { TREE_CELL, trunkInCell, type Trunk } from './world';
 
 /**
@@ -75,7 +78,7 @@ export function buildPreviewTrunk(
   const r = opts.radius ?? (birch ? 0.16 : 0.28);
   const h = opts.height ?? (birch ? 0.65 : 0.72);
   const turn = opts.turn ?? 0;
-  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: birch ? { BIRCH: 1 } : {} });
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: birch ? { BIRCH: 1, NO_SIL_FADE: 1 } : { NO_SIL_FADE: 1 } });
   setup(mat);
   const geo = trunkGeometry(48, 40, birch ? BIRCH_FLARE : 1);
   const mesh = new THREE.InstancedMesh(geo, mat, 1);
@@ -95,10 +98,12 @@ export function buildPreviewTrunk(
 
 export class Trees {
   readonly root = new THREE.Group();
-  trunks: Trunk[] = []; // all placed, for collisions and the autofocus
+  trunks: Trunk[] = []; // full-detail trunks within RANGE (for foliage, collisions, autofocus)
   changed = false;
   readonly levels: THREE.InstancedMesh[];
   readonly birches: THREE.InstancedMesh[];
+  readonly silhouettes: THREE.InstancedMesh;
+  private farTrunks: Trunk[] = [];
   private cellKey = '';
   private lastSort = new THREE.Vector2(Infinity, Infinity);
 
@@ -117,6 +122,14 @@ export class Trees {
     };
     this.levels = make(false);
     this.birches = make(true);
+
+    // Ultra-lightweight dark silhouette trunks (20 tris/trunk, 1 draw call) extending deep into the distant mist
+    const silMat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: { SILHOUETTE: 1 } });
+    setup(silMat);
+    this.silhouettes = new THREE.InstancedMesh(trunkGeometry(5, 2, 0), silMat, MAX_SIL);
+    this.silhouettes.count = 0;
+    this.silhouettes.frustumCulled = false;
+    this.root.add(this.silhouettes);
   }
 
   update(px: number, pz: number) {
@@ -124,13 +137,17 @@ export class Trees {
     const key = `${ix0},${iz0}`;
     if (key !== this.cellKey) {
       this.cellKey = key;
-      const R = Math.ceil(RANGE / TREE_CELL);
+      const R = Math.ceil(FAR_RANGE / TREE_CELL);
       this.trunks = [];
+      this.farTrunks = [];
       for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
         const t = trunkInCell(ix0 + dx, iz0 + dz);
-        if (!t || Math.hypot(t.x - px, t.z - pz) > RANGE) continue;
+        if (!t) continue;
+        const d = Math.hypot(t.x - px, t.z - pz);
+        if (d > FAR_RANGE) continue;
         if (Math.hypot(t.x, t.z) < 1.6) continue; // none right where you start
-        this.trunks.push(t);
+        if (d <= RANGE) this.trunks.push(t);
+        else this.farTrunks.push(t);
       }
       this.lastSort.set(Infinity, Infinity);
     }
@@ -150,8 +167,18 @@ export class Trees {
       p.set(t.x, trunkFoot(t), t.z);
       lvl.setMatrixAt(cn[lod]++, m.compose(p, q, s));
     }
+    let ns = 0;
+    for (const t of this.farTrunks) {
+      if (ns >= MAX_SIL) break;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.turn);
+      s.set(t.r, t.h, t.r);
+      p.set(t.x, trunkFoot(t), t.z);
+      this.silhouettes.setMatrixAt(ns++, m.compose(p, q, s));
+    }
     this.levels.forEach((l, i) => { l.count = counts[i]; l.instanceMatrix.needsUpdate = true; });
     this.birches.forEach((l, i) => { l.count = bcounts[i]; l.instanceMatrix.needsUpdate = true; });
+    this.silhouettes.count = ns;
+    this.silhouettes.instanceMatrix.needsUpdate = true;
     this.changed = true;
   }
 
@@ -217,6 +244,16 @@ varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec2 vBark;
 varying float vR;
+#ifdef SILHOUETTE
+void main() {
+  DEPTH_ONLY
+  vec3 N = normalize(vNormal);
+  vec3 sil = vec3(0.008, 0.009, 0.008) * (0.65 + 0.35 * skyTint(N, 1.0));
+  sil *= mix(0.55, 1.0, smoothstep(-0.2, 0.4, vBark.y));
+  gl_FragColor = vec4(tonemap(grade(sil)), 1.0);
+  #include <colorspace_fragment>
+}
+#else
 ${common}
 // Up close, the grain on a plate: fine vertical fibres, hairline cracks and subtle micro-pitting.
 float grain(vec2 b) {
@@ -439,6 +476,10 @@ void main() {
   c += col * pow(1.0 - max(dot(N, V), 0.0), 4.0) * max(dot(-V, L), 0.0) * 1.2;
   c += vec3(1.0, 0.9, 0.75) * pow(max(dot(reflect(-L, N), V), 0.0), 30.0) * 0.12 * shadow * (1.0 - dark);
   c += rimLight(N, V) * col * 0.8;
+  #ifndef NO_SIL_FADE
+  vec3 sil = vec3(0.008, 0.009, 0.008) * (0.65 + 0.35 * skyTint(N, 1.0)) * mix(0.55, 1.0, smoothstep(-0.2, 0.4, b.y));
+  c = mix(c, sil, smoothstep(${(RANGE - 6.0).toFixed(1)}, ${(RANGE - 0.5).toFixed(1)}, distance(cameraPosition, vWorldPos)));
+  #endif
   gl_FragColor = vec4(tonemap(grade(c)), 1.0);
   #include <colorspace_fragment>
 }
@@ -554,8 +595,13 @@ void main() {
   // backlit rough silhouette rim
   c += col * pow(1.0 - max(dot(N, V), 0.0), 4.0) * max(dot(-V, L), 0.0) * 1.15 * (0.3 + 0.7 * onPlate) * (0.4 + 0.6 * h);
   c *= mix(0.45, 1.0, smoothstep(-0.2, 0.25, vBark.y)); // dark where it sinks into the moss
+  #ifndef NO_SIL_FADE
+  vec3 sil = vec3(0.008, 0.009, 0.008) * (0.65 + 0.35 * skyTint(N, 1.0)) * mix(0.55, 1.0, smoothstep(-0.2, 0.4, vBark.y));
+  c = mix(c, sil, smoothstep(${(RANGE - 6.0).toFixed(1)}, ${(RANGE - 0.5).toFixed(1)}, distance(cameraPosition, vWorldPos)));
+  #endif
   gl_FragColor = vec4(tonemap(grade(c)), 1.0);
   #include <colorspace_fragment>
 }
+#endif
 #endif
 `;
