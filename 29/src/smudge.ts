@@ -101,8 +101,8 @@ export function createSmudge(renderer: THREE.WebGLRenderer) {
     uAmount: { value: 1 },
     uFill: { value: 1 },
     uTol: { value: 0.5 },
-    uBump: { value: 1.5 },
-    uLumps: { value: 4.5 }, // (as it was with the bump at 1.5 over it)
+    uBump: { value: 0.4 }, // (at the house: the stroke shader makes the marks' relief 1.4 round the pond)
+    uLumps: { value: 10 }, // (set by eye at the house in ?debug)
   };
   const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);

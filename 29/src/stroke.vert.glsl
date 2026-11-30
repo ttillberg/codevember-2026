@@ -116,6 +116,7 @@ void main() {
   float bent = step(1e-4, dot(iBend, iBend));
   // a stroke that follows a curve keeps closer to its form: the turn is in the curve
   float ang = (h1 - 0.5) * mix(0.52, 1.6, t3 * t3) * mix(1.0, 0.25 + 0.75 * t, min(flatK, 1.0)) * (1.0 - 0.6 * bent);
+  if (iSize.z < 0.0) ang *= 0.35; // a mark of a late canvas already runs the way his do there (garden.ts, fromCanvas)
   vec3 T2 = cos(ang) * T + sin(ang) * A;
   vec3 A2 = -sin(ang) * T + cos(ang) * A;
 

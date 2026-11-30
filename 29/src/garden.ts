@@ -6,6 +6,8 @@
 // Measured off the canvas: rail 0.95 m over the deck, posts 1.45 m apart, the arch drops 0.41 m in 3 m,
 // far edge of the water 1 m behind the bridge, the nearest water 3.3 m from the eye.
 
+import { BAKED } from './baked';
+
 export type RGB = [number, number, number];
 type V3 = [number, number, number];
 
@@ -243,6 +245,8 @@ class Brush {
   vary = 1;
   /** A larger brush: every stroke this much longer and wider. */
   gain = 1;
+  /** What the canvas of the place says about a stroke laid here (its colours, which way, how long), or null. */
+  fromCanvas: ((p: V3) => CanvasMark | null) | null = null;
   /** How likely a stroke laid here is a dab instead (0…1): put on with the tip, round and thick, no drag. */
   dabbing: ((p: V3) => number) | null = null;
   /** The year of the place a stroke is laid in. */
@@ -271,6 +275,19 @@ class Brush {
   }
   /** One stroke. len and wid are metres at 10 m from the vantage point: the shader scales them to the canvas. */
   dab(p: V3, t: V3, c: RGB, c2: RGB, len: number, wid: number, layer: number, flat = 0, sway = 0) {
+    // the canvas of the place: its colour there, and the way and the length of its marks there
+    const m = layer !== GROUND && this.fromCanvas ? this.fromCanvas(p) : null;
+    if (m) {
+      const k = this.rand();
+      const own = mix(m.col, m.col2, k * k * 0.6);
+      c = mix(c, own, m.k);
+      c2 = mix(c2, mix(m.col2, m.col, k * 0.4), m.k);
+      const tl = Math.hypot(t[0], t[1], t[2]) || 1;
+      const s = (t[0] * m.dir[0] + t[1] * m.dir[1] + t[2] * m.dir[2]) / tl < 0 ? -1 : 1;
+      const w = 0.9 * m.coh * m.k;
+      t = [t[0] / tl * (1 - w) + m.dir[0] * s * w, t[1] / tl * (1 - w) + m.dir[1] * s * w, t[2] / tl * (1 - w) + m.dir[2] * s * w];
+      len *= 1 + (0.7 + 0.9 * m.coh - 1) * m.k;
+    }
     if (this.n === this.cap) this.grow();
     const i = this.n++;
     this.pos.set(p, i * 3);
@@ -906,6 +923,13 @@ function axis(b: Brush) {
   // The Artist's House is not painted in drags but in dabs, short and thick and every way: more of them the
   // nearer the house, three in four round it (the allée keeps its arcs)
   b.dabbing = (p) => 0.75 * ss(along(p[0], p[2]), 73, 83);
+  // and every mark takes what it can from the canvas of its place (willow, arches, house), most of it
+  b.fromCanvas = (p) => {
+    const t = along(p[0], p[2]);
+    if (t < 13) return fromCanvas('willow', p, 0.8 * (1 - ss(t, 7, 13)));
+    if (t < 76) return fromCanvas('arches', p, 0.8 * ss(t, 17, 22));
+    return fromCanvas('house', p, 0.8 * ss(t, 73, 80));
+  };
   // the marks of the late canvases turn as they go: the willow's in loose S's down the ropes, the rose
   // arches' in arcs and hooks, the last ones round and round the bush
   b.curl = (p) => {
@@ -1340,6 +1364,7 @@ function axis(b: Brush) {
   // ---- the sky over all of it: low enough to stand at the ends of the road
   b.group = GROUP.sky;
   b.dabbing = null;
+  b.fromCanvas = null;
   b.year = () => SKY_YEAR;
   const zenith = at(45, 0, 0), rad = 115;
   // in rings, each dab lapping the next and the ring below: no gaps (a dab is drawn 16 m by 7)
@@ -1368,6 +1393,58 @@ export function paintGarden(seed = 1899): Strokes {
   }
   if (import.meta.env.DEV) console.info('strokes', tally);
   return b.done();
+}
+
+// ---- the late canvases as fields (baked.ts): each has a camera in the garden, where he painted it from.
+// A stroke in the place of a canvas is projected into that camera, and takes from the canvas there its
+// colour, a second colour from just across the mark, the way his marks run there, and how much they run
+// one way (long drags where they do, short where they turn every way).
+
+export type CanvasMark = { col: RGB; col2: RGB; dir: V3; coh: number; k: number };
+type Grid = { w: number; h: number; px: Uint8Array };
+const grids: Record<string, Grid> = {};
+for (const [name, g] of Object.entries(BAKED)) {
+  const bin = atob(g.data), px = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
+  grids[name] = { w: g.w, h: g.h, px };
+}
+type Cam = { pos: V3; fwd: V3; right: V3; up: V3; tanV: number; tanH: number };
+/** A camera as main.ts has it: yaw about y (0 looks down −z), pitch up, vertical field of view in degrees. */
+function canvasCam(pos: V3, yaw: number, pitch: number, fov: number, aspect: number): Cam {
+  const fwd: V3 = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+  const right: V3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const up: V3 = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+  const tanV = Math.tan((fov * Math.PI) / 360);
+  return { pos, fwd, right, up, tanV, tanH: tanV * aspect };
+}
+const aimed = (from: V3, to: V3, fov: number, aspect: number) => {
+  const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  return canvasCam(from, Math.atan2(-d[0], -d[2]), Math.atan2(d[1], Math.hypot(d[0], d[2])), fov, aspect);
+};
+const AXIS_TURN = -Math.PI / 2 - TURN;
+const CAMS: Record<string, Cam> = {
+  // Weeping Willow, 1918–19: from the foot of the bridge, at the first willow
+  willow: aimed(at(2.2, 0.9, 1.5), at(4.9, -2.3, 3.0), 50, 3600 / 2991),
+  // Path under the Rose Arches, 1920–22: from in the allée, down it
+  arches: canvasCam(at(30, 0, 1.5), AXIS_TURN, 0.05, 50, 2839 / 2998),
+  // The Artist's House Seen from the Rose Garden: from HOUSE_STAND (main.ts)
+  house: canvasCam(at(78.6, 0.3, 1.5), AXIS_TURN - 0.48, 0.3, 50, 3365 / 2955),
+};
+function fromCanvas(name: string, p: V3, k: number): CanvasMark | null {
+  const c = CAMS[name], g = grids[name];
+  const d = [p[0] - c.pos[0], p[1] - c.pos[1], p[2] - c.pos[2]];
+  const z = d[0] * c.fwd[0] + d[1] * c.fwd[1] + d[2] * c.fwd[2];
+  if (z < 0.3) return null;
+  const u = 0.5 + (d[0] * c.right[0] + d[1] * c.right[1] + d[2] * c.right[2]) / z / c.tanH / 2;
+  const v = 0.5 - (d[0] * c.up[0] + d[1] * c.up[1] + d[2] * c.up[2]) / z / c.tanV / 2;
+  if (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) return null; // (not the very edge: the frame and the wall are in the photographs)
+  const x = Math.min(g.w - 1, Math.floor(u * g.w)), y = Math.min(g.h - 1, Math.floor(v * g.h));
+  const o = (y * g.w + x) * 8, px = g.px;
+  const th = (px[o + 6] / 255) * Math.PI;
+  // the way on the canvas (x right, y down), as a way in the garden facing that camera
+  const cx = Math.cos(th), cy = -Math.sin(th);
+  const dir: V3 = [c.right[0] * cx + c.up[0] * cy, c.right[1] * cx + c.up[1] * cy, c.right[2] * cx + c.up[2] * cy];
+  return { col: [px[o] / 255, px[o + 1] / 255, px[o + 2] / 255], col2: [px[o + 3] / 255, px[o + 4] / 255, px[o + 5] / 255], dir, coh: px[o + 7] / 255, k };
 }
 
 // ---- where you are, for the timeline

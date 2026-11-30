@@ -256,7 +256,7 @@ const clouded = () => fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) **
 const STANDS: { at: [number, number]; yaw: number; pitch: number }[] = [
   { at: [0, 7.8], yaw: 0, pitch: -0.12 }, // his bank, just through the canvas: the bridge
   { at: [-3.0, 2.3], yaw: Math.atan2(-4.8, 0.6), pitch: -0.36 }, // the left bank near the bridge, out over the water of 1904
-  { at: onAxis(4.6), yaw: AXIS_YAW, pitch: 0.05 }, // under the willows, in 1918
+  { at: onAxis(2.2, 0.9), yaw: Math.atan2(-(onAxis(4.9, -2.3)[0] - onAxis(2.2, 0.9)[0]), -(onAxis(4.9, -2.3)[1] - onAxis(2.2, 0.9)[1])), pitch: 0.36 }, // at the willow, as the canvas has it (garden.ts, CAMS)
   { at: onAxis(30), yaw: AXIS_YAW, pitch: 0 }, // in the allée
   { at: onAxis(78.6, 0.3), yaw: AXIS_YAW - 0.48, pitch: 0.3 }, // HOUSE_STAND: between the yews at the top of the way, looking up at the house as on the canvas
 ];

@@ -120,6 +120,9 @@ void main() {
   // and for the smudge pass, which lights it again after the paint is worked together (smudge.ts): the
   // same relief, with the grooves the bristles leave along the stroke cut deeper
   float relief = height + 0.45 * (bristle - 0.5) * (1.0 - ground) + 0.2 * (fine.r - 0.5);
+  // the marks stand up more early, where they are small and many, than late, where the lumps take over:
+  // the smudge pass's bump is for the house (0.4), this makes it 1.4 round the pond (both set by eye)
+  relief *= mix(3.5, 1.0, smoothstep(0.5, 0.95, vYear));
   vec2 slope = vec2(dFdx(height), dFdy(height));
   // (from the upper left: the normal leans against the slope, so a rise toward the light is in shade)
   float lit = clamp(-dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0);
@@ -145,6 +148,7 @@ void main() {
   float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
   // (how many: where the field rises past a level, lower the more; their height is the smudge pass's)
   float level = mix(0.86, 0.3, uLumpAmount);
-  float lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.35, 0.95, vYear);
+  // (none round the pond and the willow: they come with the arches, and are all there at the house)
+  float lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.6, 0.95, vYear);
   outGroup = vec4(vGroup, vDepth, relief, lumps);
 }
