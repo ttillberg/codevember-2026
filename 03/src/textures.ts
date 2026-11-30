@@ -7,7 +7,7 @@ const IS_COMPACT_TEX =
   typeof window !== 'undefined' &&
   (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 820);
 
-export const CARVE_TEX_W = IS_COMPACT_TEX ? 768 : 1024;
+export const CARVE_TEX_W = IS_COMPACT_TEX ? 960 : 1280;
 export const CARVE_TEX_H = IS_COMPACT_TEX ? 144 : 192;
 
 let cachedNorasLogoImg: HTMLImageElement | null = null;
@@ -445,13 +445,47 @@ export function createWoodTextures(seed = 311): WoodTextures {
     softCanvas.height = ch;
     const bCtx = softCanvas.getContext('2d')!;
 
-    const sc = cw / 1024;
+    const sc = cw / 1280;
+    const logoOffsetX = Math.round(256 * sc);
+    const logoW = cw - logoOffsetX;
+
+    const drawSpacedText = (
+      ctx: CanvasRenderingContext2D,
+      text: string,
+      cx: number,
+      cy: number,
+      tracking: number,
+    ) => {
+      const chars = Array.from(text);
+      const widths = chars.map((ch) => ctx.measureText(ch).width);
+      const totalW = widths.reduce((sum, w) => sum + w, 0) + tracking * Math.max(0, chars.length - 1);
+      let x = cx - totalW * 0.5;
+      for (let i = 0; i < chars.length; i++) {
+        const xPos = x + widths[i] * 0.5;
+        ctx.fillText(chars[i], xPos, cy);
+        ctx.strokeText(chars[i], xPos, cy);
+        x += widths[i] + tracking;
+      }
+    };
 
     const paintLogo = (ctx: CanvasRenderingContext2D, blurPx: number) => {
       ctx.clearRect(0, 0, cw, ch);
       ctx.save();
       ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
-      ctx.drawImage(logoImg, 0, 0, cw, ch);
+      // Little two-line "MADE IN" / "SWEDEN" stamp carved right before the NORAS ♥ PALETAS pill
+      ctx.fillStyle = '#000000';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1.25 * sc;
+      ctx.lineJoin = 'round';
+      ctx.font = `700 ${(32 * sc).toFixed(2)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const stampCx = 158 * sc;
+      const track = 3.2 * sc;
+      drawSpacedText(ctx, 'MADE IN', stampCx, ch * 0.36, track);
+      drawSpacedText(ctx, 'SWEDEN', stampCx, ch * 0.64, track);
+      // Concentric NORAS ♥ PALETAS pill emblem at top of shaft
+      ctx.drawImage(logoImg, logoOffsetX, 0, logoW, ch);
       ctx.restore();
     };
 

@@ -233,12 +233,9 @@ lastMobileFraming = syncBaseFraming(initVP);
 camera.position.copy(BASE_CAM_POS);
 camera.lookAt(BASE_TARGET);
 
-// Subtle cinematic telephoto dolly-back as the popsicle melts + gentle mouse-follow parallax tilt
-const MELT_ZOOM_OUT_MAX = 1.15;
+// Gentle mouse-follow parallax tilt (fixed studio camera distance throughout melt)
 const POINTER_TILT_MAX_YAW = 0.20; // ~11.5° gentle horizontal look-around following pointer
 const POINTER_TILT_MAX_PITCH = 0.095; // ~5.5° gentle vertical tilt following pointer
-let appliedMeltZoom = 0;
-let initialBootDone = false;
 let turntableAngle = 0;
 let tiltTargetX = 0;
 let tiltTargetY = 0;
@@ -247,18 +244,10 @@ let tiltPitch = 0;
 const cameraBaseOffset = new THREE.Vector3().subVectors(BASE_CAM_POS, BASE_TARGET);
 const _camTiltOffset = new THREE.Vector3();
 
-function evalMeltZoomOffset(melt: number): number {
-  const t = clamp((melt - 0.05) / 0.72, 0, 1);
-  return t * t * (3 - 2 * t) * MELT_ZOOM_OUT_MAX;
-}
-
 function updateCameraFromBase(forceRender = false) {
-  const baseDist = cameraBaseOffset.length();
-  if (baseDist < 1e-4) return;
-  const scale = clamp((baseDist + appliedMeltZoom) / baseDist, 0.45, 2.2);
-  const bx = cameraBaseOffset.x * scale;
-  const by = cameraBaseOffset.y * scale;
-  const bz = cameraBaseOffset.z * scale;
+  const bx = cameraBaseOffset.x;
+  const by = cameraBaseOffset.y;
+  const bz = cameraBaseOffset.z;
 
   // Gentle vertical pitch around X, then horizontal yaw (turntable + pointer tilt) around Y
   const cosP = Math.cos(tiltPitch);
@@ -275,19 +264,6 @@ function updateCameraFromBase(forceRender = false) {
   camera.lookAt(BASE_TARGET);
   camera.updateMatrixWorld();
   if (forceRender) renderDirty = true;
-}
-
-function applyMeltCameraZoom(dt: number, immediate = false) {
-  const targetZoom = evalMeltZoomOffset(meltState.melt);
-  const diff = targetZoom - appliedMeltZoom;
-  if (Math.abs(diff) < 1e-4) {
-    appliedMeltZoom = targetZoom;
-    if (immediate) updateCameraFromBase(true);
-    return;
-  }
-  const stepZoom = immediate ? diff : diff * (1 - Math.exp(-dt * 3.8));
-  appliedMeltZoom += stepZoom;
-  updateCameraFromBase(true);
 }
 
 function applyPointerCameraTilt(dt: number) {
@@ -785,7 +761,6 @@ function syncSystemsToMelt(targetMelt: number, resetTransient = false) {
     fruitAssembly.update(meltState, 0, liquidFilm.stickWetness);
     waterDrops.update(meltState, iceSystem, liquidFilm, 0, simParams.speed);
   }
-  applyMeltCameraZoom(0, true);
   renderDirty = true;
 }
 
@@ -831,6 +806,7 @@ function buildPopsicle(seed: number, startMelt = initialMelt) {
   meltState.bottomPool = dropDebug.bottomPool;
   meltState.bottomLobes = [1, 1, 1, 1];
   meltState.pendantPull = [0, 0, 0, 0];
+  meltState.creamy = currentRecipe.base === 'coconut';
   fallFocusBlend = 0;
 
   ensureStudioEnv();
@@ -860,10 +836,6 @@ function buildPopsicle(seed: number, startMelt = initialMelt) {
   iceSystem.update(meltState, simParams.bubbles, true);
   fruitAssembly.update(meltState, 0, liquidFilm.stickWetness);
   waterDrops.update(meltState, iceSystem, liquidFilm, 0, simParams.speed);
-  if (paused || !initialBootDone) {
-    applyMeltCameraZoom(0, true);
-    initialBootDone = true;
-  }
   syncCustomizeUI();
   if (toppingDebugMode !== 'off' || floatAirRaspberry) {
     applyToppingDebugVisibility();
@@ -877,6 +849,7 @@ function applyRecipe(nextRaw: PopsicleRecipe, forceRefreezeIfMelted = true) {
   const prevToppingsKey = currentRecipe.toppings.join(',');
   const next = normalizeRecipe(nextRaw);
   currentRecipe = next;
+  meltState.creamy = currentRecipe.base === 'coconut';
 
   const baseChanged = next.base !== prevBase;
   const flavorsChanged = next.flavors.join(',') !== prevFlavorsKey;
@@ -928,6 +901,7 @@ function resetMelt() {
   meltState.bottomPool = dropDebug.bottomPool;
   meltState.bottomLobes = [1, 1, 1, 1];
   meltState.pendantPull = [0, 0, 0, 0];
+  meltState.creamy = currentRecipe.base === 'coconut';
   fallFocusBlend = 0;
   fruitAssembly?.reset();
   liquidFilm?.reset();
@@ -937,7 +911,6 @@ function resetMelt() {
     fruitAssembly.update(meltState, 0, liquidFilm.stickWetness);
     waterDrops.update(meltState, iceSystem, liquidFilm, 0, simParams.speed);
   }
-  applyMeltCameraZoom(0, true);
   renderDirty = true;
 }
 
@@ -1355,7 +1328,6 @@ let suppressPresetClickUntil = 0;
 function computeVisiblePresetCount(vw: number): number {
   if (vw <= 600) return 3;
   if (vw <= 740) return 5;
-  if (vw <= 860) return 7;
   return POPSICLE_PRESETS.length;
 }
 
@@ -2818,9 +2790,6 @@ function tick(now: number) {
     }
   }
 
-  if (dt > 0) {
-    applyMeltCameraZoom(dt, false);
-  }
   applyPointerCameraTilt(rawDt);
 
   // Always drive grabbed fruit spring & soft flex in real time (even during Pause or Slow-Mo!)
@@ -2842,8 +2811,7 @@ window.addEventListener('resize', () => {
   if (nextMobileFraming !== lastMobileFraming) {
     lastMobileFraming = nextMobileFraming;
     cameraBaseOffset.subVectors(BASE_CAM_POS, BASE_TARGET);
-    appliedMeltZoom = 0;
-    applyMeltCameraZoom(0, true);
+    updateCameraFromBase(true);
   }
   camera.aspect = vp.w / vp.h;
   camera.updateProjectionMatrix();
@@ -2990,7 +2958,7 @@ if (paused && !holdLoader) {
   renderFrame();
 } else {
   // Interactive boot: instant wireframe drawing + staggered GPU warm-up + smooth 1.6s reveal!
-  applyMeltCameraZoom(0, true);
+  updateCameraFromBase(true);
   renderFrame();
   void bootAsync().then(() => {
     if (toppingDebugMode !== 'off' || floatAirRaspberry) {
@@ -3017,7 +2985,6 @@ if (paused && !holdLoader) {
         iceSystem.update(meltState, simParams.bubbles);
         fruitAssembly.update(meltState, dt * fruitScale, liquidFilm.stickWetness, liquidFilm);
         waterDrops.update(meltState, iceSystem, liquidFilm, dt * fluidScale, simParams.speed);
-        applyMeltCameraZoom(dt, false);
       }
     }
     renderFrame();
@@ -3099,7 +3066,6 @@ if (paused && !holdLoader) {
     turntableAngle = 0;
     camera.position.set(x, y, z);
     cameraBaseOffset.subVectors(camera.position, BASE_TARGET);
-    appliedMeltZoom = 0;
     camera.lookAt(BASE_TARGET);
     camera.updateMatrixWorld();
     renderFrame();

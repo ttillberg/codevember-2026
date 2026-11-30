@@ -152,6 +152,8 @@ export interface MeltFieldState {
   bottomLobes?: [number, number, number, number];
   /** Live gravity stretch & elastic capillary recoil [L0, L1, R0, R1] coupled to all 6 hanging bottom drops */
   pendantPull?: [number, number, number, number];
+  /** True for milk/cream paletas: melts smoothly & silkily without craggy crystalline water-ice erosion */
+  creamy?: boolean;
 }
 
 export function hasLocalHeat(state: MeltFieldState): boolean {
@@ -343,6 +345,7 @@ export interface ProfileFrameCache {
   pullR0: number;
   pullR1: number;
   hasHeatSpots: boolean;
+  creamy: boolean;
 }
 
 export interface ProfileRowCache {
@@ -402,6 +405,7 @@ const _sharedFrameCache: ProfileFrameCache = {
   pullR0: 0,
   pullR1: 0,
   hasHeatSpots: false,
+  creamy: false,
 };
 
 const _sharedRowCache: ProfileRowCache = {
@@ -453,9 +457,10 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.botBevel = 0.072 + bulletTaper * 0.24 + endRound * 0.16;
   out.flatKeep = 0.86 * (1.0 - bulletTaper * 0.62) * (1.0 - endRound * 0.85);
   out.fluteCenter = POPSICLE.fluteX * (1.0 - m * 0.25);
+  out.creamy = Boolean(state.creamy);
   out.waveScale = (1.0 - collapse * 0.78) * iceAmount;
-  // Porous crystalline silhouette erosion emerges right as active melting begins after frost clears
-  out.erodeScale = smoothstep(0.185, 0.34, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
+  // Porous crystalline silhouette erosion emerges on water ice; milk/cream paletas stay silky & smooth!
+  out.erodeScale = out.creamy ? 0 : smoothstep(0.185, 0.34, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
   out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.01, FROST_CLEAR_MELT + 0.02, rawMelt);
   out.so = state.seedOffset;
   out.timeMacroY = state.time * 0.012;
@@ -672,11 +677,14 @@ export function evaluatePopsicleVertex(
     crystalErode = (nSlush * 0.020 + nTooth * 0.018) * frame.erodeScale * erodeBodyMask;
   }
   const meltAmp = (0.004 + effMelt * 0.052) * frame.waveScale;
+  const creamMacroScale = frame.creamy ? 0.62 : 1.0;
+  const creamRivScale = frame.creamy ? 0.18 : 1.0;
+  const creamSlushScale = frame.creamy ? 0.12 : 1.0;
 
   const edgeWave =
-    nMacro * meltAmp * (0.65 + 0.55 * absSinT) +
-    nRivulet * (0.0025 + effMelt * 0.018) * frame.waveScale +
-    nSlush * (0.014 * slushFactor) * frame.waveScale;
+    nMacro * meltAmp * (0.65 + 0.55 * absSinT) * creamMacroScale +
+    nRivulet * (0.0025 + effMelt * 0.018) * frame.waveScale * creamRivScale +
+    nSlush * (0.014 * slushFactor) * frame.waveScale * creamSlushScale;
 
   // Apply crisp crystalline micro-erosion strongly on the X silhouette edges and more gently on Z faces
   // so front faces showcase crisp pixel-level ice-pebble relief instead of coarse vertex lumps!

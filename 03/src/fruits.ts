@@ -2495,11 +2495,11 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
           vec3 targetStain = mix(dampStainedWood, deepStickyTip, wasSubmerged * (0.28 + 0.22 * revealedUpper));
           diffuseColor.rgb = mix(diffuseColor.rgb, targetStain, soakFront * (0.58 + 0.38 * fullSoak));
 
-          // Hidden carved NORAS ♥ PALETAS pill emblem concentrically at the top of the front birch shaft!
+          // Hidden carved "MADE IN / SWEDEN" + NORAS ♥ PALETAS pill emblem concentrically at the top of the front birch shaft!
           // Single 5-tap pass shared directly with lights_fragment_end (halves uCarveMap texture bandwidth!)
           float frontFace = smoothstep(0.45, 0.78, vStickWorldNormal.z);
           sSharedFrontFace = frontFace;
-          vec2 carveUv = vec2((vStickWorldPos.y + 0.3331) / 0.8448, (-vStickWorldPos.x + 0.0792) / 0.1584);
+          vec2 carveUv = vec2((vStickWorldPos.y + 0.5443) / 1.0560, (-vStickWorldPos.x + 0.0792) / 0.1584);
           if (frontFace > 0.01 && carveUv.x > 0.005 && carveUv.x < 0.995 && carveUv.y > 0.005 && carveUv.y < 0.995) {
             vec2 cTex = texture2D(uCarveMap, carveUv).rg;
             float depth = cTex.r * frontFace;
