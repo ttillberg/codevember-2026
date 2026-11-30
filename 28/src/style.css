@@ -98,3 +98,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   position: fixed; z-index: 3; left: max(24px, env(safe-area-inset-left)); top: max(24px, env(safe-area-inset-top)); pointer-events: none;
   color: #e8e3d6; opacity: 0.8; font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em;
 }
+
+/* a white room: the page's own words go dark */
+.white .sound, .white .fps { color: #1c1a16; }
+

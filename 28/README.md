@@ -185,7 +185,7 @@ pnpm -C 28 dev                                                             # htt
 - The light is in the middle (`inside`): the comb is lit from behind, all round, and the wax glows where it goes
   through it (subsurface scattering by hand: more the more the eye looks along the light, thin wax and the walls
   nearer the lamp more). On the outer ball three in ten cells are filled, honey mostly, a few capped; the rest are tubes.
-- A tenth of all the bees is always in the air (`?away=0.1`, 0 for none; the readout says how many), so two in ten are in the inner ball, seven on the outer and one flying:
+- A quarter of all the bees is always in the air (`?away=0.25`, 0 for none; the readout says how many), the rest on the one ball (`?balls=2` for a second inside it):
   one lands as another leaves. Out, a bee chases a point that goes round the ball on a great circle of its own, for
   7 to 15 s; it then picks a place on the ball, goes to just above it and comes down. Wings open and beating, legs
   trailing, nose up. A flying bee has the heading a walking one has (along the ground, a vector in the tangent plane,
@@ -195,11 +195,11 @@ pnpm -C 28 dev                                                             # htt
   ball's bees stay.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
-- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.5 pixels to a pixel at most: at 4 and
+- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.25 pixels to a pixel at most: at 4 and
   2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
   second in ms, so a hitch shows even when the average is fine.
-- The inner ball is close under the outer (0.8 of its radius), with two in ten of the bees. They are seen through the
+- The comb is left out for now (`?cells` brings it back). The inner ball is close under the outer (0.9 of its radius), with two in ten of the bees. They are seen through the
   tubes, in the dark, and are never a hero; their body is by size like the others', so one the camera comes near has its coat.
 - The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`
   none; it stops when paused, and the hand can still take over).

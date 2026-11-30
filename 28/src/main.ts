@@ -7,7 +7,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeHive, lightOn, type Hive } from './hive';
-import { makePost } from './post';
+import { makePost, gpuMs } from './post';
+import { noiseTexture } from './noise';
 import { makeBuzz } from './buzz';
 
 const query = new URLSearchParams(location.search);
@@ -21,10 +22,10 @@ const tune = {
   ssao: Number(query.get('ssao') ?? (crowd ? 1 : 0)), // dark in creases
   look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
   focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
-  dim: crowd === 1 ? 0 : 1, // how dark what is far from the hive goes (one bee: not at all)
+  dim: crowd === 1 || (crowd > 0 && !query.has('dark')) ? 0 : 1, // how dark what is far from the hive goes (one bee, or a white room: not at all)
   debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
 };
-const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 2)) || 1)); // ?balls=1: one ball, not two, one inside the other
+const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 1)) || 1)); // ?balls=2: two balls, one inside the other (one is the default)
 let hive: Hive | undefined;
 // ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
 // button, starts it; the button and the m key then switch it. ?mute starts it off.
@@ -616,6 +617,8 @@ function plushFirst(g: THREE.BufferGeometry) {
   g.addGroup(plush.length, rest.length, 1);
 }
 
+let cheapEye: THREE.Material | undefined;
+let cheapBody: THREE.Material | undefined; // (the chitin without its fine noise, for the sparser levels of a crowd)
 function shellMaterial(skin: THREE.Mesh) {
   plushFirst(skin.geometry);
   // (coverage by alpha is for drawing straight to the window: the fluff pass needs the alpha, and softens the edge itself)
@@ -940,6 +943,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     } else if (was.name === 'eye') {
       eyes = mesh;
       mesh.material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.1 });
+      cheapEye = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18 });
     } else {
       // chitin: dark, and polished where the hair leaves it bare (the legs, the rear of each plate)
       // (not glass: a soft shine, and finely pitted, see the grain below)
@@ -958,6 +962,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
         shader.uniforms.uCoat = { value: (coatPicture ??= abdomenCoat()) };
         shader.uniforms.uPlush = { value: (plushPicture ??= plushGround()) };
         shader.uniforms.uBare = bare;
+        shader.uniforms.uNoise = { value: noiseTexture() };
         shader.uniforms.uGrade = grade;
         shader.uniforms.uGlow = glow;
         shader.fragmentShader = shader.fragmentShader
@@ -971,13 +976,8 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             float bh1(float n) { return fract(sin(n * 91.345) * 47453.5453); }
             float bh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
             float bn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(bh1(i), bh1(i + 1.0), f); }
-            float bn3(vec3 p) {
-              vec3 i = floor(p), f = fract(p);
-              f = f * f * (3.0 - 2.0 * f);
-              float n = i.x + i.y * 57.0 + i.z * 113.0;
-              return mix(mix(mix(bh1(n), bh1(n + 1.0), f.x), mix(bh1(n + 57.0), bh1(n + 58.0), f.x), f.y),
-                         mix(mix(bh1(n + 113.0), bh1(n + 114.0), f.x), mix(bh1(n + 170.0), bh1(n + 171.0), f.x), f.y), f.z);
-            }`)
+            uniform highp sampler3D uNoise;
+            float bn3(vec3 p) { return texture(uNoise, p * 0.015625).r; }`)
           .replace('#include <color_fragment>', `#include <color_fragment>
             if (vPlate.x > 0.5 && vPlate.x < 1.5) {
               float plate = 1.0 - vPlate.y;          // a glb's v runs the other way
@@ -1024,15 +1024,20 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               beeRelief = ground.a * coated * 0.0012;
               beeGlow = coated;
               if (vPlate.x < 2.5 && vRest0.y > 0.1 && abs(vRest0.z) < 0.28) {
-                vec3 grain = floor(vRest0 * 330.0);
-                float speck = bh2(grain.xy + grain.z * 17.0);
                 // the bare middle of the back (the scutum): polished shell the colour of a dark bottle, green in it
                 beeScutum = beeCore(vRest0);
+                #ifdef BEE_CHEAP
+                // (a small bee: no grain to see, the average of what it would be)
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.04, 0.012), 0.9 * beeScutum);
+                #else
+                vec3 grain = floor(vRest0 * 330.0);
+                float speck = bh2(grain.xy + grain.z * 17.0);
                 // dark bottle green, with patches of dark ochre in it, finely grained
                 float ochre = smoothstep(0.38, 0.72, bn3(vRest0 * 38.0) * 0.65 + bn3(vRest0 * 150.0) * 0.35);
                 diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.006, 0.02, 0.013), vec3(0.15, 0.095, 0.02), 0.75 * ochre), 0.9 * beeScutum);
                 beeDust = step(0.94, speck) * (1.0 - coated) * (1.0 - beeScutum);   // (none on the bare middle: polished, no specks)
                 diffuseColor.rgb += beeDust * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(speck * 91.0)) * 0.6;
+                #endif
               }
               // the skull, bare between the eyes: black polished shell
               if (vPlate.x > 2.5) {
@@ -1044,6 +1049,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             // Chitin is not glass. It is finely pitted, and that breaks its shine into a rough glitter: a grain in
             // the relief and in how rough it is, wherever hair does not cover it (and gone where a pit would be
             // smaller than a pixel).
+            #ifndef BEE_CHEAP
             beeGrain = bn3(vRest0 * 85.0) * 0.6 + bn3(vRest0 * 210.0) * 0.4;
             beeRelief += (1.0 - beeHair) * (beeGrain - 0.5) * 0.0011 * (1.0 + 2.5 * beeScutum) * (1.0 - clamp(length(fwidth(vRest0)) * 85.0, 0.0, 1.0));
             // and here and there a pit catches the light, green or gold, on the plates and the head as on the back
@@ -1053,25 +1059,34 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               float lit = step(0.965, glint) * (1.0 - beeHair) * (1.0 - clamp(length(fwidth(vRest0)) * 200.0, 0.0, 1.0));
               diffuseColor.rgb += lit * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(glint * 57.0)) * 0.4;
               beeDust = max(beeDust, lit * 0.8);
-            }`)
+            }
+            #endif`)
           // light gets in among hair from all round: the ground glows as the hairs over it do
           .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.14 * beeSelf() + beeRim(diffuseColor.rgb, normal, vViewPosition)) * beeGlow;')
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            #ifndef BEE_CHEAP
             {
               vec3 spot = -vViewPosition, dpx = dFdx(spot), dpy = dFdy(spot);
               vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
               float det = dot(dpx, r1);
               normal = normalize(abs(det) * normal - sign(det) * (dFdx(beeRelief) * r1 + dFdy(beeRelief) * r2));
-            }`)
+            }
+            #endif`)
           .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
             material.roughness = mix(mix(material.roughness + (beeGrain - 0.45) * 0.4, 1.0, max(vHairy, beeHair * 0.8)), 0.15, beeDust);
             material.roughness = mix(material.roughness, 0.22, beeScutum);
+            #ifdef USE_CLEARCOAT
             material.clearcoat *= 1.0 - max(vHairy, beeHair);
-            material.clearcoat = mix(material.clearcoat, 1.0, beeScutum);`)
+            material.clearcoat = mix(material.clearcoat, 1.0, beeScutum);
+            #endif`)
           // for the fluff pass: the painted plush is fur as well, most of the way
           .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + 0.7 * beeGlow;' : '#include <dithering_fragment>');
       };
       mesh.material = chitin;
+      // the same, without the grain, the glints and the bump, for the sparser bodies: small bees are most of a crowd
+      cheapBody = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4 }); // (and no clear coat: a second shine for every light)
+      cheapBody.defines = { BEE_CHEAP: '' };
+      cheapBody.onBeforeCompile = chitin.onBeforeCompile;
       body = mesh;
     }
     parts.push(mesh);
@@ -1088,19 +1103,20 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     bare.value = coat ? 0.75 : 1; // (most of the crowd has no shells over its ground: the ground is its coat)
     hive = makeHive(Object.entries(part).map(([name, mesh]) => ({
       name, geometry: mesh.geometry, material: mesh === wing.mesh ? wing.far! : (mesh.material as THREE.Material), names,
+      sparse: mesh === body ? cheapBody : mesh === eyes ? cheapEye : undefined,
     })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : undefined)); // (one bee: on the ball a crowd of 2000 has)
     scene.add(hive.group);
     // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
     // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
     // degrees a crowd opens through that is 1.3 radii (a wide lens close), with 30 four (that is scale 1).
-    camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 90, FOV[0], FOV[1]);
+    camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 45, FOV[0], FOV[1]);
     camera.updateProjectionMatrix();
     const away = THREE.MathUtils.clamp(hive.radius / Math.sin(Math.min(1.5, THREE.MathUtils.degToRad(camera.fov / 2) * 1.12)), hive.radius * 1.15, hive.radius * 6);
     controls.target.set(0, 0, 0);
     camera.position.set(0.3, 0.5, 4.2).normalize().multiplyScalar(away);
     home = camera.position.distanceTo(controls.target);
     controls.maxDistance = home / SCALES[SCALES.length - 1] + 1;
-    controls.minDistance = hive.radius * 1.12; // (no nearer than a bee's height and a bit over the bees' backs: x1.16 of the start at 90 degrees)
+    controls.minDistance = hive.radius + 0.9; // (no nearer than a bee's height and a little over the bees' backs)
     if (query.has('scale')) seen(Number(query.get('scale')) || 1);
     camera.far = controls.maxDistance * 1.5;
     camera.updateProjectionMatrix();
@@ -1601,6 +1617,9 @@ under.position.set(0, -6, 4);
 under.visible = false;
 scene.add(under);
 let lightGoal = query.get('light') === '0' ? 0 : 1;
+// A white room (?dark for the dark one): the paper white, no vignette, and nothing goes darker for being far from the hive
+const WHITE = crowd > 0 && !query.has('dark');
+if (WHITE) document.body.classList.add('white');
 const warm = { sun: new THREE.Color(0xffb870), fill: new THREE.Color(0xffa050), room: new THREE.Color(0x0e0703) };
 const cold = { sun: new THREE.Color(0x6f8cc8), fill: new THREE.Color(0x3c5a9a), room: new THREE.Color(0x05070c) };
 function lighting(dt: number) {
@@ -1615,7 +1634,8 @@ function lighting(dt: number) {
   scene.environmentIntensity = THREE.MathUtils.lerp(0.2, 0.1, l);
   glow.value = THREE.MathUtils.lerp(0.15, 0.8, l);
   grade.value.set(THREE.MathUtils.lerp(0.45, 0.85, l), THREE.MathUtils.lerp(0.5, 0.62, l), THREE.MathUtils.lerp(0, 0.2, l)); // how much colour, how bright, how amber
-  paper.value.copy(cold.room).lerp(warm.room, l);
+  if (WHITE) paper.value.set(0xffffff);
+  else paper.value.copy(cold.room).lerp(warm.room, l);
   renderer.setClearColor(paper.value);
 }
 function lightButton() {
@@ -1646,7 +1666,7 @@ function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
     const focus = camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus;
-    const done = post.render(scene, camera, { focus, dof: tune.dof, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
+    const done = post.render(scene, camera, { focus, dof: tune.dof, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
     drew.tris = done.tris;
     drew.calls = done.calls;
   } else {
@@ -1660,8 +1680,8 @@ function draw() {
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight; // the canvas is half the window beside a reference
   if (!w || !h) return; // a window not shown yet has no size, and a camera with no aspect is lost for good
-  // the hive is drawn at 1.5 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(query.get('dpr')) || (crowd ? 1.5 : 2)));
+  // the hive is drawn at 1.25 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(query.get('dpr')) || (crowd ? 1.25 : 2)));
   renderer.setSize(w, h, false);
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   post?.resize(size.x, size.y);
@@ -1693,7 +1713,7 @@ function cost(t: number) {
 
 // ?fps: a meter in the corner, frames a second and the slowest frame of the last half second
 let meter: HTMLElement | undefined, meterFrames = 0, meterSince = 0, meterWorst = 0;
-if (query.has('fps')) {
+if (query.has('fps') || query.has('gpu')) {
   meter = document.createElement('div');
   meter.className = 'fps';
   document.body.append(meter);
@@ -1702,7 +1722,8 @@ function fpsMeter(t: number, ms: number) {
   meterFrames++;
   meterWorst = Math.max(meterWorst, ms);
   if (t - meterSince < 500) return;
-  meter!.textContent = `${Math.round((meterFrames * 1000) / (t - meterSince))} fps · worst ${Math.round(meterWorst)} ms`;
+  const chip = Object.entries(gpuMs).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ');
+  meter!.textContent = `${Math.round((meterFrames * 1000) / (t - meterSince))} fps · worst ${Math.round(meterWorst)} ms${chip ? ` · gpu ms: ${chip}` : ''}`;
   meterFrames = 0;
   meterWorst = 0;
   meterSince = t;
@@ -1724,7 +1745,7 @@ function frame(t: number) {
     if (paused) hive.refresh();
     else hive.step(dt);
     lighting(dt);
-    buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.12) / 1.4, 0, 1), lightOn.value, paused);
+    buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.06) / 1.4, 0, 1), lightOn.value, paused);
     placeHeroes();
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target

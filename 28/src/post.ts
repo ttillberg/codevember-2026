@@ -22,12 +22,39 @@ export type Look = {
   time: number;
   dim?: { centre: THREE.Vector3; from: number; to: number; amount: number }; // darker the further from a point (cm, in the world): none by `from`, nearly black by `to`
   debug?: number; // 1: how much each pixel blurs, 2: how far it is (to 50 cm)
+  vignette?: number; // how dark the corners of the grade, 1 (the default) to 0
 };
 
+/** ?gpu: milliseconds on the graphics chip for each stage of the last frames (Chrome: EXT_disjoint_timer_query_webgl2) */
+export const gpuMs: Record<string, number> = {};
+
 export function makePost(renderer: THREE.WebGLRenderer) {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const timer = new URLSearchParams(location.search).has('gpu') ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+  const pending: { name: string; query: WebGLQuery }[] = [];
+  /** run a stage, timed on the chip when asked for */
+  const timed = (name: string, stage: () => void) => {
+    if (!timer) return stage();
+    const query = gl.createQuery()!;
+    gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+    stage();
+    gl.endQuery(timer.TIME_ELAPSED_EXT);
+    pending.push({ name, query });
+  };
+  const collect = () => {
+    if (!timer) return;
+    const lost = gl.getParameter(timer.GPU_DISJOINT_EXT);
+    while (pending.length && gl.getQueryParameter(pending[0].query, gl.QUERY_RESULT_AVAILABLE)) {
+      const { name, query } = pending.shift()!;
+      if (!lost) gpuMs[name] = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(query);
+    }
+  };
   const paper = { value: new THREE.Color(0xe8e3d6) };
   const spread = { value: 3 }; // pixels fur spreads
-  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1) });
+  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Number(new URLSearchParams(location.search).get('msaa') ?? 4), depthTexture: new THREE.DepthTexture(1, 1) });
+  // The occlusion is soft and slow-changing: ?aores=0.5 draws it at half the size of the picture, a quarter of the pixels (not measured to win much).
+  const aoScale = Number(new URLSearchParams(location.search).get('aores') ?? 1) || 1;
   const occlusion = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const mid = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const pixel = { value: new THREE.Vector2(1, 1) };
@@ -103,7 +130,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
     uniform sampler2D tFrame, tAO;
     uniform vec2 uPixel;
     uniform vec3 uPaper;
-    uniform float uSpread, uAoOn, uExposure, uDimOn, uDimFrom, uDimTo, uDimAmount;
+    uniform float uSpread, uAoOn, uExposure, uDimOn, uDimFrom, uDimTo, uDimAmount, uAoTap;
     uniform vec3 uCentre;
     varying vec2 vUv;
     // the tone mapping the page has always had (three's Neutral), by hand: this pass draws to a target, where three
@@ -146,7 +173,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       }
       vec3 col = sum / n;
       // the occlusion, its 4 by 4 pattern averaged by four taps between the pixels
-      vec2 o = uPixel;
+      vec2 o = uPixel * uAoTap; // (the pixel of the occlusion, which is drawn smaller than the picture)
       float ao = (texture2D(tAO, vUv + vec2(-o.x, -o.y)).r + texture2D(tAO, vUv + vec2(o.x, -o.y)).r
                 + texture2D(tAO, vUv + vec2(-o.x, o.y)).r + texture2D(tAO, vUv + vec2(o.x, o.y)).r) * 0.25;
       col *= mix(1.0, ao, min(here.a, 1.0) * uAoOn);
@@ -157,14 +184,14 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       // the light is in the hive: what is further from it is darker
       if (uDimOn > 0.5 && near < uFar * 0.99) col *= mix(1.0, 0.08, uDimAmount * smoothstep(uDimFrom, uDimTo, length(viewPos(vUv, near) - uCentre)));
       gl_FragColor = vec4(col, near);
-    }`, { tFrame: { value: buffer.texture }, tDepth: { value: buffer.depthTexture }, tAO: { value: occlusion.texture }, uPaper: paper,
+    }`, { tFrame: { value: buffer.texture }, tDepth: { value: buffer.depthTexture }, tAO: { value: occlusion.texture }, uAoTap: { value: 1 / aoScale }, uPaper: paper,
       uSpread: spread, uAoOn: { value: 0 }, uExposure: { value: 1 }, uDimOn: { value: 0 }, uDimFrom: { value: 1 }, uDimTo: { value: 2 }, uDimAmount: { value: 1 }, uCentre: { value: new THREE.Vector3() }, uNear: cam.uNear, uFar: cam.uFar, uP00: cam.uP00, uP11: cam.uP11 });
 
   // ---- the lens
   const lensPass = pass(`
     uniform sampler2D tMid;
     uniform vec2 uPixel;
-    uniform float uFocus, uAperture, uMaxCoc, uDof, uLook, uLight, uTime, uBloom, uBloomR, uDebug;
+    uniform float uFocus, uAperture, uMaxCoc, uDof, uLook, uLight, uTime, uBloom, uBloomR, uDebug, uVig;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     // how many pixels across a point at distance z blurs, focused at uFocus
@@ -210,13 +237,15 @@ export function makePost(renderer: THREE.WebGLRenderer) {
         float sat = mix(0.85, 1.12, uLight);
         g = mix(vec3(dot(g, vec3(0.299, 0.587, 0.114))), g, sat);
         vec2 d = (vUv - 0.5) * vec2(1.25, 1.0);
-        g *= 1.0 - 0.3 * smoothstep(0.3, 0.85, length(d) * 1.4);
+        g *= 1.0 - 0.3 * uVig * smoothstep(0.3, 0.85, length(d) * 1.4);
+        // white paper stays white: the grade tints the highlights amber, and a white room is not a highlight
+        g = mix(g, vec3(1.0), smoothstep(0.96, 0.995, min(c.r, min(c.g, c.b))));
         g += (hash(gl_FragCoord.xy + mod(floor(uTime * 12.0), 64.0) * 1.37) - 0.5) * 0.014; // film grain: twelve times a second, not sixty (that shimmers)
         col = mix(col, pow(max(g, 0.0), vec3(2.2)), uLook);
       }
       gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
     }`, { tMid: { value: mid.texture }, uFocus: { value: 20 }, uAperture: { value: 20 }, uMaxCoc: { value: 14 }, uDof: { value: 0 },
-      uLook: { value: 0 }, uLight: { value: 1 }, uTime: { value: 0 }, uBloom: { value: 0.12 }, uBloomR: { value: 20 }, uDebug: { value: 0 } });
+      uLook: { value: 0 }, uVig: { value: 1 }, uLight: { value: 1 }, uTime: { value: 0 }, uBloom: { value: 0.12 }, uBloomR: { value: 20 }, uDebug: { value: 0 } });
 
   const uni = (mesh: THREE.Mesh) => (mesh.material as THREE.ShaderMaterial).uniforms;
 
@@ -226,15 +255,16 @@ export function makePost(renderer: THREE.WebGLRenderer) {
     /** the size of the window's drawing buffer, in pixels */
     resize(width: number, height: number) {
       buffer.setSize(width, height);
-      occlusion.setSize(width, height);
+      occlusion.setSize(Math.ceil(width * aoScale), Math.ceil(height * aoScale));
       mid.setSize(width, height);
       pixel.value.set(1 / width, 1 / height);
     },
     /** draw the scene through the chain; how many triangles and calls the scene itself was */
     render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, look: Look) {
+      collect();
       renderer.setRenderTarget(buffer);
       renderer.setClearColor(0x000000, 0); // nothing: a half covered pixel is then half what is there, not half of it and half paper
-      renderer.render(scene, camera);
+      timed('scene', () => renderer.render(scene, camera));
       const done = { tris: renderer.info.render.triangles, calls: renderer.info.render.calls };
       const height = buffer.height;
       cam.uNear.value = camera.near;
@@ -245,7 +275,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       if (look.ssao > 0) {
         uni(aoPass).uStrength.value = 0.75 * look.ssao;
         renderer.setRenderTarget(occlusion);
-        renderer.render(aoPass, camera);
+        timed('ssao', () => renderer.render(aoPass, camera));
       }
       uni(fluffPass).uAoOn.value = look.ssao > 0 ? 1 : 0;
       uni(fluffPass).uExposure.value = renderer.toneMappingExposure;
@@ -258,7 +288,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
         dim.uDimAmount.value = look.dim.amount;
       }
       renderer.setRenderTarget(mid);
-      renderer.render(fluffPass, camera);
+      timed('fluff', () => renderer.render(fluffPass, camera));
       const u = uni(lensPass);
       u.uFocus.value = look.focus;
       u.uDof.value = look.dof;
@@ -269,11 +299,12 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       u.uMaxCoc.value = 0.01 * height;
       u.uBloomR.value = 0.014 * height;
       u.uLook.value = look.look;
+      u.uVig.value = look.vignette ?? 1;
       u.uLight.value = look.light;
       u.uDebug.value = look.debug ?? 0;
       u.uTime.value = look.time;
       renderer.setRenderTarget(null);
-      renderer.render(lensPass, camera);
+      timed('lens', () => renderer.render(lensPass, camera));
       return done;
     },
   };
