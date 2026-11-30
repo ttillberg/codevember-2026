@@ -19,7 +19,21 @@ const studio = query.has('garden') || query.has('ref');
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 // (with the smudge pass on, the screen gets one quad drawn over it, and samples there are wasted: a hundred
 // megabytes at twice the resolution. Only ?dry and the workbench draw the garden to the screen itself.)
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: studio || query.has('dry'), powerPreference: 'high-performance' });
+// The smudge pass draws the garden into a multisampled half-float target: some phones cannot. Asked of a
+// throwaway context before the real one, since whether the screen wants samples depends on it.
+function canDrawHalfFloats() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return false;
+    const yes = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return yes;
+  } catch {
+    return false;
+  }
+}
+const dry = query.has('dry') || !canDrawHalfFloats();
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: studio || dry, powerPreference: 'high-performance' });
 renderer.autoClear = false;
 // the counts of a whole frame, not of its last pass (the smudge and the lens are passes of their own): reset in render()
 renderer.info.autoReset = false;
@@ -308,7 +322,7 @@ const drawing = new THREE.Vector2();
 // (set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
 const smudger = createSmudge(renderer);
 /** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
-const wet = { on: !query.has('dry'), from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
+const wet = { on: !dry, from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
 function render() {
   renderer.info.reset();
   const amount = clouded();
@@ -393,23 +407,24 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   }
 }
 
-// Resolution follows the machine. The cost of a frame is pixels (every stroke fades into the next, so
-// little is hidden and nearly all of it is shaded), and the picture is soft: it takes a lower
-// resolution well. Start sharp, step down when frames are dropped, and try a step up now and then.
-const MAX_RATIO = Math.min(window.devicePixelRatio, 2);
+// Resolution follows the machine. Much of the cost of a frame is pixels (every stroke fades into the next,
+// so little is hidden and nearly all of it is shaded), and the picture is soft: it takes a lower
+// resolution well, down to half a pixel to a pixel on a big plain screen. Start sharp, step down when frames
+// are dropped, and try a step up now and then.
+const MAX_RATIO = Math.min(window.devicePixelRatio, 2), MIN_RATIO = 0.5;
 const fixedRatio = query.has('ratio') ? Number(query.get('ratio')) : null;
 let ratio = fixedRatio ?? Math.min(MAX_RATIO, 1.5); // start where most machines hold, and climb from there
 let ceiling = MAX_RATIO + 0.25; // the ratio that last proved too much
 const pace = { ms: 0, frames: 0, calm: 0 };
 function adapt(dt: number) {
-  if (fixedRatio !== null || MAX_RATIO <= 1 || document.hidden || time < 2) return; // not while the page is still settling
+  if (fixedRatio !== null || document.hidden || time < 2) return; // not while the page is still settling
   pace.ms += dt * 1000;
   if (++pace.frames < 40) return;
   const avg = pace.ms / pace.frames;
   pace.ms = pace.frames = 0;
-  if (avg > 21 && ratio > 1) {
+  if (avg > 21 && ratio > MIN_RATIO) {
     ceiling = ratio;
-    ratio = Math.max(1, ratio - 0.25);
+    ratio = Math.max(MIN_RATIO, ratio - 0.25);
     pace.calm = 0;
     resize();
   } else if (avg < 17.5 && ++pace.calm > 6 && ratio + 0.25 < ceiling) {
