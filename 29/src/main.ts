@@ -157,9 +157,9 @@ function placeCamera() {
 // ---- the portal
 //
 // Across the room the canvas is a painting: the museum's photograph of it, in the room's light. Come
-// nearer and the photograph gives way to the garden painted from the same spot, and as soon as it is paint
-// the eye it is drawn from slides over to yours: the picture opens, and by the time you are at the frame it
-// is a hole in the wall.
+// nearer and the photograph gives way to the garden painted from the same spot, still flat. Once you are
+// inside its frame, the canvas over the whole screen, the eye it is drawn from slides over to yours: the
+// picture opens, and by the time you are at it it is a hole in the wall.
 
 const IMMERSED = 0.8; // how much of the screen the canvas covers when the photograph has given way to the paint (about)
 const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever else
@@ -167,10 +167,10 @@ const OPENING = 3; // seconds the picture takes to open round you, once you are 
 /** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
 const portal = { fade: 0, open: 0, timed: 0, hold: 1 };
 // The photograph gives way to the paint as you come up to it, done a little before the canvas covers four
-// fifths of the screen. From there it opens round you, in its own time if you stand, sooner if you walk on:
-// the eye it is drawn from slides over to yours. (It used to stay his, flat, until you were nearly in it: the
-// switch to paint read as the moment it came alive, and then nothing moved.) It is a hole in the wall a hand
-// short of the canvas, however fast you came.
+// fifths of the screen. It stays his, flat, until you are inside its frame: the canvas over all the screen,
+// no frame to be seen. From there it opens round you, in its own time if you stand, sooner if you walk on:
+// the eye it is drawn from slides over to yours. It is a hole in the wall a hand short of the canvas, however
+// fast you came.
 // At a distance r it covers min(1, h/r) × min(1, w/r) of the screen, h and w the distances at which it just
 // fills the screen's height and its width.
 function approach(dt: number) {
@@ -184,12 +184,12 @@ function approach(dt: number) {
   const strokesAt = Math.max(2.7, inside + 0.2); // and the photograph has given way to the strokes before that
   portal.fade = 1 - THREE.MathUtils.smoothstep(reach, strokesAt, strokesAt + 1.6);
   const near = byRoom(eye.x) && d > 0;
-  const into = near && reach < strokesAt; // as soon as it is paint
+  const into = near && reach < lo; // only once you are inside its frame: the canvas covers the whole screen
   portal.timed = THREE.MathUtils.clamp(portal.timed + (into ? dt : -dt) / OPENING, 0, 1);
   // Walking on, it opens with the way still to go, so that it is open at the hole however fast you came.
   // (?wade: you are held back instead, as if wading in, and it opens in its own time.)
   // (d, not reach: the eye is above the middle of the canvas, never that near it)
-  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, strokesAt * 0.95));
+  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, lo * 0.95));
   portal.open = d > 0 ? Math.max(THREE.MathUtils.smoothstep(portal.timed, 0, 1), floor) : 1;
   // wading: you cannot get to the canvas before it has opened. What is left of the way, over what is left of
   // the time, is as fast as you may go.
