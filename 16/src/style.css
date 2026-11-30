@@ -114,6 +114,16 @@ body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 .viewopt input:checked + .box { background: #f4f4f2; border-color: #f4f4f2; }
 .viewopt input:checked + .box svg { opacity: 1; transform: scale(1); }
 .viewopt input:focus-visible + .box { outline: 2px solid rgba(244, 244, 242, 0.7); outline-offset: 2px; }
+.viewsep { height: 1px; margin: 4px 6px; background: rgba(244, 244, 242, 0.14); }
+.viewact {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 9px; background: transparent; cursor: pointer;
+  color: rgba(244, 244, 242, 0.92); font: inherit; text-align: left;
+  transition: background 0.15s, transform 0.15s;
+}
+.viewact:hover { background: rgba(244, 244, 242, 0.08); }
+.viewact:active { transform: scale(0.98); }
+.viewact svg { flex: none; opacity: 0.78; }
 body.hide-map .minimap { display: none; }
 body.hide-shortcuts .keymap { display: none; }
 /* right edge, vertically centered: transparent circular heading-up woodland radar */

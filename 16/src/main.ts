@@ -761,6 +761,24 @@ const copyText = async (text: string) => {
     return ok;
   }
 };
+const viewCopyPos = viewMenu.querySelector<HTMLButtonElement>('button[data-action="copy-pos"]')!;
+viewCopyPos.addEventListener('click', () => {
+  void copyText(JSON.stringify(currentSpot())).then((ok) => showSpotToast(ok ? 'Copied position · Paste anywhere to restore' : 'Copy failed'));
+  setViewOpen(false);
+  viewCopyPos.blur();
+});
+addEventListener('paste', (e) => {
+  if (fungarium.isOpen) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  const txt = e.clipboardData?.getData('text/plain');
+  if (!txt) return;
+  const s = parseSpot(txt);
+  if (!s) return;
+  e.preventDefault();
+  applySpot(s);
+  showSpotToast('Restored position');
+});
 addEventListener('keydown', (e) => {
   if (e.repeat || fungarium.isOpen) return;
   const cmd = e.metaKey || e.ctrlKey;

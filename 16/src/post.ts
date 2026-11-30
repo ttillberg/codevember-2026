@@ -57,7 +57,7 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
       uMist: { value: 0.0 }, // ground mist density
       uMistStart: { value: 0.6 }, // clear air out to here
       uGroundY: { value: 0 }, // the ground under the eye: the mist lies on it, not on y = 0
-      uBeam: { value: 0.0 }, // canopy beams on fog off by default (clean haze + depth-based sun shafts only)
+      uBeam: { value: 0.48 }, // soft canopy light in the upper fog through trees & foliage (masked off the ground)
       uCanopyMap: { value: null as THREE.Texture | null }, // the crowns' shade from above (foliage.ts), as the floor's
       uCanopyBox: { value: new THREE.Vector3(0, 0, 1) },
       uCanopyAmt: { value: 1 }, // shared with the scene's (main.ts)
@@ -106,7 +106,7 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
         vec2 g = (wp.xz - (10.0 + (wp.y - 10.0) * 0.3) * L.xz / max(L.y, 0.05) - uCanopyBox.xy) / uCanopyBox.z; // heights squeezed as the map's
         float open = (g.x > 0.0 && g.y > 0.0 && g.x < 1.0 && g.y < 1.0) ? texture2D(uCanopyMap, g, 1.5).r : 0.55;
         open = mix(open, 0.55, smoothstep(14.0, 26.0, length(g - 0.5) * uCanopyBox.z));
-        return smoothstep(0.4, 0.62, n + (big - 0.5) * mix(0.45, 0.25, min(uCanopyAmt, 1.0)) + (open - 0.55) * 0.45 * uCanopyAmt); // a nudge, as the floor's
+        return smoothstep(0.30, 0.74, n + (big - 0.5) * mix(0.45, 0.25, min(uCanopyAmt, 1.0)) + (open - 0.55) * 0.42 * uCanopyAmt); // soft canopy columns in the air
       }
       // what is behind everything: plain golden air, a broad glow all round the sun's side and brighter towards it
       // (bright canopy gaps were here once, but between the trunks they read as patches cut out of paper)
@@ -163,35 +163,36 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
           c = mix(c, mistCol(r), mist);
           c = mix(c, hz, 1.0 - exp(-fogZ * uFog * thin));
         }
-        // beams in the air: step along the view ray through the air, out to thirty metres, and at each step ask whether
-        // the sun gets down through the crowns there. Lit air brighter, shaded air darker, the difference from the
-        // average put on the picture: columns of light through the wood seen from anywhere, the sun on screen or not.
-        // The air is far thicker low down, a mist on the moss, so the beams light up most where they reach it.
+        // Soft canopy light columns in the fog: restricted to the upper air around tree trunks & foliage crowns
+        // (masked cleanly off the mossy ground hills so distant terrain stays smooth and natural)
         {
           vec3 cam = uCamWorld[3].xyz;
           vec3 L = normalize(uSunDir);
           vec3 A = normalize(cross(L, vec3(0.0, 0.0, 1.0))), B = cross(L, A);
-          float maxD = min(z, 30.0) * step(0.0001, uBeam); // (beams off: no march at all)
-          // no jitter: the field is smooth enough now for the steps not to band (jittered per pixel, white noise read
-          // as grain and an interleaved gradient as a fine hatching)
+          float rayD = min(z, 30.0);
+          float endH = (cam.y + r.y * rayD) - uGroundY;
+          float aboveGround = smoothstep(0.55, 2.4, endH) * smoothstep(-0.02, 0.10, r.y);
+          float maxD = rayD * step(0.0001, uBeam) * step(0.001, aboveGround);
           float jit = 0.5;
           float lit = 0.0, wsum = 0.0, dens = 0.0;
           for (int i = 0; i < VOL_STEPS; i++) {
             if (maxD <= 0.0) break;
             float s = (float(i) + jit) / float(VOL_STEPS);
-            float d = 0.25 + s * s * maxD; // closer together near the eye
+            float d = 0.25 + s * s * maxD;
             vec3 p = cam + r * d;
             float h = max(p.y - uGroundY, 0.0);
-            float rho = 0.25 + 2.2 * exp(-h / 0.7); // thin air, thick on the moss
-            float w = rho * (2.0 * s + 0.05) * exp(-d * 0.05);
+            float rho = 0.85 * smoothstep(0.45, 2.2, h) * exp(-max(h - 10.0, 0.0) * 0.07);
+            float w = rho * (2.0 * s + 0.05) * exp(-d * 0.045);
             lit += beamAt(p, L, A, B) * w;
             wsum += w;
             dens += rho * (2.0 * s + 0.05) / float(VOL_STEPS);
           }
-          float frac = lit / max(wsum, 1e-4); // how much of the air on the way is in the sun
-          float fwd = 0.4 + 0.9 * pow(max(dot(r, L), 0.0), 3.0); // fine haze scatters forward
-          float amount = (1.0 - exp(-maxD * 0.15)) * min(dens, 1.5);
-          c = max(c + uSunCol * (frac - 0.38) * uBeam * fwd * amount, vec3(0.0));
+          if (wsum > 1e-4) {
+            float frac = lit / wsum;
+            float fwd = 0.45 + 0.85 * pow(max(dot(r, L), 0.0), 3.0);
+            float amount = (1.0 - exp(-maxD * 0.12)) * min(dens, 1.2) * aboveGround;
+            c = max(c + uSunCol * (frac - 0.44) * uBeam * fwd * amount, vec3(0.0));
+          }
         }
         // light shafts: march towards the sun on screen and count how much of the way is open sky or far,
         // hazy air. Grass, stalks, stems and trunks in between cut dark wedges out of the glow.
