@@ -92,3 +92,9 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   color: #e8e3d6; opacity: 0.6; font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
 }
 .sound:hover { opacity: 1; }
+
+/* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */
+.fps {
+  position: fixed; z-index: 3; left: max(24px, env(safe-area-inset-left)); top: max(24px, env(safe-area-inset-top)); pointer-events: none;
+  color: #e8e3d6; opacity: 0.8; font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em;
+}

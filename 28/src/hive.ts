@@ -426,10 +426,10 @@ export function makeHive(
     b.ou.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
     b.ou.addScaledVector(fa, -b.ou.dot(fa)).normalize();
     b.ow.crossVectors(fa, b.ou);
-    b.om = (0.3 + 0.35 * rand()) * (rand() < 0.5 ? -1 : 1);
-    b.orad = R * (1.7 + 0.9 * rand());
+    b.om = (0.25 + 0.25 * rand()) * (rand() < 0.5 ? -1 : 1);
+    b.orad = R * (1.7 + 0.8 * rand());
     b.ph0 = rand() * 6.283 - b.om * t;
-    b.fsp = 6 + 3 * rand();
+    b.fsp = Math.min(14, Math.max(6 + 3 * rand(), 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
     if (fromGround) {
       fb.copy(b.P).normalize();
       b.F.copy(b.P).addScaledVector(fb, 0.3);
@@ -442,8 +442,8 @@ export function makeHive(
   function land(b: (typeof bees)[number]) {
     b.P.copy(b.back);
     fb.copy(b.P).normalize();
-    b.f.copy(b.V).addScaledVector(fb, -b.V.dot(fb));
-    if (b.f.lengthSq() < 1e-4) b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+    b.f.addScaledVector(fb, -b.f.dot(fb)); // (its heading is kept up in the air: on the ground that way)
+    if (b.f.lengthSq() < 1e-4) b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).addScaledVector(fb, -1e-9);
     b.f.addScaledVector(fb, -b.f.dot(fb)).normalize();
     b.speed = 0;
     b.turn = 0;
@@ -460,14 +460,15 @@ export function makeHive(
       b.back.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(R);
     }
     const r = b.F.length();
-    if (b.air === 1) orbitAt(b, t, fa);
+    if (b.air === 1) orbitAt(b, t + 0.5, fa); // (a little ahead of the point it follows)
     else if (b.app) {
       fa.copy(b.back).multiplyScalar((R + 2.2) / R); // above its place first, then down
       if (fa.distanceTo(b.F) < 1.2) b.app = false;
     } else fa.copy(b.back).multiplyScalar(1.02);
     fb.subVectors(fa, b.F);
     const dist = fb.length();
-    const speed = b.air === 2 ? Math.min(b.fsp, 1.5 + dist * 1.5) : b.fsp;
+    // coming home it slows; on its round it goes as fast as the point does once near it (or it overshoots and loops)
+    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5);
     fb.multiplyScalar(speed / Math.max(dist, 1e-3));
     if ((b.air === 1 || b.app) && r < R * 1.25) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.25 - r / R) * 5);
     // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
@@ -480,7 +481,15 @@ export function makeHive(
     b.V.addScaledVector(fb.sub(b.V), ease(3));
     b.F.addScaledVector(b.V, dt);
     if (b.F.length() < R * 1.0) b.F.setLength(R);
-    if (b.air === 2 && !b.app && b.F.distanceTo(b.back) < 0.5) land(b);
+    // its heading: along the ground, where it is going. Kept as it was when it goes straight down or up (there is no
+    // along then, and a heading taken from it would spin the bee as it lands)
+    fa.copy(b.F).normalize();
+    fb.copy(b.V).addScaledVector(fa, -b.V.dot(fa));
+    const along = fb.length();
+    b.f.addScaledVector(fa, -b.f.dot(fa));
+    if (along > 0.4) b.f.lerp(fb.multiplyScalar(1 / along), 1 - Math.exp(-dt * 4));
+    b.f.addScaledVector(fa, -b.f.dot(fa)).normalize();
+    if (b.air === 2 && !b.app && b.F.distanceTo(b.back) < 0.2) land(b);
   }
 
   // the columns of the weights a pose writes, found once (a pose is two thousand a frame: no names, no strings)
@@ -550,17 +559,15 @@ export function makeHive(
 
     // ---- where it stands
     if (b.air) {
-      // flying: its z along where it goes, its up as far from the ball as that lets it be, the nose a little up
+      // Flying: standing as it does on the ground (its up the way out of the ball, its z its heading), then pitched by
+      // how it climbs or sinks, nose up in the open, level as it gets down to the comb: so a bee coming straight down
+      // lands as one coming across.
       fup.copy(b.F).normalize();
-      fa.copy(b.V);
-      if (fa.lengthSq() < 1e-6) fa.copy(b.f);
-      fa.normalize();
-      bleft.crossVectors(fup, fa);
-      if (bleft.lengthSq() < 1e-6) bleft.set(1, 0, 0);
-      bleft.normalize();
-      fup.crossVectors(fa, bleft);
-      basis.makeBasis(bleft, fup, fa);
-      q.setFromEuler(e.set(-0.3 * b.fly, 0, 0));
+      bleft.crossVectors(fup, b.f);
+      basis.makeBasis(bleft, fup, b.f);
+      const height = clamp((b.F.length() - R) / 2.5, 0, 1), along = Math.max(0.5, fb.copy(b.V).addScaledVector(fup, -b.V.dot(fup)).length());
+      const pitch = (-clamp(Math.atan2(b.V.dot(fup), along), -0.5, 0.5) - 0.3 * b.fly) * height; // (nose up is minus)
+      q.setFromEuler(e.set(pitch, 0, 0));
       m.multiplyMatrices(basis, tilt.makeRotationFromQuaternion(q));
       m.scale(s.setScalar(b.size));
       m.setPosition(b.F.x - fup.x * floor * b.size, b.F.y - fup.y * floor * b.size, b.F.z - fup.z * floor * b.size);

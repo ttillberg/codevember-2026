@@ -188,9 +188,15 @@ pnpm -C 28 dev                                                             # htt
 - A tenth of all the bees is always in the air (`?away=0.1`, 0 for none; the readout says how many), so two in ten are in the inner ball, seven on the outer and one flying:
   one lands as another leaves. Out, a bee chases a point that goes round the ball on a great circle of its own, for
   7 to 15 s; it then picks a place on the ball, goes to just above it and comes down. Wings open and beating, legs
-  trailing, nose up. The inner ball's bees stay.
+  trailing, nose up. A flying bee has the heading a walking one has (along the ground, a vector in the tangent plane,
+  eased toward where it goes and kept when it goes straight down or up) and is then pitched by how it climbs or sinks,
+  levelling out as it gets down: so one that comes straight down lands without a spin, as one that comes across.
+  On its round it chases a point a little ahead of itself and goes as fast as the point does once near it. The inner
+  ball's bees stay.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
+- `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
+  second in ms, so a hitch shows even when the average is fine.
 - The inner ball is close under the outer (0.8 of its radius), with two in ten of the bees. They are seen far off through the
   tubes, in the dark, so they are always the sparsest body (`speck`), never a hero, never a coat of shells.
 - The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`

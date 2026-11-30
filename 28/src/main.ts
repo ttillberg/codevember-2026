@@ -1501,6 +1501,7 @@ function newHero(): Hero {
   const base = heroBase!, group = new THREE.Group();
   const body = base.body.clone(), blades = base.wing.clone(), eye = base.eye.clone();
   group.add(body, blades, eye);
+  for (const mesh of [body, blades, eye]) mesh.frustumCulled = false; // (a bee at the edge of the picture is posed by morphs: its rest-pose bounds are not where it is)
   group.matrixAutoUpdate = false;
   scene.add(group);
   return { group, meshes: [body, blades, eye], hair: body.children.map((c, j) => ({ mesh: c as THREE.Mesh, names: base.names[j] })) };
@@ -1525,7 +1526,7 @@ function chooseHeroes() {
     if (hive.lofi(i)) continue; // (the inner ball's bees stay the sparsest)
     hive.where(i, heroPoint);
     const d = camera.position.distanceTo(heroPoint);
-    if (canvas.height / (size * d) >= need * (heroes.has(i) ? 0.9 : 1)) near.push([d, i]);
+    if (canvas.height / (size * d) >= need * (heroes.has(i) ? 0.9 : 1)) near.push([heroes.has(i) ? d * 0.85 : d, i]); // (a hero keeps its place against one a little nearer: at the cap two would trade every few frames)
   }
   near.sort((a, b) => a[0] - b[0]);
   const want = new Set(near.slice(0, cap).map((n) => n[1]));
@@ -1547,7 +1548,6 @@ function chooseHeroes() {
 
 function placeHeroes() {
   if (!hive || !heroBase) return;
-  if (heroTick++ % 6 === 0) chooseHeroes();
   for (const [i, h] of heroes) {
     hive.matrix(i, heroMatrix);
     h.group.matrix.copy(heroMatrix);
@@ -1651,8 +1651,26 @@ function cost(t: number) {
   since = t;
 }
 
+// ?fps: a meter in the corner, frames a second and the slowest frame of the last half second
+let meter: HTMLElement | undefined, meterFrames = 0, meterSince = 0, meterWorst = 0;
+if (query.has('fps')) {
+  meter = document.createElement('div');
+  meter.className = 'fps';
+  document.body.append(meter);
+}
+function fpsMeter(t: number, ms: number) {
+  meterFrames++;
+  meterWorst = Math.max(meterWorst, ms);
+  if (t - meterSince < 500) return;
+  meter!.textContent = `${Math.round((meterFrames * 1000) / (t - meterSince))} fps · worst ${Math.round(meterWorst)} ms`;
+  meterFrames = 0;
+  meterWorst = 0;
+  meterSince = t;
+}
+
 let last = performance.now();
 function frame(t: number) {
+  if (meter) fpsMeter(t, t - last);
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
   if (hive) {
@@ -1661,6 +1679,8 @@ function frame(t: number) {
     hive.view.height = canvas.height;
     hive.view.quality = quality;
     hive.view.force = held;
+    // who is a hero is settled before the crowd is filled: a bee let go after it was filled would be in neither for a frame
+    if (heroTick++ % 6 === 0) chooseHeroes();
     if (paused) hive.refresh();
     else hive.step(dt);
     lighting(dt);
@@ -1720,6 +1740,7 @@ if (import.meta.env.DEV) {
       },
       /** how many bees are heroes now (the nearest, with hair) */
       heroes: () => heroes.size,
+      hive: () => hive,
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {
         const count = (tuft: boolean) =>
