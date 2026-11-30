@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
+import { groundAt, paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
+import { createGait, type Stride } from './walk';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -40,6 +41,9 @@ const WALK_FOV = studio ? 58 : 50;
 const start = studio ? { x: vantage.x, z: vantage.z, yaw: 0, pitch: THREE.MathUtils.degToRad(VANTAGE.pitch) } : { x: 0.7, z: CANVAS_C.z + 5.4, yaw: 0.13, pitch: -0.04 };
 const pose = { ...start };
 const keys = new Set<string>();
+const gait = createGait();
+let stride: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
+let lift = 0; // the ground under you over the level of the banks: the deck of the bridge
 let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
 let smudge = Number(query.get('smudge') ?? 1.2); // wet into wet, 0…1.6
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
@@ -95,8 +99,10 @@ function placeCamera() {
     camera.fov = THREE.MathUtils.lerp(fit, WALK_FOV, inside);
   } else camera.fov = WALK_FOV;
   camera.aspect = aspect;
-  camera.position.set(pose.x, vantage.y, pose.z);
-  camera.rotation.set(pose.pitch, pose.yaw, 0);
+  // the walk carries the eye: up over each step, toward the foot it stands on, the head down late
+  const g = stride;
+  camera.position.set(pose.x + Math.cos(pose.yaw) * g.sway, vantage.y + lift + g.up, pose.z - Math.sin(pose.yaw) * g.sway);
+  camera.rotation.set(THREE.MathUtils.clamp(pose.pitch - g.nod, -1.25, 1.25), pose.yaw, -g.roll);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 }
@@ -105,9 +111,42 @@ function placeCamera() {
 //
 // Across the room the canvas is a painting: the museum's photograph of it, in the room's light. Come
 // nearer and the photograph gives way to the garden painted from the same spot, still flat (it is drawn
-// from where he stood, whatever you do). Nearer still and the eye it is drawn from slides over to yours:
-// the picture opens, and by the time you are at the frame it is a hole in the wall.
+// from where he stood, whatever you do). Once it fills most of your view the eye it is drawn from slides
+// over to yours: the picture opens, and by the time you are at the frame it is a hole in the wall.
 
+const IMMERSED = 0.8; // how much of the screen the canvas covers when it starts to follow your eye
+const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever else
+const OPENING = 3; // seconds the picture takes to open round you, once you are in it
+/** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
+const portal = { fade: 0, open: 0, timed: 0, hold: 1 };
+// The picture stays his, flat, until you are nearly in it: it covers four fifths of the screen, and the frame
+// still shows at its sides (on a wide screen; above and below it on a phone). From there it opens round you,
+// in its own time: the eye it is drawn from slides over to yours, and you are slowed, as if wading in. It
+// is a hole in the wall a hand short of the canvas, however fast you came.
+// At a distance r it covers min(1, h/r) × min(1, w/r) of the screen, h and w the distances at which it just
+// fills the screen's height and its width.
+function approach(dt: number) {
+  const eye = camera.position;
+  const d = eye.z - CANVAS_C.z;
+  const reach = eye.distanceTo(CANVAS_C);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const fillH = CANVAS_H / (2 * tanV), fillW = CANVAS_W / (2 * tanV * camera.aspect);
+  const lo = Math.min(fillH, fillW), hi = Math.max(fillH, fillW);
+  const inside = lo / IMMERSED <= hi ? lo / IMMERSED : Math.sqrt((fillH * fillW) / IMMERSED);
+  const strokesAt = Math.max(2.7, inside + 0.2); // and the photograph has given way to the strokes before that
+  portal.fade = 1 - THREE.MathUtils.smoothstep(reach, strokesAt, strokesAt + 1.6);
+  const near = byRoom(eye.x) && d > 0;
+  const into = near && reach < inside;
+  portal.timed = THREE.MathUtils.clamp(portal.timed + (into ? dt : -dt) / OPENING, 0, 1);
+  // (d, not reach: the eye is above the middle of the canvas, never that near it)
+  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, OPEN_AT + 0.2); // never short of open at the hole
+  portal.open = d > 0 ? Math.max(THREE.MathUtils.smoothstep(portal.timed, 0, 1), floor) : 1;
+  // wading in: you cannot get to the canvas before it has opened. What is left of the way, over what is left
+  // of the time, is as fast as you may go.
+  const left = (1 - portal.timed) * OPENING;
+  const may = Math.max(0, d - OPEN_AT) / Math.max(left, 1e-3);
+  portal.hold = into && left > 0 ? THREE.MathUtils.clamp(may / gait.topSpeed(here), 0.06, 1) : 1;
+}
 const hw = CANVAS_W / 2, hh = CANVAS_H / 2;
 const easel = new THREE.PerspectiveCamera();
 easel.matrixAutoUpdate = false;
@@ -229,8 +268,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
     return;
   }
   const reach = eye.distanceTo(CANVAS_C);
-  const fade = 1 - THREE.MathUtils.smoothstep(reach, 2.7, 4.3);
-  const open = d > 0 ? 1 - THREE.MathUtils.smoothstep(reach, 1.3, 2.7) : 1;
+  const { fade, open } = portal;
   room.uniforms.uFade.value = fade;
   room.uniforms.uOpen.value = open;
   room.uniforms.uThrough.value = 0;
@@ -317,24 +355,36 @@ function resize() {
 
 let time = 0;
 let wheel = 0; // metres still to walk, from the wheel
+let turning = 0; // rad/s, the keys turning you
+let finger: 0 | 1 | -1 = 0; // a finger held down walks (low on the screen, backwards)
 function tick(dt: number) {
   time += dt;
-  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-  const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-  const step = wheel * Math.min(1, dt * 8);
-  wheel -= step;
-  if (f || s || step) {
+  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger;
+  const lr = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  // with the pointer locked the mouse looks, and left and right step sideways; else they turn your head,
+  // slower late, eased in and out
+  const strafe = locked() ? lr : 0;
+  const turnTo = locked() ? 0 : -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
+  turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
+  if (Math.abs(turning) < 1e-3 && !turnTo) turning = 0;
+  pose.yaw += turning * dt;
+  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), strafe, studio ? 0 : here, wheel, portal.hold);
+  wheel = went.wheel;
+  stride = went.stride;
+  if (stride.forward || stride.right) {
     const from = { x: pose.x, z: pose.z };
-    const v = 1.6 * dt;
-    pose.x += -Math.sin(pose.yaw) * (f * v + step) + Math.cos(pose.yaw) * s * v;
-    pose.z += -Math.cos(pose.yaw) * (f * v + step) - Math.sin(pose.yaw) * s * v;
+    pose.x += -Math.sin(pose.yaw) * stride.forward + Math.cos(pose.yaw) * stride.right;
+    pose.z += -Math.cos(pose.yaw) * stride.forward - Math.sin(pose.yaw) * stride.right;
     keepIn(from);
   }
+  // up the arch of the bridge and down again, the eye a moment behind the feet
+  lift += ((studio ? 0 : groundAt(pose.x, pose.z)) - lift) * Math.min(1, dt * 9);
   if (sweep) year = 0.5 - 0.5 * Math.cos((time * Math.PI * 2) / 12);
   uniforms.uTime.value = time;
   uniforms.uYear.value = year;
   uniforms.uSmudge.value = smudge;
   placeCamera();
+  if (!studio) approach(dt);
   years();
   render();
 }
@@ -355,27 +405,68 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
   if (e.code === 'Period') smudge = Math.min(1.6, smudge + 0.1);
   if (e.code === 'Comma') smudge = Math.max(0, smudge - 0.1);
+  if (e.code === 'KeyL' && !e.repeat && !coarse) { if (locked()) document.exitPointerLock(); else lock(); }
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => { keys.clear(); finger = 0; });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   wheel = THREE.MathUtils.clamp(wheel - e.deltaY * 0.004, -1.5, 1.5);
 }, { passive: false });
-let drag: { x: number; y: number } | null = null;
+
+// The pointer lock (desktop: the pill at the bottom, or L): the mouse itself is your head, no drag.
+const coarse = matchMedia('(pointer: coarse)').matches;
+if (coarse) document.body.classList.add('touch');
+const locked = () => document.pointerLockElement === canvas;
+const lock = () => { canvas.requestPointerLock?.()?.catch?.(() => {}); };
+document.querySelector<HTMLButtonElement>('.lockpill')?.addEventListener('click', lock);
+document.addEventListener('pointerlockchange', () => { document.body.classList.toggle('locked', locked()); drag = null; });
+
+// Unlocked: drag to look (you drag the garden round). A finger held still a moment walks you on where you
+// look, and on while it drags; held low on the screen, back. Let go and you stop.
+let drag: { x: number; y: number; x0: number; y0: number; id: number; moved: boolean } | null = null;
+let holdTimer = 0;
+const walked = () => document.body.classList.add('walked');
 canvas.addEventListener('pointerdown', (e) => {
-  drag = { x: e.clientX, y: e.clientY };
-  canvas.setPointerCapture(e.pointerId);
+  if (locked() || drag) return;
+  drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, id: e.pointerId, moved: false };
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
+  clearTimeout(holdTimer);
+  if (e.pointerType !== 'mouse') {
+    holdTimer = window.setTimeout(() => {
+      if (!drag || drag.moved) return;
+      finger = drag.y0 > innerHeight * 0.8 ? -1 : 1;
+      walked();
+    }, 260);
+  }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (!drag) return;
+  if (locked()) {
+    // mouse right looks right, up looks up
+    const k = (THREE.MathUtils.degToRad(camera.fov) / innerHeight) * 1.2;
+    pose.yaw -= e.movementX * k;
+    pose.pitch = THREE.MathUtils.clamp(pose.pitch - e.movementY * k, -1.2, 1.2);
+    return;
+  }
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8) drag.moved = true;
   const k = THREE.MathUtils.degToRad(camera.fov) / canvas.clientHeight;
   pose.yaw += (e.clientX - drag.x) * k;
   pose.pitch = THREE.MathUtils.clamp(pose.pitch + (e.clientY - drag.y) * k, -1.2, 1.2);
-  drag = { x: e.clientX, y: e.clientY };
+  drag.x = e.clientX;
+  drag.y = e.clientY;
 });
-canvas.addEventListener('pointerup', () => (drag = null));
-canvas.addEventListener('pointercancel', () => (drag = null));
+const release = (e: PointerEvent) => {
+  if (drag && e.pointerId !== drag.id) return;
+  clearTimeout(holdTimer);
+  drag = null;
+  finger = 0;
+};
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+window.addEventListener('keydown', (e) => { if (/^(Key[WASD]|Arrow)/.test(e.code)) walked(); });
+canvas.addEventListener('wheel', walked, { passive: true });
 
 resize();
 requestAnimationFrame(frame);
@@ -420,6 +511,10 @@ if (import.meta.env.DEV) {
       /** what the last pass of the last frame cost in draw calls and strokes */
       info: () => ({ regions: strokes.regions, calls: renderer.info.render.calls, drawn: renderer.info.render.triangles / 2 }),
       pose,
+      keys,
+      /** the eye's walk this frame */
+      get stride() { return stride; },
+      get gait() { return { walking: gait.walking, pausing: gait.pausing }; },
       toVantage,
       setRef,
       room: room.uniforms,

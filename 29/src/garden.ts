@@ -106,9 +106,16 @@ export function yearOfPlace(x: number, z: number) {
   const out = t > 6 ? 1 : ss(t, 0.5, 5) * (1 - ss(l, 2, 5)); // leaving the pond through the trees
   return pondYear(z) + (axisYear(t) - pondYear(z)) * out;
 }
-/** Where you can walk: the pond and its banks inside the trees, round the bridge, and the way to the house. */
+/** On the deck of the bridge, between its rails: you get on and off it only at its ends. */
+const onDeck = (x: number, z: number) => Math.abs(z) < 0.38 && Math.abs(x) < BRIDGE.half + 0.15;
+/** How high the ground is under you: the deck over its arch, else the level of the banks. */
+export function groundAt(x: number, z: number) {
+  return onDeck(x, z) ? Math.max(0, deckTop(Math.max(-BRIDGE.half, Math.min(BRIDGE.half, x)))) : 0;
+}
+/** Where you can walk: the pond and its banks inside the trees, over the bridge, and the way to the house. */
 export function walkable(x: number, z: number) {
-  if (Math.abs(z) < 0.7 && Math.abs(x) < 4.3) return false; // the bridge: round it, not through it
+  if (onDeck(x, z)) return true;
+  if (Math.abs(z) < 0.7 && Math.abs(x) < BRIDGE.half + 0.15) return false; // its rails, and the water under it
   if (Math.hypot(x, z - 4) < 7) return true;
   const t = along(x, z), l = aside(x, z);
   if (t < -0.5 || t > AXIS.house - 1.6) return false;
@@ -325,6 +332,22 @@ function bridge(b: Brush) {
       if (r() < 0.4) b.dab([xx, top - 0.012, z], t, tone(P.bridgeLight), tone(P.bridgeLilac), 0.2, 0.026, DETAIL);
       if (r() < 0.45) b.dab([xx, top - BRIDGE.deck - 0.02, z], t, r() < 0.5 ? P.bridgeUnder : P.maroon, P.darkViolet, 0.22, 0.04, COLOUR);
     }
+  }
+  // the deck, seen only by whoever walks on it: planks laid across, the green worn down to the wood in the
+  // middle where the feet go, dark in the joints. Laid a hand below the top of its edge: from his bank the eye
+  // is 3° above the deck, and the far half of it would show over the near edge. Walking on it, no one sees
+  // the six centimetres.
+  for (let x = -BRIDGE.half; x < BRIDGE.half; x += 0.032) {
+    const xx = x + (r() - 0.5) * 0.02;
+    const top = deckTop(xx) - 0.065;
+    if (r() < 0.35) b.dab([xx, top - 0.004, (r() - 0.5) * 0.8], [0.05 * (r() - 0.5), 0, 1], mix(P.bridgeShade, P.umber, 0.4), P.bridgeShade, 0.4, 0.1, GROUND, 1);
+    for (let z = -0.45; z < 0.45; z += 0.085) {
+      const zz = z + (r() - 0.5) * 0.04;
+      const worn = (1 - ss(Math.abs(zz), 0.08, 0.38)) * r();
+      const c = mix(mix(P.bridgeShade, P.bridge, r() * 0.6), mix(P.umber, P.straw, 0.25), worn * 0.7);
+      b.dab([xx, top, zz], [0.06 * (r() - 0.5), 0, 1], c, r() < 0.15 ? P.bridgeLilac : mix(P.bridge, P.bridgeLight, 0.4), 0.15 + r() * 0.1, 0.034, COLOUR, 1);
+    }
+    if (r() < 0.25) b.dab([xx + 0.016, top + 0.001, (r() - 0.5) * 0.7], [0, 0, 1], P.darkViolet, P.bridgeUnder, 0.3, 0.01, DETAIL, 1);
   }
   // the underside, seen from below the arch: dark
   for (let i = 0; i < (location.search.includes("nosky") ? 0 : 2600); i++) {
