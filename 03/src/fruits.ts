@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { clamp, fbm3, mulberry32, smoothstep } from './rng';
 import {
   baseHalfWidthAt,
+  DRIP_START_MELT,
   evaluatePopsicleVertex,
   ExactIceSurfaceInfo,
+  FROST_CLEAR_MELT,
   getMeltBounds,
   iceContainmentDepth,
   MeltFieldState,
@@ -79,6 +81,8 @@ export interface FruitItem {
   flowSpeedBias: number;
   /** Exact frozen signed protrusion outside the rendered ice surface at melt=0 */
   baseSignedOut0: number;
+  /** Accumulated melting/softening progress [0..1] for chocolate chips dripping & smearing down the surface */
+  chocMelt: number;
   /** Damped micro-recoil offset & velocity when an embedded fruit gets bumped by a falling berry */
   jostlePos: THREE.Vector3;
   jostleVel: THREE.Vector3;
@@ -119,6 +123,10 @@ export interface ToppingDebugStage {
   dispose(): void;
 }
 
+export interface ChocolateFilmSink {
+  depositChocolate(uNorm: number, vNorm: number, amount: number, radiusCells?: number): void;
+}
+
 export interface FruitAssembly {
   /** Group containing all interior solid fruits + wooden stick */
   group: THREE.Group;
@@ -151,7 +159,7 @@ export interface FruitAssembly {
   updateGrab(rawDt: number, meltState: MeltFieldState): void;
   getGrabState(): FruitGrabState;
   reset(): void;
-  update(meltState: MeltFieldState, dt: number, stickWetness?: number): void;
+  update(meltState: MeltFieldState, dt: number, stickWetness?: number, filmSink?: ChocolateFilmSink): void;
   dispose(): void;
 }
 
@@ -1598,6 +1606,23 @@ function createChocolateMaterial(tex: ToppingTextureSet): THREE.MeshPhysicalMate
   });
 }
 
+function createMeltedChocolateMaterial(tex: ToppingTextureSet): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(0xb89688),
+    map: tex.albedo,
+    bumpMap: tex.bump,
+    bumpScale: 0.005,
+    // Glossy molten dark-chocolate fudge sheen as chips soften and drip down the popsicle!
+    roughness: 0.14,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    specularIntensity: 0.72,
+    specularColor: new THREE.Color(0xd2a892),
+    envMapIntensity: 0.55,
+  });
+}
+
 function createLemonZestMaterial(tex: ToppingTextureSet): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     map: tex.albedo,
@@ -2362,7 +2387,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     clearcoatRoughness: 0.12,
     envMapIntensity: 0.62,
   });
-  stickMat.customProgramCacheKey = () => 'wood-stick-v2';
+  stickMat.customProgramCacheKey = () => 'wood-stick-v3';
   const carveStepX = (2.0 / CARVE_TEX_W).toFixed(7);
   const carveStepY = (2.0 / CARVE_TEX_H).toFixed(7);
   stickMat.onBeforeCompile = (shader) => {
@@ -2464,9 +2489,10 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
           sSharedFrontFace = frontFace;
           vec2 carveUv = vec2((vStickWorldPos.y + 0.32) / 0.64, (-vStickWorldPos.x + 0.088) / 0.176);
           if (frontFace > 0.01 && carveUv.x > 0.005 && carveUv.x < 0.995 && carveUv.y > 0.005 && carveUv.y < 0.995) {
-            vec2 cTex = texture2D(uCarveMap, carveUv).rg;
+            vec3 cTex = texture2D(uCarveMap, carveUv).rgb;
             float depth = cTex.r * frontFace;
             float halo = cTex.g * frontFace;
+            float heartMask = cTex.b * frontFace;
             if (halo > 0.01 || depth > 0.01) {
               vec2 cStep = vec2(${carveStepX}, ${carveStepY});
               float cUp = texture2D(uCarveMap, carveUv + vec2(cStep.x, 0.0)).r;
@@ -2479,10 +2505,13 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
               sSharedCarveGy = cUp - cDn;
               sSharedGroovePool = depth;
 
-              // Pressed/carved inner birch darkened by open wood grain + pooled flavor syrup inside the groove!
+              // Pressed/carved inner birch darkened by open wood grain + warm red stamped heart!
               vec3 carvedTint = mix(vec3(0.46, 0.28, 0.19), uStainColor * 0.48, soakFront);
+              vec3 carvedColor = diffuseColor.rgb * carvedTint;
+              vec3 heartColor = vec3(0.68, 0.08, 0.10) * (0.55 + 0.65 * woodLuma);
+              carvedColor = mix(carvedColor, heartColor, clamp(heartMask * 0.90, 0.0, 0.90));
               diffuseColor.rgb *= mix(1.0, 0.88, halo * 0.45);
-              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * carvedTint, clamp(depth * 0.84, 0.0, 0.84));
+              diffuseColor.rgb = mix(diffuseColor.rgb, carvedColor, clamp(depth * 0.86, 0.0, 0.88));
               // Subtle physical V-groove shadow & chamfer catchlight
               diffuseColor.rgb *= 1.0 + clamp(bevelShade * 0.48, -0.30, 0.22);
             }
@@ -2529,10 +2558,11 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
 
   // Share stateless PBR materials across multiple pieces of chocolate, lemon zest, and kaksmulor!
   const sharedChocMat = chocTex ? createChocolateMaterial(chocTex) : null;
+  const sharedMeltedChocMat = chocTex ? createMeltedChocolateMaterial(chocTex) : null;
   const sharedLemonMat = lemonTex ? createLemonZestMaterial(lemonTex) : null;
   const sharedKakaDarkMat = kakaDarkTex ? createKaksmulorMaterial(kakaDarkTex) : null;
   const sharedKakaButterMat = kakaButterTex ? createKaksmulorMaterial(kakaButterTex) : null;
-  for (const m of [sharedChocMat, sharedLemonMat, sharedKakaDarkMat, sharedKakaButterMat]) {
+  for (const m of [sharedChocMat, sharedMeltedChocMat, sharedLemonMat, sharedKakaDarkMat, sharedKakaButterMat]) {
     if (m) disposables.push(m);
   }
 
@@ -2645,6 +2675,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       flowStickiness: rand(),
       flowSpeedBias: 0.35 + Math.pow(rand(), 1.35) * 1.45,
       baseSignedOut0: -0.05,
+      chocMelt: 0,
       jostlePos: new THREE.Vector3(),
       jostleVel: new THREE.Vector3(),
       bendAmt: bb.x,
@@ -2715,6 +2746,10 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       f.knockAccum = 0;
       f.flowRiding = false;
       f.flowTime = 0;
+      f.chocMelt = 0;
+      if (f.kind === 'chocolate' && sharedChocMat) {
+        f.mesh.material = sharedChocMat;
+      }
       f.jostlePos.set(0, 0, 0);
       f.jostleVel.set(0, 0, 0);
       f.bendAmt = f.baseBend.x;
@@ -2722,6 +2757,10 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       f.bendUniform?.value.copy(f.baseBend);
       if (f.thawUniform) f.thawUniform.value = 0;
       f.mesh.visible = true;
+    }
+    if (sharedChocMat) {
+      sharedChocMat.roughness = 0.68;
+      sharedChocMat.specularIntensity = 0.24;
     }
     resetTajin?.();
     stickUniforms.uIceBottomY.value = POPSICLE.yBottom;
@@ -2895,7 +2934,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
   /** Small, lightweight bits where capillary surface tension & syrup viscosity keep them riding the melt flow! */
   function isSmallFlowBit(f: FruitItem): boolean {
     if (f.kind === 'shaved-lemon') return true;
-    if (f.kind === 'chocolate') return f.radius <= 0.023;
+    if (f.kind === 'chocolate') return f.radius <= 0.036;
     if (f.kind === 'kaksmulor') return f.radius <= 0.056;
     if (f.kind === 'raspberry') return f.radius <= 0.056;
     if (f.kind === 'strawberry') return f.radius <= 0.072;
@@ -3330,7 +3369,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
               ? meltState.pointerHeat * Math.exp(-(pdx * pdx + pdy * pdy + pdz * pdz) / 0.065)
               : 0;
           const effMelt = meltState.melt + localHeat * 0.55 + livePtrHeat * 0.48;
-          if ((meltState.melt > 0.06 || livePtrHeat > 0.12 || localHeat > 0.14) && effMelt >= g.releaseMelt) {
+          if ((meltState.melt >= FROST_CLEAR_MELT || livePtrHeat > 0.12 || localHeat > 0.14) && effMelt >= g.releaseMelt) {
             g.state = 1;
             g.flowTime = 0;
             g.vx = 0;
@@ -3605,16 +3644,21 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     sampleExactIceSurface(f.basePos.x, f.basePos.y + slideY, f.basePos.z, frame, meltState, physExactSurf);
     if (physExactSurf.iceGone) return -1.0;
 
+    // Never allow a small bit to float detached in mid-air outside the shrinking ice silhouette!
+    if (!isFlat && physExactSurf.signedOut >= rCol * 0.46) {
+      return -0.01;
+    }
+
     // Require the bit to be genuinely protruding OUTSIDE the exact live surface (not half-buried in solid fudge!)
     const releaseOut = isFlat
       ? 0.005 + f.flowStickiness * 0.012
-      : rCol * (0.42 + f.flowStickiness * 0.46);
+      : rCol * (0.24 + f.flowStickiness * 0.20);
     const clearanceLeft = releaseOut - physExactSurf.signedOut;
 
     // Also require real melt erosion from this bit's frozen frame-0 seat so shallow milk inlays never pop early
     const surfaceRetreat = physExactSurf.signedOut - f.baseSignedOut0;
     const minRetreat =
-      (isFlat ? 0.010 + f.flowStickiness * 0.018 : rCol * (0.46 + f.flowStickiness * 0.54)) *
+      (isFlat ? 0.010 + f.flowStickiness * 0.018 : rCol * (0.30 + f.flowStickiness * 0.26)) *
       (1.0 - smoothstep(0.68, 0.88, meltState.melt));
     const retreatLeft = minRetreat - surfaceRetreat;
 
@@ -3684,7 +3728,64 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     }
   }
 
-  function update(meltState: MeltFieldState, dt: number, stickWetness?: number) {
+  const chocAxisX = new THREE.Vector3();
+  const chocAxisY = new THREE.Vector3();
+  const chocAxisZ = new THREE.Vector3();
+  const chocBasisMat = new THREE.Matrix4();
+  const chocMeltQuat = new THREE.Quaternion();
+  const chocRowCache: ProfileRowCache = {
+    yBase: 0,
+    hNorm: 0.5,
+    bodyHalfW: 0.5,
+    halfW: 0.5,
+    halfD: 0.2,
+    capFactor: 1,
+    domeDepthFactor: 1,
+    bodyBlend: 1,
+    invExpX: 0.5,
+    invExpZ: 0.5,
+    fluteVerticalMask: 0,
+    botProximity: 0,
+    rimBellyMask: 0,
+    xL0: -0.35,
+    xL1: -0.2,
+    xR0: 0.2,
+    xR1: 0.35,
+    invSL0: 10,
+    invSL1: 10,
+    invSR0: 10,
+    invSR1: 10,
+  };
+
+  /** Maps a world point on the live popsicle body to its exact (u, v) surface film UV via inverse superellipse */
+  function projectToFilmUV(
+    px: number,
+    py: number,
+    pz: number,
+    yBotLive: number,
+    yTopLive: number,
+  ): { u: number; v: number } {
+    const hNorm = clamp((py - yBotLive) / Math.max(0.05, yTopLive - yBotLive), 0, 1);
+    // 2 fast Newton iterations to invert mapPopsicleVNorm(t) = 0.55*t + 0.45*(0.5 - 0.5*cos(pi*t))
+    let t = hNorm;
+    for (let k = 0; k < 2; k++) {
+      const fVal = 0.55 * t + 0.225 * (1 - Math.cos(Math.PI * t)) - hNorm;
+      const df = 0.55 + 0.225 * Math.PI * Math.sin(Math.PI * t);
+      t = clamp(t - fVal / Math.max(0.1, df), 0, 1);
+    }
+    prepareProfileRow(hNorm, liveProfileFrame, chocRowCache);
+    const nx = clamp(px / Math.max(0.04, chocRowCache.halfW), -1, 1);
+    const nz = clamp(pz / Math.max(0.03, chocRowCache.halfD), -1, 1);
+    const expX = 1.0 / Math.max(0.25, chocRowCache.invExpX);
+    const expZ = 1.0 / Math.max(0.25, chocRowCache.invExpZ);
+    const sx = Math.sign(nx) * Math.pow(Math.abs(nx), expX);
+    const cz = Math.sign(nz) * Math.pow(Math.abs(nz), expZ);
+    const theta = Math.atan2(sx, cz);
+    const u = ((theta / (Math.PI * 2)) % 1 + 1) % 1;
+    return { u, v: t };
+  }
+
+  function update(meltState: MeltFieldState, dt: number, stickWetness?: number, filmSink?: ChocolateFilmSink) {
     const { yTop: yTopLive, yBot: yBotLive, slideY, iceAmount, iceGone } = getMeltBounds(meltState.melt);
     prepareProfileFrame(meltState, liveProfileFrame);
     stickUniforms.uIceBottomY.value = yBotLive;
@@ -3692,10 +3793,16 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     stickUniforms.uIceAmount.value = iceAmount;
     if (stickWetness !== undefined) {
       stickUniforms.uStickWetness.value = clamp(
-        Math.max(stickWetness * 1.1, smoothstep(0.012, 0.50, meltState.melt) * 0.96),
+        Math.max(stickWetness * 1.1, smoothstep(DRIP_START_MELT, 0.58, meltState.melt) * 0.96),
         0,
         1,
       );
+    }
+    // Cold matte-tempered cocoa softens into glossy wet melted dark chocolate as the popsicle warms!
+    if (sharedChocMat) {
+      const wetChoc = smoothstep(FROST_CLEAR_MELT, 0.46, meltState.melt);
+      sharedChocMat.roughness = 0.68 - wetChoc * 0.44;
+      sharedChocMat.specularIntensity = 0.24 + wetChoc * 0.40;
     }
 
     // Pass 1: Update still-attached fruits (smooth pre-release peel/jostle + endgame slide) and release seamlessly!
@@ -3706,6 +3813,10 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       const f = fruits[i];
       if (dt === 0) {
         f.knockAccum = 0;
+        f.chocMelt = 0;
+        if (f.kind === 'chocolate' && sharedChocMat) {
+          f.mesh.material = sharedChocMat;
+        }
         f.jostlePos.set(0, 0, 0);
         f.jostleVel.set(0, 0, 0);
       } else if (!f.detached && !f.grabbed) {
@@ -3726,7 +3837,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       const grip = smallBit
         ? evaluateSmallBitGrip(f, liveProfileFrame, meltState, slideY)
         : evaluateFruitGrip(f, meltState, slideY);
-      const shouldRelease = iceGone || (meltState.melt > (smallBit ? 0.10 : 0.14) && grip <= 0);
+      const shouldRelease = iceGone || (meltState.melt > (smallBit ? FROST_CLEAR_MELT + 0.02 : DRIP_START_MELT - 0.02) && grip <= 0);
 
       if (dt === 0) {
         if (shouldRelease) {
@@ -3739,6 +3850,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
           f.detachTime = 0;
           f.flowRiding = false;
           f.flowTime = 0;
+          f.chocMelt = 0;
           f.detachOrigin.copy(f.basePos);
           f.cavityDepth = 0;
           f.stickCavity = 0;
@@ -3772,6 +3884,31 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
         }
 
         applyPreReleasePose(f, grip, slideY);
+
+        // Well-exposed embedded chocolate chips gently soften & weep a tiny focused cocoa tear once frost clears!
+        if (f.kind === 'chocolate' && !iceGone && f.exposure > 0.42 && meltState.melt > FROST_CLEAR_MELT + 0.02) {
+          const p = f.mesh.position;
+          const lh = sampleLocalHeat(p.x, p.y, meltState, p.z);
+          const pdx = p.x - meltState.pointerX;
+          const pdy = p.y - meltState.pointerY;
+          const pdz = p.z - (meltState.pointerZ ?? POPSICLE.halfDepth);
+          const lp = meltState.pointerHeat > 0.01 ? meltState.pointerHeat * Math.exp(-(pdx * pdx + pdy * pdy + pdz * pdz) / 0.08) : 0;
+          const expMask = smoothstep(0.42, 0.94, f.exposure);
+          const dMeltC = dt * (0.032 + meltState.melt * 0.045 + lh * 0.22 + lp * 0.48) * expMask;
+          f.chocMelt = clamp(f.chocMelt + dMeltC, 0, 0.28);
+          if (sharedMeltedChocMat && f.chocMelt > 0.14 && f.mesh.material !== sharedMeltedChocMat) {
+            f.mesh.material = sharedMeltedChocMat;
+          }
+          if (filmSink && dMeltC > 1e-5) {
+            const uv = projectToFilmUV(p.x, p.y - f.radius * 0.45, p.z, yBotLive, yTopLive);
+            filmSink.depositChocolate(uv.u, uv.v, dMeltC * 1.45, 1);
+          }
+          if (f.chocMelt > 0.01) {
+            const stretch = 1.0 + f.chocMelt * 0.52;
+            const shrink = 1.0 - f.chocMelt * 0.14;
+            f.mesh.scale.set(f.baseScale.x * shrink, f.baseScale.y * stretch, f.baseScale.z * shrink);
+          }
+        }
 
         // Subtle organic "ready to pluck" micro-wiggle when pointer hovers a loosened fruit
         if (i === hoveredIdx && f.exposure >= GRAB_EXPOSURE_MIN) {
@@ -4082,22 +4219,56 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
                 f.mesh.position.addScaledVector(physN, -pullIn);
               }
 
-              // Gentle rolling & alignment along the wet syrup flow
-              physRollAxis.crossVectors(physN, f.velocity).divideScalar(Math.max(0.04, rCol));
-              const rollAlpha = 1.0 - Math.exp(-subDt * 6.5);
-              f.angVel.lerp(physRollAxis.multiplyScalar(prof.isFlat ? 0.18 : 0.42), rollAlpha);
-              if (prof.isFlat) {
-                physFaceN.set(0, 0, 1).applyQuaternion(f.mesh.quaternion);
-                if (physFaceN.dot(physN) < 0) physFaceN.negate();
-                physAeroTorque.crossVectors(physFaceN, physN);
-                f.angVel.addScaledVector(physAeroTorque, 5.5 * subDt);
-              }
-              const wMagF = f.angVel.length();
-              if (wMagF > 1e-4) {
-                spinAxis.copy(f.angVel).divideScalar(wMagF);
-                spinQuat.setFromAxisAngle(spinAxis, wMagF * subDt);
-                f.mesh.quaternion.premultiply(spinQuat);
-                f.mesh.quaternion.normalize();
+              // Gentle rolling & alignment along the wet syrup flow (melting chocolate flattens, turns glossy & stretches!)
+              if (f.kind === 'chocolate') {
+                const dChocMelt = subDt * (0.16 + meltState.melt * 0.26 + localWarmth * 0.42 + livePtrB * 0.65);
+                f.chocMelt = clamp(f.chocMelt + dChocMelt, 0, 1);
+                if (sharedMeltedChocMat && f.chocMelt > 0.08 && f.mesh.material !== sharedMeltedChocMat) {
+                  f.mesh.material = sharedMeltedChocMat;
+                }
+                if (filmSink && s === 0 && f.chocMelt < 0.98) {
+                  const uv = projectToFilmUV(
+                    f.mesh.position.x,
+                    f.mesh.position.y,
+                    f.mesh.position.z,
+                    yBotLive,
+                    yTopLive,
+                  );
+                  const rCells = f.radius > 0.025 ? 2 : 1;
+                  const streakRate = (1.65 + localWarmth * 1.75 + livePtrB * 2.15) * (1.0 - f.chocMelt * 0.35);
+                  filmSink.depositChocolate(uv.u, uv.v, dt * streakRate, rCells);
+                }
+                const vLenC = f.velocity.length();
+                if (vLenC > 0.008) {
+                  // Orthonormal basis: +Z hugs outward surface normal physN, +Y trails along -velocity!
+                  chocAxisZ.copy(physN).normalize();
+                  chocAxisY.copy(f.velocity).divideScalar(-vLenC);
+                  chocAxisY.addScaledVector(chocAxisZ, -chocAxisY.dot(chocAxisZ));
+                  if (chocAxisY.lengthSq() > 1e-5) {
+                    chocAxisY.normalize();
+                    chocAxisX.crossVectors(chocAxisY, chocAxisZ).normalize();
+                    chocBasisMat.makeBasis(chocAxisX, chocAxisY, chocAxisZ);
+                    chocMeltQuat.setFromRotationMatrix(chocBasisMat);
+                    f.mesh.quaternion.slerp(chocMeltQuat, 1.0 - Math.exp(-subDt * 7.5));
+                  }
+                }
+              } else {
+                physRollAxis.crossVectors(physN, f.velocity).divideScalar(Math.max(0.04, rCol));
+                const rollAlpha = 1.0 - Math.exp(-subDt * 6.5);
+                f.angVel.lerp(physRollAxis.multiplyScalar(prof.isFlat ? 0.18 : 0.42), rollAlpha);
+                if (prof.isFlat) {
+                  physFaceN.set(0, 0, 1).applyQuaternion(f.mesh.quaternion);
+                  if (physFaceN.dot(physN) < 0) physFaceN.negate();
+                  physAeroTorque.crossVectors(physFaceN, physN);
+                  f.angVel.addScaledVector(physAeroTorque, 5.5 * subDt);
+                }
+                const wMagF = f.angVel.length();
+                if (wMagF > 1e-4) {
+                  spinAxis.copy(f.angVel).divideScalar(wMagF);
+                  spinQuat.setFromAxisAngle(spinAxis, wMagF * subDt);
+                  f.mesh.quaternion.premultiply(spinQuat);
+                  f.mesh.quaternion.normalize();
+                }
               }
               f.wetContact += (1.0 - f.wetContact) * Math.min(1, subDt * 12.0);
               continue;
@@ -4468,6 +4639,55 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       if (f.bendUniform) {
         const flutter = Math.sin(f.detachTime * 7.4 + f.bendPhase) * 0.075 + aeroCup * 0.45;
         f.bendUniform.value.set(f.bendAmt, f.baseBend.y + flutter, f.baseBend.z - sideX * Math.abs(f.bendAmt) * 0.30);
+      } else if (f.kind === 'chocolate') {
+        // Melting chocolate chips soften, turn glossy, stretch into dripping teardrops, smear dark streaks & dissolve!
+        if (f.flowRiding) {
+          // Continue melting & elongating while sliding down the wet wooden stick or vertical syrup filament too!
+          if (f.mesh.position.y <= yBotLive + 0.02) {
+            f.chocMelt = clamp(f.chocMelt + dt * (0.16 + meltState.melt * 0.22), 0, 1);
+            if (sharedMeltedChocMat && f.mesh.material !== sharedMeltedChocMat) {
+              f.mesh.material = sharedMeltedChocMat;
+            }
+          }
+          const m = f.chocMelt;
+          const dissolve = 1.0 - smoothstep(0.32, 1.0, m) * 0.58;
+          const stretchY = 1.0 + smoothstep(0.0, 0.78, m) * 1.75;
+          const narrowX = 1.0 - smoothstep(0.06, 0.88, m) * 0.34;
+          const flatZ = 1.0 - smoothstep(0.0, 0.72, m) * 0.54;
+          f.mesh.scale.set(
+            f.baseScale.x * narrowX * dissolve,
+            f.baseScale.y * stretchY * dissolve,
+            f.baseScale.z * flatZ * dissolve,
+          );
+          if (m >= 0.985) {
+            f.mesh.visible = false;
+          }
+        } else {
+          // Bold chunky chocolate drops sliding briefly against wet ice also turn glossy & smear a crisp track!
+          if (f.wetContact > 0.20 && !iceGone && f.detachTime < 0.85) {
+            f.chocMelt = clamp(f.chocMelt + dt * 0.42, 0, 0.52);
+            if (sharedMeltedChocMat && f.chocMelt > 0.10 && f.mesh.material !== sharedMeltedChocMat) {
+              f.mesh.material = sharedMeltedChocMat;
+            }
+            if (filmSink) {
+              const uv = projectToFilmUV(
+                f.mesh.position.x,
+                f.mesh.position.y,
+                f.mesh.position.z,
+                yBotLive,
+                yTopLive,
+              );
+              filmSink.depositChocolate(uv.u, uv.v, dt * 0.95, 2);
+            }
+          }
+          const m = f.chocMelt;
+          const sq = clamp(f.bendAmt * 0.22, -0.09, 0.09);
+          f.mesh.scale.set(
+            f.baseScale.x * (1 + sq * 0.55) * (1 - m * 0.16),
+            f.baseScale.y * (1 - sq) * (1 + m * 0.48),
+            f.baseScale.z * (1 + sq * 0.55) * (1 - m * 0.20),
+          );
+        }
       } else {
         // Subtle juicy volume-preserving squash-and-stretch on impacts!
         const sq = clamp(f.bendAmt * 0.22, -0.09, 0.09);

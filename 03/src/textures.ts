@@ -407,25 +407,36 @@ export function createWoodTextures(seed = 311): WoodTextures {
   carveCanvas.height = ch;
   const cCtx = carveCanvas.getContext('2d')!;
 
-  const drawTrackedCentered = (
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    cx: number,
-    cy: number,
-    tracking: number,
-  ) => {
-    const chars = Array.from(text);
-    const widths = chars.map((chChar) => ctx.measureText(chChar).width);
-    const totalW = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
-    let cursor = cx - totalW * 0.5;
-    for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], cursor + widths[i] * 0.5, cy);
-      cursor += widths[i] + tracking;
-    }
+  const drawHeartPath = (ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) => {
+    // Balanced crisp vector heart centered at (cx, cy), upright in canvas space to match letter baselines
+    const topY = cy - size * 0.16;
+    const botY = cy + size * 0.46;
+    ctx.beginPath();
+    ctx.moveTo(cx, botY);
+    ctx.bezierCurveTo(
+      cx - size * 0.58,
+      cy + size * 0.12,
+      cx - size * 0.56,
+      cy - size * 0.48,
+      cx - size * 0.22,
+      cy - size * 0.46,
+    );
+    ctx.bezierCurveTo(cx - size * 0.06, cy - size * 0.45, cx, cy - size * 0.30, cx, topY);
+    ctx.bezierCurveTo(cx, cy - size * 0.30, cx + size * 0.06, cy - size * 0.45, cx + size * 0.22, cy - size * 0.46);
+    ctx.bezierCurveTo(
+      cx + size * 0.56,
+      cy - size * 0.48,
+      cx + size * 0.58,
+      cy + size * 0.12,
+      cx,
+      botY,
+    );
+    ctx.closePath();
   };
 
   const renderCarving = () => {
-    // Scratch crisp pass (R channel = V-groove depth) & soft bevel pass (G channel = pressed edge compression)
+    // Scratch crisp pass (R channel = V-groove depth), soft bevel pass (G channel = pressed edge compression),
+    // and crisp vector heart mask (B channel = warm red wood-stamped heart tint!)
     const sharpCanvas = document.createElement('canvas');
     sharpCanvas.width = cw;
     sharpCanvas.height = ch;
@@ -436,35 +447,75 @@ export function createWoodTextures(seed = 311): WoodTextures {
     softCanvas.height = ch;
     const bCtx = softCanvas.getContext('2d')!;
 
-    const paintLetters = (ctx: CanvasRenderingContext2D, blurPx: number) => {
+    const heartCanvas = document.createElement('canvas');
+    heartCanvas.width = cw;
+    heartCanvas.height = ch;
+    const hCtx = heartCanvas.getContext('2d')!;
+
+    const sc = cw / 1024;
+    const fontStr = `700 ${Math.round(92 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
+    const tracking = 7.5 * sc;
+    const heartSize = 86 * sc;
+    const gap = 26 * sc;
+
+    const measureTracked = (ctx: CanvasRenderingContext2D, text: string) => {
+      const chars = Array.from(text);
+      const widths = chars.map((chChar) => ctx.measureText(chChar).width);
+      const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+      return { chars, widths, total };
+    };
+
+    const drawTrackedLeft = (
+      ctx: CanvasRenderingContext2D,
+      measured: { chars: string[]; widths: number[]; total: number },
+      startX: number,
+      cy: number,
+    ) => {
+      let cursor = startX;
+      for (let i = 0; i < measured.chars.length; i++) {
+        ctx.fillText(measured.chars[i], cursor + measured.widths[i] * 0.5, cy);
+        cursor += measured.widths[i] + tracking;
+      }
+    };
+
+    const paintLetters = (ctx: CanvasRenderingContext2D, blurPx: number, heartOnly = false) => {
       ctx.clearRect(0, 0, cw, ch);
       ctx.save();
       ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.font = fontStr;
 
-      // Crisp artisanal laser/chisel-carved birch lettering centered on the hidden upper shaft (~2x bolder)
-      const sc = cw / 1024;
-      ctx.font = `700 ${Math.round(84 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
-      drawTrackedCentered(ctx, 'THEO TILLBERG', cw * 0.5, ch * 0.34, 9.0 * sc);
+      const leftM = measureTracked(ctx, 'NORA');
+      const rightM = measureTracked(ctx, 'PALETAS');
+      const totalW = leftM.total + gap + heartSize + gap + rightM.total;
+      const startX = cw * 0.5 - totalW * 0.5;
+      const cy = ch * 0.51;
+      const heartCx = startX + leftM.total + gap + heartSize * 0.5;
 
-      ctx.font = `600 ${Math.round(62 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
-      drawTrackedCentered(ctx, 'CODEVEMBER 26 - MELT', cw * 0.5, ch * 0.69, 4.5 * sc);
+      if (!heartOnly) {
+        drawTrackedLeft(ctx, leftM, startX, cy);
+        drawTrackedLeft(ctx, rightM, startX + leftM.total + gap + heartSize + gap, cy);
+      }
+      drawHeartPath(ctx, heartCx, cy - 2 * sc, heartSize);
+      ctx.fill();
       ctx.restore();
     };
 
     const blurSc = cw / 1024;
-    paintLetters(sCtx, 2.2 * blurSc);
-    paintLetters(bCtx, 5.4 * blurSc);
+    paintLetters(sCtx, 2.2 * blurSc, false);
+    paintLetters(bCtx, 5.4 * blurSc, false);
+    paintLetters(hCtx, 1.4 * blurSc, true);
 
     const sData = sCtx.getImageData(0, 0, cw, ch).data;
     const bData = bCtx.getImageData(0, 0, cw, ch).data;
+    const hData = hCtx.getImageData(0, 0, cw, ch).data;
     const outImg = cCtx.createImageData(cw, ch);
     for (let i = 0; i < outImg.data.length; i += 4) {
       outImg.data[i] = sData[i + 3]; // R = crisp V-groove depth
       outImg.data[i + 1] = bData[i + 3]; // G = soft pressed-wood halo
-      outImg.data[i + 2] = 0;
+      outImg.data[i + 2] = hData[i + 3]; // B = crisp heart stamp mask
       outImg.data[i + 3] = 255;
     }
     cCtx.putImageData(outImg, 0, 0);

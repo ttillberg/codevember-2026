@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { clamp, fbm3, mulberry32, smoothstep } from './rng';
-import { DEFAULT_BOTTOM_POOL, getMeltBounds, getStructuralMelt, MeltFieldState, POPSICLE, sampleLocalHeat } from './shape';
+import {
+  DEFAULT_BOTTOM_POOL,
+  DRIP_START_MELT,
+  FROST_CLEAR_MELT,
+  getMeltBounds,
+  getStructuralMelt,
+  MeltFieldState,
+  POPSICLE,
+  sampleLocalHeat,
+} from './shape';
 import { PopsicleIceSystem } from './popsicleIce';
 import { FILM_U, LiquidFilmSystem } from './liquidFilm';
 import { DEFAULT_RECIPE, PopsicleRecipe, resolveOpticalPalette } from './recipe';
@@ -3386,7 +3395,7 @@ export function createWaterDropSystem(
     meltSpeedMul: number,
   ) {
     const meltRate = (1.0 + state.melt * 2.1) * meltSpeedMul;
-    const condensationOnset = smoothstep(0.044, 0.16, state.melt);
+    const condensationOnset = smoothstep(FROST_CLEAR_MELT - 0.02, DRIP_START_MELT + 0.04, state.melt);
     if (condensationOnset <= 0.005) return;
 
     // 1. Gently evaporate/level surface wetness memory over ~12 seconds (skip loop completely when dry!)
@@ -3491,7 +3500,7 @@ export function createWaterDropSystem(
       const breakFreeRadius = 0.036 * d.pinBias * roughPin * wetLubrication * heatLubrication;
 
       if (!d.sliding) {
-        if (d.radius >= breakFreeRadius && localThaw > 0.25) {
+        if (d.radius >= breakFreeRadius && localThaw > 0.25 && state.melt >= DRIP_START_MELT - 0.02 && film.avgRime < 0.06) {
           d.sliding = true;
           d.velV = 0.12 + (d.radius - breakFreeRadius) * 5.0;
           d.velU = 0;
@@ -3898,12 +3907,12 @@ export function createWaterDropSystem(
       }
 
       if (!fd.slipping) {
-        // Stay completely pinned as a crisp pearl until really big & heavy (by pointer accumulation or condensation)!
-        const onset = smoothstep(0.055, 0.18, state.melt);
+        // Stay completely pinned as a crisp pearl while frost clears, then swell & slip once drip dynamics start!
+        const onset = smoothstep(FROST_CLEAR_MELT - 0.02, DRIP_START_MELT + 0.04, state.melt);
         if (onset > 0.02 && fd.targetRadius < 0.0235) {
           fd.targetRadius += 0.00026 * dt * rate * onset;
         }
-        if (fd.radius >= 0.0205) {
+        if (fd.radius >= 0.0205 && state.melt >= DRIP_START_MELT - 0.02 && film.avgRime < 0.06) {
           fd.slipping = true;
           fd.velV = 0.12 + (fd.radius - 0.0205) * 6.0;
           fd.velU = 0;
@@ -4054,7 +4063,7 @@ export function createWaterDropSystem(
   let lastLowScanMelt = -999;
 
   function stepMinimalDrops(state: MeltFieldState, ice: PopsicleIceSystem, film: LiquidFilmSystem, dt: number, meltSpeedMul: number) {
-    const condensationOnset = smoothstep(0.044, 0.16, state.melt);
+    const condensationOnset = smoothstep(FROST_CLEAR_MELT - 0.02, DRIP_START_MELT + 0.04, state.melt);
     if (condensationOnset <= 0.005) return;
 
     const epsU = 1.0 / WET_U;
@@ -4243,32 +4252,36 @@ export function createWaterDropSystem(
       }
 
       // Feed real bottom drainage from the 2D viscous sticky glaze film PDE into bottom lobes & gently into pendants
-      // (most liquid escapes down the stick once melting builds; side drainage winds down with sideSupply!)
+      // ONLY once freezer frost is completely gone and drip dynamics begin!
+      const frostClearedForFeed = smoothstep(0.08, 0.005, film.avgRime);
+      const dripFeedGate = smoothstep(DRIP_START_MELT - 0.02, DRIP_START_MELT + 0.05, state.melt) * frostClearedForFeed;
       fluxPerLobe.fill(0);
-      const liveHalfW = POPSICLE.halfWidthBottom * (1.0 - structMelt * 0.44);
-      for (let iu = 0; iu < FILM_U; iu++) {
-        const q = film.bottomFlux[iu];
-        if (q <= 0.0001) continue;
-        const uNorm = (iu + 0.5) / FILM_U;
-        const wx = Math.sin(uNorm * Math.PI * 2) * liveHalfW;
-        feedBottomLobe(state, wx, Math.min(0.045 * dt, q * 0.075));
-        const lobeIdx = wx < -0.26 ? 0 : wx < 0 ? 1 : wx < 0.26 ? 2 : 3;
-        fluxPerLobe[lobeIdx] += q;
-      }
-      if (sideSupply > 0.05) {
-        for (let k = 0; k < pendants.length; k++) {
-          const qLobe = fluxPerLobe[pendants[k].lobeIndex];
-          if (qLobe > 0) {
-            feedPendantFromDrop(pendants[k].anchorU, Math.min(0.012 * dt, qLobe * 0.010 * sideSupply));
+      if (dripFeedGate > 0.01) {
+        const liveHalfW = POPSICLE.halfWidthBottom * (1.0 - structMelt * 0.44);
+        for (let iu = 0; iu < FILM_U; iu++) {
+          const q = film.bottomFlux[iu] * dripFeedGate;
+          if (q <= 0.0001) continue;
+          const uNorm = (iu + 0.5) / FILM_U;
+          const wx = Math.sin(uNorm * Math.PI * 2) * liveHalfW;
+          feedBottomLobe(state, wx, Math.min(0.045 * dt, q * 0.075));
+          const lobeIdx = wx < -0.26 ? 0 : wx < 0 ? 1 : wx < 0.26 ? 2 : 3;
+          fluxPerLobe[lobeIdx] += q;
+        }
+        if (sideSupply > 0.05) {
+          for (let k = 0; k < pendants.length; k++) {
+            const qLobe = fluxPerLobe[pendants[k].lobeIndex];
+            if (qLobe > 0) {
+              feedPendantFromDrop(pendants[k].anchorU, Math.min(0.012 * dt, qLobe * 0.010 * sideSupply));
+            }
           }
         }
       }
     }
 
-    // Update 3D melted-ice glossy syrup glaze on the birch wooden stick (keep dry while frosted!)
-    const frostGoneGate = smoothstep(0.18, 0.02, film.avgRime);
+    // Update 3D melted-ice glossy syrup glaze on the birch wooden stick (stay dry through frost removal + thaw beat!)
+    const frostGoneGate = smoothstep(0.08, 0.005, film.avgRime);
     const liveStickWet = clamp(
-      Math.max(film.stickWetness * 1.15, smoothstep(0.14, 0.54, state.melt) * 0.98 * frostGoneGate),
+      Math.max(film.stickWetness * 1.15, smoothstep(DRIP_START_MELT, 0.60, state.melt) * 0.98 * frostGoneGate),
       0,
       1,
     );
@@ -4277,7 +4290,7 @@ export function createWaterDropSystem(
     stickMelt.uniforms.uIceAmount.value = iceAmount;
     stickMelt.uniforms.uStickWetness.value = liveStickWet;
     stickMelt.uniforms.uMelt.value = state.melt;
-    stickMelt.mesh.visible = !(liveStickWet < 0.08 && iceAmount > 0.95 && state.melt < 0.14);
+    stickMelt.mesh.visible = !(liveStickWet < 0.08 && iceAmount > 0.95 && state.melt < DRIP_START_MELT);
 
     stickFlow.uniforms.uIceBottomY.value = yBotLive;
     stickFlow.uniforms.uIceAmount.value = iceAmount;
@@ -4286,7 +4299,7 @@ export function createWaterDropSystem(
       stickFlowPhase += dt * clamp(0.38 + meltSpeedMul * 0.24, 0.24, 1.15);
     }
     stickFlow.uniforms.uFlowRate.value = stickFlowPhase;
-    stickFlow.group.visible = state.melt > 0.16 && state.melt < 0.90;
+    stickFlow.group.visible = state.melt > DRIP_START_MELT + 0.01 && state.melt < 0.90 && frostGoneGate > 0.25;
 
     // === BOTTOM-STICK OVERFLOW FILAMENT -> PINCH-OFF -> FINAL SLOW DROPS -> COMPLETE STOP ===
     {
@@ -4294,11 +4307,11 @@ export function createWaterDropSystem(
       const scrubbed = dt === 0 || Math.abs(m - prevTipMelt) > 0.04;
       prevTipMelt = m;
 
-      // Overflow starts once glossy stick runoff reaches & overflows the rounded bottom tip (melt ~ 0.24),
+      // Overflow starts AFTER frost clears, wait elapses, and glossy stick runoff reaches the bottom tip (melt ~ 0.26),
       // flows steadily down through mid-melt (0.30..0.67), necks & pinches off (0.66..0.74),
       // emits 3-4 lingering final slow drops (0.71..0.875), and stops completely (>= 0.88)!
       const wetOverflowGate = smoothstep(0.16, 0.44, liveStickWet);
-      const overflowAmt = smoothstep(0.22, 0.36, m) * wetOverflowGate;
+      const overflowAmt = smoothstep(DRIP_START_MELT + 0.045, DRIP_START_MELT + 0.18, m) * wetOverflowGate;
       const pinchProgress = smoothstep(0.66, 0.74, m);
       const supplyEnd = 1.0 - smoothstep(0.84, 0.89, m);
 
@@ -4306,7 +4319,7 @@ export function createWaterDropSystem(
         tipFilamentPhase += dt * clamp(0.68 + meltSpeedMul * 0.42, 0.35, 1.90);
       }
 
-      if (m < 0.21 || wetOverflowGate < 0.04) {
+      if (m < DRIP_START_MELT + 0.035 || wetOverflowGate < 0.04) {
         tipFilamentReach = 0;
         tipFilamentTailDrop = 0;
         tipDropStage = 'idle';
@@ -4337,12 +4350,12 @@ export function createWaterDropSystem(
         }
 
         const filThick =
-          smoothstep(0.23, 0.35, m) *
+          smoothstep(DRIP_START_MELT + 0.05, DRIP_START_MELT + 0.17, m) *
           wetOverflowGate *
           (1.0 - smoothstep(0.60, 0.72, m) * 0.55) *
           (1.0 - smoothstep(0.71, 0.75, m));
         const collarAmt =
-          smoothstep(0.21, 0.31, m) *
+          smoothstep(DRIP_START_MELT + 0.035, DRIP_START_MELT + 0.135, m) *
           wetOverflowGate *
           (1.0 - smoothstep(0.67, 0.74, m));
 
@@ -4470,10 +4483,10 @@ export function createWaterDropSystem(
       }
     }
 
-    // Early-melt individual stick-edge drops: appear right after frost clears (melt ~ 0.14..0.34),
+    // Early-melt individual stick-edge drops: appear AFTER frost clears + wet beat (melt ~ 0.25..0.44),
     // then smoothly transition into the continuous undulating syrup flow stream once heavy melting kicks in!
-    const stickDripOnset = smoothstep(0.14, 0.23, state.melt) * frostGoneGate;
-    const heavyFlowTakeover = 1.0 - smoothstep(0.28, 0.46, state.melt);
+    const stickDripOnset = smoothstep(DRIP_START_MELT, DRIP_START_MELT + 0.08, state.melt) * frostGoneGate;
+    const heavyFlowTakeover = 1.0 - smoothstep(DRIP_START_MELT + 0.14, DRIP_START_MELT + 0.30, state.melt);
     const stickEdgeDropPresence = stickDripOnset * heavyFlowTakeover;
     const stickEdgeDripMul = Math.max(0.25, debugParams.dripRate);
     for (let i = 0; i < stickEdgeDrops.length; i++) {
@@ -4770,9 +4783,9 @@ export function createWaterDropSystem(
     }
 
     // === UPDATE 3D RAYLEIGH-PLATEAU BOTTOM-RIM PENDANT DROPS (ANCHORED TO LIVE ACCUMULATION LOWS!) ===
-    // Keep bottom drips & rim pearls completely dry until freezer frost has cleared and structural melt begins!
+    // Keep bottom drips & rim pearls completely dry until freezer frost has cleared AND drip dynamics start!
     const freezerThawProgress = clamp(
-      smoothstep(0.15, 0.25, state.melt) * smoothstep(0.16, 0.01, film.avgRime),
+      smoothstep(DRIP_START_MELT, DRIP_START_MELT + 0.09, state.melt) * smoothstep(0.08, 0.005, film.avgRime),
       0,
       1,
     );

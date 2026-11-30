@@ -23,6 +23,7 @@ export interface IceUniforms {
   uBubblesTex: { value: THREE.Texture | null };
   uFilmTex: { value: THREE.Texture | null };
   uRimeTex: { value: THREE.Texture | null };
+  uChocTex: { value: THREE.Texture | null };
   uInteriorZ: { value: THREE.Texture | null };
   uBackIceZ: { value: THREE.Texture | null };
   uNoise3D: { value: THREE.Data3DTexture };
@@ -40,6 +41,7 @@ export interface IceUniforms {
   uKiwiA: { value: number };
   uKiwiB: { value: number };
   uTajinCoat: { value: number };
+  uHasChoc: { value: number };
   uSigmaA: { value: THREE.Vector3 };
   uCoreA: { value: THREE.Vector3 };
   uMidA: { value: THREE.Vector3 };
@@ -117,6 +119,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
     uBubblesTex: { value: null },
     uFilmTex: { value: null },
     uRimeTex: { value: null },
+    uChocTex: { value: null },
     uInteriorZ: { value: null },
     uBackIceZ: { value: null },
     uNoise3D: { value: getSharedNoise3DTexture() },
@@ -132,6 +135,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
     uKiwiA: { value: pal.kiwiMaskA },
     uKiwiB: { value: pal.kiwiMaskB },
     uTajinCoat: { value: initialRecipe.toppings.includes('tajin') ? 1.0 : 0.0 },
+    uHasChoc: { value: initialRecipe.toppings.includes('chocolate') ? 1.0 : 0.0 },
     uSigmaA: { value: new THREE.Vector3(...pal.sigmaA) },
     uCoreA: { value: new THREE.Vector3(...pal.coreA) },
     uMidA: { value: new THREE.Vector3(...pal.midA) },
@@ -186,6 +190,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
       uniform sampler2D uBubblesTex;
       uniform sampler2D uFilmTex;
       uniform sampler2D uRimeTex;
+      uniform sampler2D uChocTex;
       uniform sampler2D uInteriorZ;
       uniform sampler2D uBackIceZ;
       uniform sampler3D uNoise3D;
@@ -201,6 +206,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
       uniform float uKiwiA;
       uniform float uKiwiB;
       uniform float uTajinCoat;
+      uniform float uHasChoc;
       uniform vec3 uSigmaA;
       uniform vec3 uCoreA;
       uniform vec3 uMidA;
@@ -368,7 +374,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         // Clean multi-scale wet porous ice-pebble relief emerging smoothly after 1/3 melt:
         // Keeps normals physically bounded (never chaotic white static!) so rich juicy color dominates
         // while tiny pebble crests catch crisp sparse 1-2px wet glints (matching real half-melted popsicles!).
-        float earlySweat = (0.24 + 0.30 * smoothstep(0.14, 0.34, uMelt)) * sweatMask * (1.0 - glazeCover * 0.85);
+        float earlySweat = (0.24 + 0.30 * smoothstep(0.18, 0.38, uMelt)) * sweatMask * (1.0 - glazeCover * 0.85);
         float deepSlush = postThirdTex * (0.95 - glazeCover * 0.16);
         float slushAmt = clamp(earlySweat + deepSlush, 0.0, 1.15);
 
@@ -426,7 +432,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         float milkReliefDamp = 1.0 - smoothstep(0.76, 0.98, uOpacity) * 0.68;
         float freezeCrystalRelief = (0.022 + 0.125 * localFreezeRough) * uFrost * domeFrost * (1.0 - glazeCover * 0.72) * milkReliefDamp;
         vec3 pert =
-          wetGrad * (0.028 + uMelt * 0.016) * (1.0 - glazeCover * 0.65) +
+          wetGrad * (0.028 + max(0.0, uMelt - 0.18) * 0.020) * (1.0 - glazeCover * 0.65) +
           coarsePert * (0.20 * postThirdTex) +
           medPert * (0.34 * postThirdTex) +
           cellPert * (freezeCrystalRelief + 0.18 * slushAmt * milkReliefDamp) +
@@ -502,15 +508,14 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         vec4 rMicro = texture(uNoise3D, (vWorldPos * 235.0 + vec3(-4.2, uSeedOffset * 3.7, 2.8)) * INV_P12);
         float rimeGrain = rFine.a * 0.48 + rMicro.a * 0.52;
         float frostScale = clamp(uFrost / 0.58, 0.25, 1.45);
-        // Focused live pointer warmth zone: instantly clears frost & turns surface glistening wet right under the cursor!
-        vec3 dPtr = vWorldPos - uPointer.xyz;
-        float ptrSpot = uPointer.w * exp(-dot(dPtr, dPtr) / 0.068);
-        float rimeMaskPre = smoothstep(0.10, 0.64, rimeRaw * (0.86 + 0.26 * frostScale) + (rimeGrain - 0.5) * 0.42) * (1.0 - ptrSpot * 0.88);
+        // Permanent frost clearing & surface wetness come from uRimeTex + wetMem (never transient uPointer!),
+        // so lifting the pointer NEVER causes frost, gloss, or surface shading to "bounce back"!
+        float rimeMaskPre = smoothstep(0.10, 0.64, rimeRaw * (0.86 + 0.26 * frostScale) + (rimeGrain - 0.5) * 0.42);
 
         // Sleek bottom-edge transparency band (keeps glowing cloudy pink rim & rich backlit body above,
         // while the thinning bottom meniscus turns crystal-clear like the drops breaking away from it!)
         float hangLiquid = smoothstep(0.08, 0.55, vHang);
-        float meltClearGate = smoothstep(0.045, 0.18, uMelt) * (1.0 - rimeMaskPre * 0.92);
+        float meltClearGate = smoothstep(0.18, 0.30, uMelt) * (1.0 - rimeMaskPre * 0.92);
         vec3 V = normalize(cameraPosition - vWorldPos);
         float N0dotV = clamp(dot(N0, V), 0.0, 1.0);
         float isMilkBase = smoothstep(0.76, 0.98, uOpacity);
@@ -519,15 +524,16 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         // Opaque condensed milk keeps thick opaque cream right down to its melting bottom edge (zero glass clarity!)
         float hangClear = clamp(max(hangTipClear, bottomEdgeClear * 0.95), 0.0, 1.0) * (1.0 - uOpacity * 0.96) * (1.0 - isMilkBase);
 
-        // Thick flowing sticky glaze lobes + accumulated sticky bottom-rim puddles + live pointer melt sheen!
+        // Thick flowing sticky glaze lobes + persistent wet-trail memory + accumulated bottom-rim puddles!
         float sweatMask = (1.0 - rimeMaskPre) * (1.0 - max(hangLiquid, hangClear) * 0.94);
         float bottomPoolZone = max(
-          revStep(0.16, 0.015, vUv.y) * (1.0 - smoothstep(0.62, 0.95, uMelt)) * smoothstep(0.04, 0.14, uMelt) * (1.0 - rimeMaskPre * 0.85),
+          revStep(0.16, 0.015, vUv.y) * (1.0 - smoothstep(0.62, 0.95, uMelt)) * smoothstep(0.18, 0.28, uMelt) * (1.0 - rimeMaskPre * 0.85),
           hangLiquid
         );
         float glazeWave = smoothstep(0.16, 0.52, filmH) * (1.0 - rimeMaskPre * 0.88);
         float glazeThick = smoothstep(0.30, 0.82, filmH) * (1.0 - rimeMaskPre * 0.88);
-        float glazeCover = max(max(glazeWave, ptrSpot * 0.84), max(bottomPoolZone * 0.85, max(hangLiquid, hangClear) * 0.98));
+        float wetTrailGlaze = smoothstep(0.18, 0.72, wetMem) * 0.68 * (1.0 - rimeMaskPre * 0.88);
+        float glazeCover = max(max(glazeWave, wetTrailGlaze), max(bottomPoolZone * 0.85, max(hangLiquid, hangClear) * 0.98));
         float lipSlope = length(filmSlope);
         float glazeEdge = smoothstep(0.06, 0.44, lipSlope) * smoothstep(0.11, 0.36, filmH) * (1.0 - rimeMaskPre * 0.82);
 
@@ -541,7 +547,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         vec3 warpOff = vec3(wSampA.r, wSampA.g, wSampB) - 0.5;
         vec3 warpedVol = volPos + warpOff * 1.25;
 
-        float nearFluteWall = exp(-sq((abs(icePos.x) - ${POPSICLE.fluteX.toFixed(4)}) / 0.052)) * revStep(0.32, 0.04, uMelt);
+        float nearFluteWall = exp(-sq((abs(icePos.x) - ${POPSICLE.fluteX.toFixed(4)}) / 0.052)) * revStep(0.38, 0.18, uMelt);
         vec4 patchSamp = texture(uNoise3D, (warpedVol * 1.85 + vec3(-2.7, 3.8, 1.5)) * INV_P6);
         float freezePatchRaw = patchSamp.r * 0.72 + patchSamp.a * 0.28;
         float freezeRoughBase = clamp(
@@ -668,7 +674,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         // Fresh out of the freezer (uMelt <= 0.08), keep full continuous frost over shallow berries too;
         // once melting progresses, thinIceFade ensures emerging bare berries never wear frost, and pure
         // liquid hanging bellies (hangLiquid) are always 100% frost-free crystal-clear syrup!
-        float frostThinGate = mix(1.0, thinIceFade, smoothstep(0.06, 0.16, uMelt)) * (1.0 - hangLiquid * 0.96);
+        float frostThinGate = mix(1.0, thinIceFade, smoothstep(0.18, 0.28, uMelt)) * (1.0 - hangLiquid * 0.96);
         float rimeMask = rimeMaskPre * frostThinGate;
         float rimeWetEdge = smoothstep(0.02, 0.20, rimeRaw) * (1.0 - smoothstep(0.20, 0.52, rimeRaw)) * frostThinGate;
 
@@ -779,9 +785,10 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         vec3 internalScatter = sssJuiceColor * (1.0 - solidTrans) * openChannel * scatterStrength * (1.0 - hangClear * 0.97);
 
         // === INTERNAL FROZEN CRYSTALLINE SNOW-POCKETS, MICRO-VEINS & ROUGH FREEZE TOOTH ===
+        float activeMeltFrac = max(0.0, uMelt - 0.18) / 0.82;
         float crystalSpeck = smoothstep(0.60, 0.95, innerGranuleMicro) * smoothstep(0.34, 0.80, freezeRoughZone);
-        float snowPocket = smoothstep(0.54, 0.90, crunchyPattern) * smoothstep(0.36, 0.82, freezeRoughZone) * (1.0 - uMelt * 0.42);
-        float creviceDark = revStep(0.46, 0.14, crunchyPattern) * smoothstep(0.34, 0.82, freezeRoughZone) * (1.0 - uMelt * 0.42);
+        float snowPocket = smoothstep(0.54, 0.90, crunchyPattern) * smoothstep(0.36, 0.82, freezeRoughZone) * (1.0 - activeMeltFrac * 0.42);
+        float creviceDark = revStep(0.46, 0.14, crunchyPattern) * smoothstep(0.34, 0.82, freezeRoughZone) * (1.0 - activeMeltFrac * 0.42);
 
         vec3 warmFrostCol = mix(vec3(1.36, 1.30, 1.26), flvCore * 1.05 + vec3(0.45), 0.42);
         vec3 internalFreezeTex = (
@@ -789,7 +796,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           vec3(1.56, 1.48, 1.40) * crystalSpeck * 0.20 * (hitsSolid ? 0.68 : 1.0)
         ) * thinIceFade * (1.0 - uOpacity * 0.62) * (1.0 - hangLiquid * 0.92);
 
-        float grainSparkle = smoothstep(0.56, 0.94, microGrain) * frostFactor * (0.55 + 0.95 * freezeRoughZone) * (1.0 - uMelt * 0.45);
+        float grainSparkle = smoothstep(0.56, 0.94, microGrain) * frostFactor * (0.55 + 0.95 * freezeRoughZone) * (1.0 - activeMeltFrac * 0.45);
         float domeSparkle = 1.0 + smoothstep(0.50, 1.06, vWorldPos.y) * 1.25;
         vec3 frostTooth = mix(vec3(1.32, 1.24, 1.20), flvCore + vec3(0.35), 0.48) *
                           grainSparkle * domeSparkle * (hitsSolid ? 0.09 : 0.17) * thinIceFade * (1.0 - uOpacity * 0.58) * (1.0 - hangLiquid * 0.92);
@@ -838,7 +845,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           vec3 cKeyT = normalize(-0.14 * camR + vec3(0.0, 0.82, 0.0) + 0.55 * camH);
 
           // Velvety matte-granular frozen-cream normal relief (multi-scale tactile tooth + subtle irregular mold texture!)
-          float coldMilkAmt = revStep(0.58, 0.06, uMelt) * (1.0 - glazeCover * 0.55);
+          float coldMilkAmt = revStep(0.62, 0.18, uMelt) * (1.0 - glazeCover * 0.55);
           vec3 milkMedUndul = (vec3(inSampA.r, inSampA.g, inSampA.a) - 0.5) * (0.20 * isMilkBase * (0.35 + 0.65 * coldMilkAmt));
           vec3 milkFineTooth = (vec3(inSampFine.r, inSampFine.g, inSampFine.a) - 0.5) * (0.30 * isMilkBase * (0.35 + 0.65 * coldMilkAmt));
           vec3 N_milk = normalize(mix(N0, N_ice, 0.48) + milkMedUndul + milkFineTooth);
@@ -849,7 +856,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           float moldDimple = 0.0;
           vec3 holeDir = vec3(0.0);
           if (isMilkBase > 0.01) {
-            float holeMeltFade = revStep(0.62, 0.14, uMelt) * (1.0 - glazeCover * 0.55) * edgeMeltFade;
+            float holeMeltFade = revStep(0.66, 0.18, uMelt) * (1.0 - glazeCover * 0.55) * edgeMeltFade;
             if (holeMeltFade > 0.01) {
               // Broad shallow irregular mold-wall dimples (sculpt organic pockets along flutes & face without dark dots!)
               vec3 dirD;
@@ -906,7 +913,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           // Deep sculpted twin vertical flutes + organic wavy matte frost along flute shoulders (NEVER straight neon lines!)
           float fluteWarp = (warpOff.x * 0.042 + (inSampA.r - 0.5) * 0.028);
           float fluteAbsD = abs(abs(icePos.x) - ${POPSICLE.fluteX.toFixed(4)});
-          float fluteSpanY = smoothstep(-0.86, -0.54, icePos.y) * revStep(0.84, 0.52, icePos.y) * revStep(0.56, 0.14, uMelt);
+          float fluteSpanY = smoothstep(-0.86, -0.54, icePos.y) * revStep(0.84, 0.52, icePos.y) * revStep(0.58, 0.18, uMelt);
           float fluteTrack = exp(-sq(fluteAbsD / 0.044)) * fluteSpanY;
           float fluteRidgeWavy = exp(-sq((abs(abs(icePos.x + fluteWarp) - ${POPSICLE.fluteX.toFixed(4)}) - 0.064) / 0.030)) * fluteSpanY;
           float fluteAO = 1.0 - fluteTrack * (0.38 + 0.18 * (1.0 - wL));
@@ -966,7 +973,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
 
           // --- 3. CRISP SCATTERED ICE/SUGAR MICRO-SHARDS (faceted frosty crystal flakes & organic drifts on cold milk!) ---
           if (isMilkBase > 0.01) {
-            float shardMeltFade = revStep(0.52, 0.06, uMelt) * (1.0 - glazeCover * 0.72) * edgeMeltFade;
+            float shardMeltFade = revStep(0.56, 0.18, uMelt) * (1.0 - glazeCover * 0.72) * edgeMeltFade;
             if (shardMeltFade > 0.01) {
               // Coarse flaky frosted sugar/ice shards (visible ~2-5px irregular crystalline flecks in organic drifts!)
               vec2 shA = evalMicroShardCell(
@@ -1160,8 +1167,15 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         float fresnel = (0.02 + 0.98 * pow(1.0 - clamp(dot(N_glaze, V), 0.0, 1.0), 4.8)) * edgeMeltFade * (0.35 + 0.65 * thinIceFade);
         float shoulderGlareTame = mix(1.0, 0.48, smoothstep(0.55, 0.95, vWorldPos.y));
         float dryFrostMatte = 1.0 - rimeMask * 0.84;
-        // Keep cold condensed milk truly velvety matte, turning glistening wet right under the warm pointer or as it melts!
-        float milkWetness = clamp(max(smoothstep(0.18, 0.48, uMelt) * 0.74 + glazeCover * smoothstep(0.14, 0.34, uMelt) * 0.26, ptrSpot * 0.94), 0.0, 1.0);
+        // Keep cold condensed milk velvety matte, turning permanently glistening wet where warmed (wetMem) or as it melts!
+        float milkWetness = clamp(
+          max(
+            smoothstep(0.18, 0.48, uMelt) * 0.74 + glazeCover * smoothstep(0.18, 0.36, uMelt) * 0.26,
+            smoothstep(0.16, 0.75, wetMem) * 0.86
+          ),
+          0.0,
+          1.0
+        );
         float filmRough = mix(mix(0.10, 0.045, glazeCover) + postThirdTex * 0.165, 0.42 - 0.16 * milkWetness, isMilkBase);
         vec3 specWet = evalMacroStudioReflection(R_glazeStudio, filmRough) * shoulderGlareTame;
         vec3 specSatin = evalMacroStudioReflection(R_smoothStudio, 0.32) * shoulderGlareTame;
@@ -1187,7 +1201,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
         }
 
         // Organic, crystal-broken frosted specular ridges along the twin molded flutes (suppressed on matte milk!)
-        float fluteFade = revStep(0.36, 0.14, uMelt) * (1.0 - isMilkBase * 0.96);
+        float fluteFade = revStep(0.40, 0.18, uMelt) * (1.0 - isMilkBase * 0.96);
         if (fluteFade > 0.002) {
           vec3 R_flute = reflect(-V, normalize(mix(N0, N_ice, 0.55)));
           float nearFluteTrack = exp(-sq((abs(vWorldPos.x) - ${POPSICLE.fluteX.toFixed(4)}) / 0.064));
@@ -1310,6 +1324,40 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           color += vec3(1.75, 1.70, 1.66) * (frostTuft * rimeMask * 0.62 + snowFlakeSpeck * 0.85 + frostSparkle * 0.58) * milkRimeCalm;
         }
 
+        // === MELTED DARK-CHOCOLATE SYRUP STREAKS (crisp raised glossy rivulets dripping from melting chips!) ===
+        if (uHasChoc > 0.5) {
+          float chocRaw = texture(uChocTex, vUv).r;
+          if (chocRaw > 0.015) {
+            // Sample 128x128 gradient to give each melted chocolate drip a raised 3D liquid meniscus highlight!
+            const float cStep = 1.0 / 128.0;
+            float cL = texture(uChocTex, vUv + vec2(-cStep, 0.0)).r;
+            float cR = texture(uChocTex, vUv + vec2(cStep, 0.0)).r;
+            float cD = texture(uChocTex, vUv + vec2(0.0, -cStep)).r;
+            float cU = texture(uChocTex, vUv + vec2(0.0, cStep)).r;
+            float cNoise = texture(uNoise3D, (vWorldPos * 16.0 + vec3(uSeedOffset * 0.7, -uTime * 0.02, 2.3)) * INV_P8).r;
+            float cCov = smoothstep(0.032, 0.19, chocRaw + (cNoise - 0.5) * 0.024 * smoothstep(0.015, 0.12, chocRaw));
+            float cThick = smoothstep(0.08, 0.42, chocRaw);
+
+            // Subtle raised-rivulet normal tilt so thin glossy streaks catch crisp studio highlights
+            vec3 cUp = safeNorm(vec3(0.0, 1.0, 0.0) - N_glaze * N_glaze.y);
+            vec3 cSide = safeNorm(cross(cUp, N_glaze));
+            vec3 N_choc = safeNorm(N_glaze - (cSide * (cR - cL) + cUp * (cU - cD)) * 0.65 * cCov);
+            vec3 R_choc = reflect(-V, N_choc);
+
+            // Rich translucent dark-cocoa thinning meniscus -> deep glossy dark-fudge core!
+            vec3 chocThinCol = vec3(0.16, 0.050, 0.015);
+            vec3 chocCoreCol = vec3(0.030, 0.009, 0.003);
+            vec3 chocAlb = mix(chocThinCol, chocCoreCol, cThick);
+            float cFres = 0.04 + 0.96 * pow(1.0 - clamp(dot(N_choc, V), 0.0, 1.0), 4.6);
+            float cKey = clamp(dot(N_choc, safeNorm(keyL + V)), 0.0, 1.0);
+            float cKeyR = clamp(dot(N_choc, safeNorm(keyR + V)), 0.0, 1.0);
+            vec3 chocSpec = evalMacroStudioReflection(R_choc, 0.065) * (0.24 + 0.62 * cFres)
+              + vec3(1.55, 1.38, 1.22) * (pow(cKey, 76.0) * 0.72 + pow(cKeyR, 54.0) * 0.28);
+            vec3 chocLit = chocAlb * (0.76 + 0.44 * max(0.0, dot(N_choc, keyL)) + 0.20 * (1.0 - N0dotV)) + chocSpec;
+            color = mix(color, chocLit, clamp(cCov * (0.92 - rimeMask * 0.35), 0.0, 0.95));
+          }
+        }
+
         // === SUPERFICIAL TAJÍN CHILI-PAPRIKA POWDER DUSTING TINT (washes away in organic vertical streaks as it melts!) ===
         if (uTajinCoat > 0.5) {
           float tajinUpper = smoothstep(0.05, 0.44, vUv.y);
@@ -1319,7 +1367,7 @@ function createOpticalIceMaterial(initialRecipe: PopsicleRecipe): { material: TH
           float tMicro = texture(uNoise3D, (vWorldPos * 88.0 + vec3(-2.1, uSeedOffset * 0.9, 5.7)) * INV_P8).b;
           // Coherent vertical melt streaks + wet liquid film wash the chili-powder dusting away organically!
           float tStreak = texture(uNoise3D, (vWorldPos * vec3(5.6, 1.25, 5.6) + vec3(uSeedOffset * 1.1, 0.0, 2.2)) * INV_P8).g;
-          float meltWash = 1.0 - smoothstep(0.08 + tStreak * 0.24, 0.36 + tStreak * 0.36, uMelt + ptrSpot * 0.32);
+          float meltWash = 1.0 - smoothstep(0.18 + tStreak * 0.24, 0.42 + tStreak * 0.36, uMelt + wetMem * 0.22);
           float filmWash = 1.0 - smoothstep(0.06, 0.42, filmH) * 0.70;
           float powderMask = tajinUpper * smoothstep(0.16, 0.70, tClump * 0.70 + tFine * 0.30) * meltWash * filmWash;
 
@@ -1534,6 +1582,7 @@ export function createPopsicleIceSystem(
     uniforms.uKiwiA.value = pal.kiwiMaskA;
     uniforms.uKiwiB.value = pal.kiwiMaskB;
     uniforms.uTajinCoat.value = nextRecipe.toppings.includes('tajin') ? 1.0 : 0.0;
+    uniforms.uHasChoc.value = nextRecipe.toppings.includes('chocolate') ? 1.0 : 0.0;
     uniforms.uSigmaA.value.set(...pal.sigmaA);
     uniforms.uCoreA.value.set(...pal.coreA);
     uniforms.uMidA.value.set(...pal.midA);

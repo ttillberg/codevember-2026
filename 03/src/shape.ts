@@ -16,6 +16,8 @@ export const DEFAULT_INITIAL_MELT = 0.035;
 export const DEFAULT_BOTTOM_POOL = 1.05;
 /** Global melt threshold at which freezer hoarfrost finishes thawing and structural melt-down begins */
 export const FROST_CLEAR_MELT = 0.18;
+/** Global melt threshold (after frost is completely cleared + wet beat) where active dripping, stick runoff & pendants begin */
+export const DRIP_START_MELT = 0.215;
 
 /**
  * Maps global melt progress [0..1] to structural body melt-down [0..1].
@@ -331,7 +333,7 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.waveScale = (1.0 - collapse * 0.78) * iceAmount;
   // Porous crystalline silhouette erosion emerges after ~1/3 melt once smooth molded skin melts away
   out.erodeScale = smoothstep(0.30, 0.52, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
-  out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.02, FROST_CLEAR_MELT + 0.05, rawMelt);
+  out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.01, FROST_CLEAR_MELT + 0.02, rawMelt);
   out.so = state.seedOffset;
   out.timeMacroY = state.time * 0.012;
   out.timeRivY = state.time * 0.035;
