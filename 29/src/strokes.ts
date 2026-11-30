@@ -43,7 +43,7 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     glslVersion: THREE.GLSL3,
     vertexShader,
     fragmentShader,
-    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 1.2 }, uNear: { value: 0.3 } },
+    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 1.14 }, uNear: { value: 0.18 }, uSize: { value: 0.94 }, uSway: { value: 3 }, uTrace: { value: 0 } }, // (the near cap, size and sway set by eye in ?debug)
     depthFunc: THREE.LessDepth, // of two strokes at one depth (the water is flat) the first drawn stays, the other is not shaded
     side: THREE.DoubleSide,
     alphaToCoverage: true, // the soft edge of a stroke, without blending and without sorting
@@ -76,8 +76,8 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) out[i * k + j] = src[order[i] * k + j];
     return out;
   };
-  const data = { iPos: sorted(s.pos, 3), iTan: sorted(s.tan, 3), iCol: sorted(s.col, 3), iCol2: sorted(s.col2, 3), iSize: sorted(s.size, 3), iParams: sorted(s.params, 4), iBend: sorted(s.bend, 3) };
-  const width: Record<keyof typeof data, number> = { iPos: 3, iTan: 3, iCol: 3, iCol2: 3, iSize: 3, iParams: 4, iBend: 3 };
+  const data = { iPos: sorted(s.pos, 3), iTan: sorted(s.tan, 3), iCol: sorted(s.col, 3), iCol2: sorted(s.col2, 3), iSize: sorted(s.size, 3), iParams: sorted(s.params, 4), iBend: sorted(s.bend, 3), iGroup: sorted(s.group, 1) };
+  const width: Record<keyof typeof data, number> = { iPos: 3, iTan: 3, iCol: 3, iCol2: 3, iSize: 3, iParams: 4, iBend: 3, iGroup: 1 };
 
   const quad = new THREE.PlaneGeometry(2, 2);
   // a bent stroke is a strip of twelve segments along its length, so that it can follow its curve

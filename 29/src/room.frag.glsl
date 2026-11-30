@@ -37,7 +37,8 @@ in vec2 vUv;
 in vec2 vProf;
 in vec3 vTan;
 
-out vec4 outColor;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outGroup; // nothing of the garden: the smudge pass leaves it alone (smudge.ts)
 
 const float PI = 3.14159265;
 
@@ -334,4 +335,5 @@ void main() {
   // the gradients of a plain wall band in eight bits: break them up
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   outColor = vec4(col + (grain - 0.5) / 255.0, 1.0);
+  outGroup = vec4(0.0);
 }

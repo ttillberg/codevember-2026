@@ -6,6 +6,7 @@ import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
 import { createGait, type Stride } from './walk';
 import { createTimeline } from './timeline';
 import { createPreview } from './preview';
+import { createSmudge } from './smudge';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -47,7 +48,7 @@ const gait = createGait();
 let stride: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
 let lift = 0; // the ground under you over the level of the banks: the deck of the bridge
 let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
-let smudge = Number(query.get('smudge') ?? 1.2); // wet into wet, 0…1.6
+let smudge = Number(query.get('smudge') ?? 1.14); // wet into wet, 0…1.6
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
 const wade = query.has('wade'); // stepping into the canvas holds you back until it has opened
 
@@ -241,16 +242,18 @@ function years() {
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
-const fixedLens = query.has('lens') ? Number(query.get('lens')) : null;
+let fixedLens: number | null = query.has('lens') ? Number(query.get('lens')) : null;
 // It did not come evenly: he worked on for ten years after the diagnosis and gave in to surgery only when
 // he no longer could (the cube is that, by eye: no source gives his sight year by year from 1912 to 1922).
-const clouded = () => fixedLens ?? Math.max(0, (here - 0.3) / 0.7) ** 3;
+// And only a tenth of it at most (set by eye in ?debug): the walk is to be seen, the lens is felt.
+const LENS_MAX = 0.1;
+const clouded = () => fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) ** 3;
 
 // The timeline: his canvases as the stations of a line, and you on it (not in the workbench's ?garden). M hides it, and it stays hidden next time.
 // A station clicked: you are where that canvas was painted from, looking at what he looked at.
 const STANDS: { at: [number, number]; yaw: number; pitch: number }[] = [
   { at: [0, 7.8], yaw: 0, pitch: -0.12 }, // his bank, just through the canvas: the bridge
-  { at: [-4.4, 1.8], yaw: Math.atan2(-4.4, -1.7), pitch: -0.3 }, // the left bank by the bridge, over the water of 1905
+  { at: [-3.0, 2.3], yaw: Math.atan2(-4.8, 0.6), pitch: -0.36 }, // the left bank near the bridge, out over the water of 1904
   { at: onAxis(4.6), yaw: AXIS_YAW, pitch: 0.05 }, // under the willows, in 1918
   { at: onAxis(30), yaw: AXIS_YAW, pitch: 0 }, // in the allée
   { at: onAxis(78.6, 0.3), yaw: AXIS_YAW - 0.48, pitch: 0.3 }, // HOUSE_STAND: between the yews at the top of the way, looking up at the house as on the canvas
@@ -275,9 +278,18 @@ if (timeline && preview) {
 }
 
 const drawing = new THREE.Vector2();
+// Wet into wet: each thing's strokes worked into each other (smudge.ts), some nine centimetres in the
+// garden, a little less late (late he laid the paint on thick and left it; set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
+const smudger = createSmudge(renderer);
+/** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
+const wet = { on: !query.has('dry'), from: 0.091, to: 0.086, amount: 0.63 }; // (set by eye in ?debug)
 function render() {
   const amount = clouded();
-  draw(amount > 0.004 ? lens.frame : null);
+  const out = amount > 0.004 ? lens.frame : null;
+  if (!studio && wet.on && smudge > 0) {
+    draw(smudger.target);
+    smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), camera.fov);
+  } else draw(out);
   if (amount > 0.004) lens.see(amount, ratio);
 }
 /** The frame, to the screen or to the lens. */
@@ -383,6 +395,7 @@ function resize() {
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   renderer.getDrawingBufferSize(drawing);
   lens.setSize(drawing.x, drawing.y);
+  smudger.setSize(drawing.x, drawing.y);
   placeCamera();
 }
 
@@ -423,7 +436,9 @@ function tick(dt: number) {
 }
 
 let last = performance.now();
+let frameMs = 16; // eased, for ?debug
 function frame(now: number) {
+  frameMs += (now - last - frameMs) * 0.05;
   adapt((now - last) / 1000);
   tick(Math.min(0.05, (now - last) / 1000));
   last = now;
@@ -558,4 +573,20 @@ if (import.meta.env.DEV) {
       },
     },
   });
+}
+
+// ?debug: the panel for the smudge, the paint and the traces of the brush (debug.ts)
+if (query.has('debug')) {
+  void import('./debug').then(({ debugPanel }) => debugPanel({
+    wet,
+    smudge: smudger.uniforms,
+    paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace },
+    get wetness() { return smudge; },
+    set wetness(v: number) { smudge = v; },
+    get year() { return year; },
+    set year(v: number) { year = v; },
+    get lens() { return fixedLens; },
+    set lens(v: number | null) { fixedLens = v; },
+    info: () => ({ ms: frameMs, ratio, strokes: garden.count }),
+  }));
 }

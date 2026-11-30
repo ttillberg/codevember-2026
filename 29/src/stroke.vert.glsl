@@ -9,6 +9,8 @@ uniform float uIn;        // how far in you are: 0 in the room and at the frame,
 uniform float uAhead;     // the latest year to be seen from where you stand
 uniform vec3 uVantage;    // where Monet stood: strokes are sized for the canvas seen from there
 uniform float uNear;      // the longest a stroke may be, as a part of its distance from the eye
+uniform float uSize;      // ?debug: every stroke this much larger
+uniform float uSway;      // ?debug: how much they sway
 uniform float uSmudge;    // wet into wet: strokes fade into each other, so they are laid a little larger
 uniform mat4 uCanvas;     // his view: the canvas, projected into the garden from where he stood
 
@@ -18,8 +20,9 @@ in vec3 iCol;
 in vec3 iCol2;            // the second colour on the brush
 in vec3 iSize;            // length, width, in metres on a surface 10 m from the vantage point; the year of the place
                           // (negative: the stroke is in the colours of its own canvas, not to be put through `late`)
-in vec4 iParams;          // seed, layer (0 ground, 1 colour, 2 detail, 3 highlight), flat, sway
+in vec4 iParams;          // seed, layer (0 ground, 1 colour, 2 detail, 3 highlight), flat (1, or 2: laid for his eye), sway
 in vec3 iBend;            // the way the ends of the stroke turn, its length how far (garden.ts, Brush.dab)
+in float iGroup;          // the thing it belongs to (garden.ts, GROUP): worked into its own kind (smudge.ts)
 
 out vec2 vUv;
 out vec3 vCol;
@@ -29,6 +32,8 @@ out float vYear;
 out float vLayer;
 out vec2 vCanvas;         // where on his canvas this bit of paint is, −1…1
 out float vBent;          // 1 for a stroke laid along a curve
+flat out float vGroup;
+out float vDepth;         // metres from the eye, along the view
 
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
 
@@ -60,6 +65,19 @@ vec3 late(vec3 c, float t, float seed) {
   vec3 pale = (k < 0.6 ? naples : k < 0.85 ? flesh : orange) * (0.45 + 0.7 * l);
   tube = mix(tube, pale, smoothstep(0.5, 0.7, l) * (1.0 - green) * (1.0 - blue));
   return mix(c, tube, smoothstep(0.5, 0.97, t));
+}
+
+vec3 nympheas(vec3 c, float seed) {
+  // each stroke a different one of the four, as he laid them side by side: green, blue, lilac, a white
+  const vec3 deep = vec3(0.13, 0.17, 0.38), blue = vec3(0.32, 0.42, 0.7), violet = vec3(0.38, 0.32, 0.58), lilac = vec3(0.62, 0.55, 0.8);
+  const vec3 sea = vec3(0.2, 0.38, 0.3), green = vec3(0.45, 0.62, 0.42), white = vec3(0.9, 0.88, 0.93);
+  float l = dot(c, vec3(0.30, 0.59, 0.11));
+  float k = hash(seed * 5.7 + 1.3), m = hash(seed * 2.3 + 4.1);
+  vec3 w = k < 0.3 ? mix(sea, green, clamp(l * 1.6 + m * 0.3, 0.0, 1.0))
+         : k < 0.58 ? mix(deep, blue, clamp(l * 1.8 + m * 0.3, 0.0, 1.0))
+         : k < 0.84 ? mix(violet, lilac, clamp(l * 1.5 + m * 0.3, 0.0, 1.0))
+         : mix(lilac, white, 0.55 + 0.45 * m);
+  return mix(w, c, 0.15);
 }
 
 void main() {
@@ -94,7 +112,7 @@ void main() {
   float t3 = t * t * t;
   float bent = step(1e-4, dot(iBend, iBend));
   // a stroke that follows a curve keeps closer to its form: the turn is in the curve
-  float ang = (h1 - 0.5) * mix(0.52, 1.6, t3 * t3) * mix(1.0, 0.25 + 0.75 * t, flatK) * (1.0 - 0.6 * bent);
+  float ang = (h1 - 0.5) * mix(0.52, 1.6, t3 * t3) * mix(1.0, 0.25 + 0.75 * t, min(flatK, 1.0)) * (1.0 - 0.6 * bent);
   vec3 T2 = cos(ang) * T + sin(ang) * A;
   vec3 A2 = -sin(ang) * T + cos(ang) * A;
 
@@ -102,7 +120,7 @@ void main() {
   // (up to 16 m: beyond that nothing is on his canvas, and the way to the house is not sized by it)
   float canvas = clamp(distance(p, uVantage) / 10.0, 0.25, 1.6);
   vec2 grow = mix(vec2(1.0), vec2(2.7, 2.3), smoothstep(0.0, 1.0, t));
-  vec2 size = iSize.xy * canvas * (0.75 + 0.5 * h2) * grow * (1.0 + (layer > 0.5 ? 0.32 : 0.0) * uSmudge);
+  vec2 size = iSize.xy * canvas * (0.75 + 0.5 * h2) * grow * (1.0 + (layer > 0.5 ? 0.32 : 0.0) * uSmudge) * uSize;
   // Close to, a stroke is no longer than a third of the way to it: up against a canvas the picture comes
   // apart into its marks, with the ground between them. (Not what lies flat, not the ground itself.)
   if (flatK < 0.5) size *= min(1.0, uNear * distance(cameraPosition, p) / max(size.x, 1e-4));
@@ -112,7 +130,7 @@ void main() {
   if (flatK > 0.5) drift.y = 0.0;
   if (layer < 0.5) drift = vec3(0.0);                // the ground is a stain: it stays under what was laid on it
   p += drift;
-  p += T * sin(uTime * 0.7 + seed * 6.2831) * sway;
+  p += T * sin(uTime * 0.7 + seed * 6.2831) * sway * uSway;
 
   // the mark fades out short of its quad (see the fragment shader: wet, softEnd, softSide): do not send
   // the part of it where there is no paint. Late the stroke bends, and needs its whole width.
@@ -136,8 +154,34 @@ void main() {
   float slope = seen * (0.76 * (1.0 - abs(sk)) * x + 0.3 * sk * 3.14159 * cos(3.14159 * x)) + wob * wf * cos(wf * x + wp) * sign(seen + 1e-4) * min(1.0, abs(seen) * 4.0);
   vec3 across = normalize(A2 - T2 * slope);
   vec3 world = p + (T2 * x + A2 * bow) * size.x * 0.5 + across * uv.y * size.y * 0.5;
-  vec4 clip = projectionMatrix * (viewMatrix * vec4(world, 1.0));
+  // Laid on the water for his eye: drawn out along his line of sight as far as the water is foreshortened
+  // from where he stood, so that on his canvas it is a short upright dab. Seen from anywhere else it is laid
+  // again for yours: drawn in along his line of sight and out along yours, turned with it. From where he
+  // stood nothing changes; from the bank the water no longer streaks toward a point that is not you.
+  // And the nearer you are than he was, the smaller (not the ground under it: that would open holes).
+  if (flatK > 1.5) {
+    vec2 o = world.xz - p.xz;
+    vec2 dv = uVantage.xz - p.xz, dc = cameraPosition.xz - p.xz;
+    float lv = max(length(dv), 1e-3), lc = max(length(dc), 1e-3);
+    dv /= lv;
+    dc /= lc;
+    float fv = lv / max(uVantage.y - p.y, 0.2), fc = lc / max(cameraPosition.y - p.y, 0.2);
+    float a = dot(o, dv);
+    vec2 side = o - a * dv;
+    float cs = dot(dv, dc), sn = dv.x * dc.y - dv.y * dc.x;
+    side = vec2(cs * side.x - sn * side.y, sn * side.x + cs * side.y);
+    float lod = layer > 0.5 ? clamp(lc / lv, 0.4, 1.0) : 1.0;
+    world.xz = p.xz + (dc * a * clamp(fc / fv, 0.08, 4.0) + side) * lod;
+  }
+  vec4 viewPos = viewMatrix * vec4(world, 1.0);
+  vDepth = -viewPos.z;
+  vGroup = iGroup;
+  vec4 clip = projectionMatrix * viewPos;
   clip.z -= layer * 0.0004 * clip.w;                 // later layers go on top of earlier ones
+  // Strokes lying on the water are all at one height: which is on top was left to rounding, and as they
+  // sway, or you move, it changed from frame to frame (the water flickered). Each now has a place of its
+  // own in the order, by its seed, inside its layer.
+  if (flatK > 0.5) clip.z -= hash(seed * 13.7 + 2.3) * 0.0003 * clip.w;
   if (h3 > keep) clip = vec4(2.0, 2.0, 2.0, 1.0);    // never laid
 
   // no two loads of the brush are the same: a little lighter or darker, a little off in hue
@@ -146,6 +190,19 @@ void main() {
   // (a stroke with its year given negative is already in the colours of its own late canvas)
   vCol = iSize.z < 0.0 ? iCol * value + hue : late(iCol * value + hue, t, seed);
   vCol2 = iSize.z < 0.0 ? iCol2 * value - hue : late(iCol2 * value - hue, t, seed + 0.37);
+  // The water of the Nymphéas, 1903–08 (the Art Institute's of 1906): the sky in it, deep blue and lilac and a
+  // pale pink, not the trees. It comes over the years the water was painted, and goes again to the tubes.
+  float w = flatK > 1.5 ? smoothstep(0.13, 0.3, t) * (1.0 - smoothstep(0.45, 0.6, t)) : 0.0;
+  if (flatK > 2.5) {
+    vCol = mix(vCol, nympheas(vCol, seed), w);
+    vCol2 = mix(vCol2, nympheas(vCol2, seed + 0.53), w);
+  } else if (w > 0.0) {
+    // and the pads on it green, in clusters: dark under, yellow-green where the light is
+    float l = dot(vCol, vec3(0.30, 0.59, 0.11));
+    vec3 pad = mix(vec3(0.16, 0.34, 0.2), vec3(0.62, 0.74, 0.36), smoothstep(0.3, 0.8, l));
+    vCol = mix(vCol, pad, w * 0.8);
+    vCol2 = mix(vCol2, pad * 1.1, w * 0.8);
+  }
   vec4 cv = uCanvas * vec4(world, 1.0);
   vCanvas = cv.xy / max(abs(cv.w), 1e-3);
   vLayer = layer;

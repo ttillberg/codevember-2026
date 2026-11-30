@@ -14,6 +14,7 @@
 uniform sampler2D uNoise;   // 64 px of white noise, bilinear, repeating: all the randomness in a stroke
 uniform float uThreads;     // threads across the canvas
 uniform float uSmudge;      // how wet the paint under a stroke still was: 0 every mark apart, 1 all of it worked together
+uniform float uTrace;       // ?debug: 0 the paint, 1 each mark in a flat colour of its own, 2 only the line the brush ran, 3 a colour per thing
 
 in vec2 vUv;       // −1…1, x along the stroke
 in vec3 vCol;
@@ -23,8 +24,15 @@ in float vYear;
 in float vLayer;
 in vec2 vCanvas;
 in float vBent;    // laid along a curve already (stroke.vert.glsl): no more bend here
+flat in float vGroup;
+in float vDepth;
 
-out vec4 outColor;
+layout(location = 0) out vec4 outColor;
+// the thing this paint belongs to, and how far off: for the smudge pass (smudge.ts). Where the frame has no
+// second target, it goes nowhere.
+layout(location = 1) out vec4 outGroup;
+
+vec3 own(float n) { return 0.3 + 0.7 * fract(sin(vec3(n * 12.9898, n * 78.233, n * 37.719)) * 43758.5453); }
 
 void main() {
   // late, the wrist is all that steers: the stroke bends
@@ -95,11 +103,24 @@ void main() {
   // relief: the paint itself, the ridge it leaves along its sides, and the threads under it
   float ridge = smoothstep(0.55, 0.85, abs(across)) * (1.0 - smoothstep(0.85, 1.0, abs(across)));
   float height = paint + 0.35 * ridge * load + 0.10 * weave * seen;
+  // and for the smudge pass, which lights it again after the paint is worked together (smudge.ts): the
+  // same relief, with the grooves the bristles leave along the stroke cut deeper
+  float relief = height + 0.45 * (bristle - 0.5) * (1.0 - ground) + 0.2 * (fine.r - 0.5);
   vec2 slope = vec2(dFdx(height), dFdy(height));
   float lit = clamp(dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0);
   col *= 0.90 + 0.16 * paint;                                          // thin paint is darker, the ground shows through
   col += lit * mix(0.07, 0.16, max(impasto, vYear));
   col *= 1.0 + (weave - 0.42) * 0.16 * seen;
 
+  // ?debug, the traces of the brush: what is a mark, where it ran, what it belongs to
+  if (uTrace > 0.5) {
+    if (uTrace < 1.5) col = own(vSeed) * (0.55 + 0.45 * body);
+    else if (uTrace < 2.5) {
+      if (abs(across) > 0.16) discard;
+      col = own(vSeed);
+      alpha = 1.0;
+    } else col = own(vGroup + 0.5) * (0.8 + 0.2 * body);
+  }
   outColor = vec4(col, alpha);
+  outGroup = vec4(vGroup, vDepth, relief, 1.0);
 }

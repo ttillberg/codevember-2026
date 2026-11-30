@@ -28,9 +28,22 @@ export interface Strokes {
   params: Float32Array;
   /** the way the ends of a stroke turn, its length how far: 0 a straight mark */
   bend: Float32Array;
+  /** which thing a stroke belongs to (the water, the bridge, the willow, a bush): strokes of one thing are worked into each other (smudge.ts) */
+  group: Float32Array;
 }
 
 export const GROUND = 0, COLOUR = 1, DETAIL = 2, LIGHT = 3;
+/** The things the garden is made of, whose strokes are worked into each other; every mass (a tree, a bush, a yew) is one of its own, from 100 on. */
+const GROUP = { trees: 1, banks: 2, water: 3, bridge: 4, willow: 5, way: 6, arches: 7, beds: 10, house: 13, sky: 14, flowers: 15 };
+let nextMass = 100;
+/**
+ * `flat` for a stroke lying on the water that was drawn out toward his eye, as far as the water is
+ * foreshortened from where he stood (so that on his canvas it is a short upright dab): the shader lays it
+ * again for yours, wherever you are (stroke.vert.glsl). 1 is a stroke that lies flat and is not.
+ */
+const SEEN_FROM_HIM = 2;
+/** The same, and what the water holds: the shader turns it to the water of the Nymphéas from 1903 on. */
+const REFLECTION = 3;
 
 // ---- small tools
 
@@ -218,6 +231,9 @@ class Brush {
   size = new Float32Array(this.cap * 3);
   params = new Float32Array(this.cap * 4);
   bend = new Float32Array(this.cap * 3);
+  grp = new Float32Array(this.cap);
+  /** The thing the strokes laid now belong to (GROUP, or a mass of its own). */
+  group = 0;
   /** How much the strokes laid now curl, by where they are: their ends turn a random way across them. */
   curl: ((p: V3) => number) | null = null;
   /** The next stroke only: the way its ends turn, its length how far (1: the ends a fifth of its length aside). */
@@ -248,6 +264,7 @@ class Brush {
     this.size = more(this.size, 3);
     this.params = more(this.params, 4);
     this.bend = more(this.bend, 3);
+    this.grp = more(this.grp, 1);
   }
   /** One stroke. len and wid are metres at 10 m from the vantage point: the shader scales them to the canvas. */
   dab(p: V3, t: V3, c: RGB, c2: RGB, len: number, wid: number, layer: number, flat = 0, sway = 0) {
@@ -282,11 +299,12 @@ class Brush {
     }
     this.curlTo = null;
     this.bend.set(bend, i * 3);
+    this.grp[i] = this.group;
     if (this.hole?.(p)) this.n--;
   }
   done(): Strokes {
     const n = this.n;
-    return { count: n, pos: this.pos.subarray(0, n * 3), tan: this.tan.subarray(0, n * 3), col: this.col.subarray(0, n * 3), col2: this.col2.subarray(0, n * 3), size: this.size.subarray(0, n * 3), params: this.params.subarray(0, n * 4), bend: this.bend.subarray(0, n * 3) };
+    return { count: n, pos: this.pos.subarray(0, n * 3), tan: this.tan.subarray(0, n * 3), col: this.col.subarray(0, n * 3), col2: this.col2.subarray(0, n * 3), size: this.size.subarray(0, n * 3), params: this.params.subarray(0, n * 4), bend: this.bend.subarray(0, n * 3), group: this.grp.subarray(0, n) };
   }
 }
 
@@ -410,8 +428,9 @@ function raft(u: number, v: number) {
 function water(b: Brush) {
   const r = b.rand;
   b.vary = 1;
-  // the canvas, and as much again round it for when you are in
-  const U0 = -0.9, U1 = 1.9, V0 = 0.37, V1 = 1.3;
+  // the canvas, and as much again round it for when you are in (wide: the water spreads toward him, and at
+  // his feet it reaches far out of the picture on either side)
+  const U0 = -1.6, U1 = 2.6, V0 = 0.37, V1 = 1.3;
   const area = (U1 - U0) * (V1 - V0);
 
   // what the water holds: the trees behind, upside down, dragged toward the eye. A reflection is a thing
@@ -426,7 +445,7 @@ function water(b: Brush) {
     const column = fbm(u * 21 + 3, v * 2.2) * 0.7 + fbm(u * 5, v * 7 + 11) * 0.3;
     const kind = r();
     if (kind < 0.14) {
-      b.dab(p, toEye, pick(fbm(u * 6 + 50, v * 6), [P.deepGreen, 0.4], [P.waterDark, 0.7], [P.umber, 0.88], [P.darkViolet, 1]), P.waterDark, 0.22 * f, 0.15, GROUND, 1, 0.01);
+      b.dab(p, toEye, pick(fbm(u * 6 + 50, v * 6), [P.deepGreen, 0.4], [P.waterDark, 0.7], [P.umber, 0.88], [P.darkViolet, 1]), P.waterDark, 0.22 * f, 0.15, GROUND, REFLECTION, 0.01);
       continue;
     }
     let c = column < 0.42 ? mix(P.waterDark, P.waterMid, column / 0.42) : mix(P.waterMid, P.waterLight, Math.min(1, (column - 0.42) / 0.45));
@@ -443,12 +462,12 @@ function water(b: Brush) {
       else if (tint < 0.26) c = mix(c, P.violet, 0.5);
       if (r() < arc) c = mix(P.russet, P.umber, r());
       if (r() < skyBit) c = mix(P.waterBlue, P.violet, r() * 0.6);
-      b.dab(p, toEye, c, r() < 0.5 ? mix(c, P.waterYellow, 0.3) : mix(c, P.waterTeal, 0.35), (0.05 + r() * 0.05) * near * f, 0.05, COLOUR, 1, 0.012);
+      b.dab(p, toEye, c, r() < 0.5 ? mix(c, P.waterYellow, 0.3) : mix(c, P.waterTeal, 0.35), (0.05 + r() * 0.05) * near * f, 0.05, COLOUR, REFLECTION, 0.012);
     } else {
       // the lights in the columns: thin bright drags, and a blue or a yellow now and then
       if (column < 0.5 && r() < 0.85) continue;
       const k = pick(r(), [P.yellowGreen, 0.4], [P.waterYellow, 0.6], [P.mint, 0.75], [P.waterBlue, 0.86], [P.emerald, 1]);
-      b.dab(p, toEye, mix(k, P.waterLight, 0.4), P.waterLight, (0.035 + r() * 0.05) * near * f, 0.016, DETAIL, 1, 0.014);
+      b.dab(p, toEye, mix(k, P.waterLight, 0.4), P.waterLight, (0.035 + r() * 0.05) * near * f, 0.016, DETAIL, REFLECTION, 0.014);
     }
   }
 
@@ -459,7 +478,7 @@ function water(b: Brush) {
     if (!p) return;
     const f = dist(p) / VANTAGE.eye[1];
     p[1] = lift;
-    b.dab(p, [1, 0, (r() - 0.5) * 0.08], c, c2, len, thick * f, layer, 1, 0.006);
+    b.dab(p, [1, 0, (r() - 0.5) * 0.08], c, c2, len, thick * f, layer, SEEN_FROM_HIM, 0.006);
   };
   for (let i = 0; i < area * 34000; i++) {
     const u = U0 + r() * (U1 - U0), v = V0 + r() * (V1 - V0);
@@ -479,6 +498,7 @@ function water(b: Brush) {
   }
 
   b.vary = 0.5;
+  b.group = GROUP.flowers; // (each in itself: not worked into the water)
   // flowers: thick white or pink laid on with the tip of the brush, crimson where the petals meet the
   // water, and what they throw on the water under them. In ones and twos, where the pads are thick.
   for (let i = 0; i < area * 420; i++) {
@@ -497,7 +517,7 @@ function water(b: Brush) {
       const a = r() * 6.283, q = Math.sqrt(r()) * head;
       b.dab([p[0] + Math.cos(a) * q, 0.035 + head * 0.5 + Math.sin(a) * q * 0.6, p[2]], [Math.cos(a + 1.57), Math.sin(a + 1.57), 0], mix(c, P.white, d === 0 ? 0.6 : 0), mix(c, P.pink, 0.25), 0.03 * big, 0.026 * big, LIGHT);
     }
-    if (r() < 0.6) b.dab([p[0], 0.004, p[2] + 0.014 * s * f * big], [1, 0, 0], mix(c, P.padLilac, 0.6), P.padLilac, 0.07 * big, 0.012 * big * f, DETAIL, 1);
+    if (r() < 0.6) b.dab([p[0], 0.004, p[2] + 0.014 * s * f * big], [1, 0, 0], mix(c, P.padLilac, 0.6), P.padLilac, 0.07 * big, 0.012 * big * f, DETAIL, SEEN_FROM_HIM);
   }
 }
 
@@ -576,7 +596,7 @@ function banks(b: Brush) {
     for (let k = 0; k < 70; k++) {
       const p: V3 = [x + (r() - 0.5) * 0.9, 0.003, z + r() * r() * 0.8];
       const f = dist(p) / VANTAGE.eye[1];
-      b.dab(p, [VANTAGE.eye[0] - p[0], 0, VANTAGE.eye[2] - p[2]], mix(c, P.waterDark, r() * 0.6), P.waterMid, (0.05 + r() * 0.06) * f, 0.045, COLOUR, 1, 0.012);
+      b.dab(p, [VANTAGE.eye[0] - p[0], 0, VANTAGE.eye[2] - p[2]], mix(c, P.waterDark, r() * 0.6), P.waterMid, (0.05 + r() * 0.06) * f, 0.045, COLOUR, SEEN_FROM_HIM, 0.012);
     }
   };
   // The pond is narrow at this end: the banks come in from both sides to the feet of the bridge, and
@@ -984,12 +1004,16 @@ function axis(b: Brush) {
   };
   // the light is from the south-west, behind you and to the left as you go up
   const SUN = Math.atan2(-DZ - DX * 0.6, -DX + DZ * 0.6);
+  b.group = GROUP.willow;
   willow(at(4.6, -2.3, 0.12), 9.5, 5, SUN);
   willow(at(6.2, 3.6, 0.12), 8.5, 4.2, SUN);
+  b.group = GROUP.way;
 
   // ---- a mass round a point: the head of a tree, a yew, a rose bush
-  const head = (c: V3, rx: number, ry: number, side: number, paint: (() => RGB) | null = null) => {
+  const head = (c: V3, rx: number, ry: number, side: number, paint: (() => RGB) | null = null, group = nextMass++) => {
     const t = along(c[0], c[2]);
+    const was = b.group;
+    b.group = group;
     const n = 9 * rx * ry * per(c, 0.1, 0.022, 2);
     for (let i = 0; i < n; i++) {
       const a = r() * 6.283, v = r() * 2 - 1, w = Math.sqrt(1 - v * v), q = 0.75 + r() * 0.25;
@@ -1000,6 +1024,7 @@ function axis(b: Brush) {
       // round the mass, as he turned the brush round the bush
       b.dab(p, [-Math.sin(a) + (r() - 0.5) * 0.6, (r() - 0.5) * 0.8, Math.cos(a) + (r() - 0.5) * 0.6], col, col2, 0.1, 0.022, COLOUR, 0, 0.008);
     }
+    b.group = was;
   };
   const stem = (foot: V3, high: number, wide: number) => {
     const t = along(foot[0], foot[2]);
@@ -1036,6 +1061,7 @@ function axis(b: Brush) {
     if (l < 0) return [pick(k, [R.blue, 0.3], [R.violet, 0.48], [R.maroon, 0.64], [R.green, 0.78], [R.grey, 0.88], [R.teal, 0.95], [R.crimson, 1]), R.violet];
     return [pick(k, [R.red, 0.26], [R.crimson, 0.46], [R.maroon, 0.62], [R.rust, 0.7], [R.green, 0.82], [R.mauve, 0.92], [R.teal, 1]), R.maroon];
   };
+  b.group = GROUP.arches;
   for (let t0 = ARCH0; t0 < G1; t0 += SPAN) {
     /** a point of the arch, 0…1 from foot to foot, the way it runs there, and how sharply it turns (1/radius) */
     const curve = (q: number): [number, number, number, number, number] => {
@@ -1099,6 +1125,7 @@ function axis(b: Brush) {
     stem(foot, 2.2, 0.25);
     head([foot[0], 3.6, foot[2]], 2, 1.7, side);
   }
+  b.group = GROUP.way;
   // the two yews he kept at the top of the allée, nearest the house (giverny.org: "to please Alice")
   for (const side of [-1, 1]) {
     const foot = at(G1 + 1.4, side * 5.6, 0.1); // (where they stand is a guess: either side, clear of the way)
@@ -1124,7 +1151,7 @@ function axis(b: Brush) {
     for (let l = -12; l < 13; l += 1.4) {
       if (Math.abs(l) < 2 || Math.hypot(t - 78.6, l - 0.3) < 2.6) continue; // the way, and where he stood
       const rad = 0.45 + r() * 0.35;
-      head(at(t + (r() - 0.5) * 0.6, l + (r() - 0.5) * 0.6, 0.15 + rad), rad, rad * 0.8, Math.sign(l), rose);
+      head(at(t + (r() - 0.5) * 0.6, l + (r() - 0.5) * 0.6, 0.15 + rad), rad, rad * 0.8, Math.sign(l), rose, GROUP.beds);
     }
   }
 
@@ -1141,6 +1168,7 @@ function axis(b: Brush) {
     head(pillar, 0.55, 2.6, -1, () => pick(r(), [H.crimson, 0.3], [[0.16, 0.3, 0.16], 0.5], [H.red, 0.68], [H.green, 0.84], [H.teal, 0.92], [H.dark, 1]));
   }
 
+  b.group = GROUP.house;
   // ---- the house. On the canvas wall and sky are one yellow; what tells it from the sky is the red of
   // the roof and the chimneys. Forty metres long (the plan); the heights and the windows are not from a source.
   const [F0, F1] = AXIS.front, FRONT = AXIS.house, EAVES = 6.6;
@@ -1187,6 +1215,7 @@ function axis(b: Brush) {
   b.gain = 1.3;
 
   // ---- the sky over all of it: low enough to stand at the ends of the road
+  b.group = GROUP.sky;
   b.year = () => SKY_YEAR;
   const zenith = at(45, 0, 0), rad = 115;
   // in rings, each dab lapping the next and the ring below: no gaps (a dab is drawn 16 m by 7)
@@ -1209,6 +1238,7 @@ export function paintGarden(seed = 1899): Strokes {
     const before = b.n;
     // the way out of the pond, to the north: a gap in the trees and the bank. It is outside the canvas.
     b.hole = name === 'foliage' || name === 'banks' ? gap : null;
+    b.group = { foliage: GROUP.trees, banks: GROUP.banks, water: GROUP.water, bridge: GROUP.bridge, axis: GROUP.way }[name] ?? 0;
     paint(b);
     tally[name] = b.n - before;
   }
