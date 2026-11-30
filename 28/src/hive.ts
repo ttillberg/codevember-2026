@@ -33,6 +33,8 @@ export type Hive = {
   row(i: number): Float32Array;
   matrix(i: number, out: THREE.Matrix4): THREE.Matrix4;
   hide(i: number, on: boolean): void;
+  /** along a ray (a pointer over the picture): the nearest bee on the ball's face, if it is on it, takes off; whether one did */
+  scare(origin: THREE.Vector3, direction: THREE.Vector3): boolean;
   info(i: number): { lv: number; layer: number; hero: boolean; air: number }; // (for looking: its level, ball, whether a hero, whether in the air)
 };
 type State = 'walk' | 'pause' | 'inspect' | 'fan';
@@ -811,6 +813,19 @@ export function makeHive(
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
+    scare(origin, direction) {
+      let best: (typeof bees)[number] | undefined, along = Infinity;
+      for (const b of bees) {
+        if (b.air || b.layer > 0) continue; // (only the outer ball's bees can fly)
+        bd.subVectors(b.wp, origin);
+        const t = bd.dot(direction);
+        if (t < 0 || t >= along) continue;
+        if (bd.addScaledVector(direction, -t).length() < 0.7 * b.size) (best = b), (along = t);
+      }
+      if (!best) return false;
+      launch(best, true);
+      return true;
+    },
     info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air }),
   };
 }

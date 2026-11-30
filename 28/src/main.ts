@@ -1741,6 +1741,20 @@ function frame(t: number) {
   requestAnimationFrame(frame);
 }
 
+// Hovering a bee in the hive scares it: it takes off (and comes back to some other place, as the ones in the air do)
+const hoverRay = new THREE.Raycaster(), hoverAt = new THREE.Vector2();
+let hoverLast = 0;
+canvas.addEventListener('pointermove', (e) => {
+  if (!hive || e.buttons || paused) return; // (a drag is looking round, not a hand over them)
+  const now = performance.now();
+  if (now - hoverLast < 50) return;
+  hoverLast = now;
+  const r = canvas.getBoundingClientRect();
+  hoverAt.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  hoverRay.setFromCamera(hoverAt, camera);
+  hive.scare(hoverRay.ray.origin, hoverRay.ray.direction);
+});
+
 // a window can change its size without saying so (a phone's tab coming to the front): the canvas itself is watched
 window.addEventListener('resize', resize);
 new ResizeObserver(resize).observe(canvas);
