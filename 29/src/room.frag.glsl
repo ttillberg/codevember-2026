@@ -27,7 +27,6 @@ uniform sampler2D uNoise;
 uniform sampler2D uBaked;   // light() on the six faces of the room, worked out once: 64 × 64 each, stacked
 uniform float uFade;        // 0 the photograph, 1 the strokes
 uniform float uOpen;        // 0 a painting in the light of the room, 1 a window: the garden's own daylight
-uniform float uExposure;
 uniform float uThrough;      // 1 when the room is looked into from the garden: only what shows through the canvas is drawn
 uniform vec3 uEye;
 
@@ -278,7 +277,7 @@ vec3 shadeFrame(vec3 p, vec3 V) {
 }
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-vec3 display(vec3 linear) { return pow(aces(linear * uExposure), vec3(1.0 / 2.2)); }
+vec3 display(vec3 linear) { return pow(aces(linear), vec3(1.0 / 2.2)); }
 
 void main() {
   vec3 p = vWorld, n = normalize(vNormal);

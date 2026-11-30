@@ -306,13 +306,9 @@ export function buildRoom(photo: THREE.Texture, noise: THREE.Texture) {
     uEye: { value: new THREE.Vector3() },
     uFade: { value: 0 },
     uOpen: { value: 0 },
-    uExposure: { value: 1.0 },
   };
-  const materials: THREE.ShaderMaterial[] = [];
   const material = (kind: number) => {
-    const m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms: { ...shared, uKind: { value: kind } } });
-    materials.push(m);
-    return m;
+    return new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms: { ...shared, uKind: { value: kind } } });
   };
   const group = new THREE.Group();
   const add = (geometry: THREE.BufferGeometry, kind: number) => {
@@ -327,7 +323,7 @@ export function buildRoom(photo: THREE.Texture, noise: THREE.Texture) {
   const canvas = add(canvasQuad(), 3);
   add(label(), 4);
   add(bench(), 5);
-  return { group, canvas, uniforms: shared, materials };
+  return { group, canvas, uniforms: shared };
 }
 
 /**

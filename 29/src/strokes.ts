@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VANTAGE, type Strokes } from './garden';
+import { GROUND, VANTAGE, type Strokes } from './garden';
 import vertexShader from './stroke.vert.glsl?raw';
 import fragmentShader from './stroke.frag.glsl?raw';
 
@@ -27,7 +27,6 @@ const CELL = 3; // metres, round the pond
 const MID_CELL = 8; // on the way to the house, where the strokes are few and large
 const FAR_CELL = 60; // for the sky
 const FADE = 55; // metres: how far off the small strokes round the pond are still drawn
-const GROUND_LAYER = 0;
 const LOD = [8, 24]; // metres past a region's edge: twelve segments to a bent stroke nearer than the first, four to the second, two beyond
 
 /** Once an attribute is on the GPU its array is not needed again (nothing reads it back, nothing changes it). */
@@ -63,7 +62,7 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   for (let i = 0; i < n; i++) {
     const x = s.pos[i * 3], y = s.pos[i * 3 + 1], z = s.pos[i * 3 + 2];
     const kind = y > 16 ? 2 : Math.hypot(x, z - 4) < 22 ? 0 : 1, c = [CELL, MID_CELL, FAR_CELL][kind];
-    const ground = s.params[i * 4 + 1] === GROUND_LAYER ? 1 : 0;
+    const ground = s.params[i * 4 + 1] === GROUND ? 1 : 0;
     const bent = s.bend[i * 3] || s.bend[i * 3 + 1] || s.bend[i * 3 + 2] ? 1 : 0;
     // (each cell index well inside ±512: the garden is a few hundred metres across)
     const key = ((((ground * 2 + bent) * 3 + kind) * 1024 + Math.floor(x / c) + 512) * 1024 + Math.floor(y / c) + 512) * 1024 + Math.floor(z / c) + 512;
@@ -123,7 +122,7 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     sphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 ? 1 : 3;
     const k0 = order[start];
     const bent = s.bend[k0 * 3] || s.bend[k0 * 3 + 1] || s.bend[k0 * 3 + 2];
-    const ground = data.iParams[start * 4 + 1] === GROUND_LAYER;
+    const ground = data.iParams[start * 4 + 1] === GROUND;
     // round the pond the strokes are small and many: from up by the house they are a few pixels of the
     // view, behind two walls and a row of trees. Past this distance only their ground is drawn.
     const isSmall = !ground && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22;
@@ -152,5 +151,5 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
       for (let i = 0; i < 3; i++) l.meshes[i].visible = i === level;
     }
   };
-  return { group, material, uniforms: material.uniforms, regions: ids.size, count: n, cull };
+  return { group, uniforms: material.uniforms, regions: ids.size, count: n, cull };
 }

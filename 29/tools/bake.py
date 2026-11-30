@@ -33,9 +33,7 @@ for name, file in CANVASES:
     phi = 0.5 * np.arctan2(2 * jxy, jxx - jyy)          # the way the colour changes most
     theta = np.mod(phi + np.pi / 2, np.pi)               # the stroke runs across that
     coh = np.sqrt((jxx - jyy) ** 2 + 4 * jxy ** 2) / (jxx + jyy + 1e-6)
-    h384 = L.shape[0]
     # down to the grid: colour by area; the direction averaged as a doubled angle (so 0 and π agree)
-    gh = round(h384 * GW / 384)
     small = load(f'{ref}/{file}', GW)
     gh = small.shape[0]
     f = 384 // GW

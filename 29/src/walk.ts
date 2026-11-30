@@ -34,8 +34,8 @@ export function createGait() {
   let running = 0; // 0 walking … 1 running, eased
   const out: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
 
-  /** how fast he walks at this age (0 = 1899, 1 = 1922), m/s */
-  const topSpeed = (_age: number) => 2.3;
+  /** how fast he walks, m/s: the same all the way (slower with the years was true, and a trial to walk) */
+  const topSpeed = 2.3;
 
   /**
    * One frame. `fwd` and `strafe` are what you ask for, −1…1. `age` 0 = 1899 … 1 = 1922.
@@ -45,7 +45,7 @@ export function createGait() {
   function step(dt: number, fwd: number, strafe: number, age: number, wheel: number, hold = 1, run = false) {
     // running: twice the pace at 59, a hurried shuffle at 82; it takes a moment to break into it
     running += ((run && fwd > 0 ? 1 : 0) - running) * Math.min(1, dt * 4);
-    const top = topSpeed(age) * hold * (1 + running);
+    const top = topSpeed * hold * (1 + running);
     const late = ease(age, 0.5, 1); // the hesitant years
     // the wheel walks too, at his pace
     let wheelLeft = wheel;

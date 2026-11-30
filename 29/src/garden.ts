@@ -93,7 +93,7 @@ const TURN = (21.2 * Math.PI) / 180;
 const DX = Math.cos(TURN), DZ = Math.sin(TURN);
 /** The pillar of roses on the canvas of the house, at the top of the way (t, l): placed from where he stood. */
 const PILLAR = [83.1, 1.4]; // (to the side of the way, so that walking up it you pass it)
-export const AXIS = { x: 4.2, z: 0, fence: 7.6, rails: [9.8, 11.2], road: [13.2, 17.0], wall: 17.3, allee: [20.3, 76.9], house: 89, front: [-14.3, 25.8] };
+const AXIS = { x: 4.2, z: 0, fence: 7.6, rails: [9.8, 11.2], road: [13.2, 17.0], wall: 17.3, allee: [20.3, 76.9], house: 89, front: [-14.3, 25.8] };
 /** metres along the axis from the north foot of the bridge, and to the east of it */
 const along = (x: number, z: number) => (x - AXIS.x) * DX + (z - AXIS.z) * DZ;
 const aside = (x: number, z: number) => -(x - AXIS.x) * DZ + (z - AXIS.z) * DX;
@@ -436,7 +436,7 @@ function bridge(b: Brush) {
     if (r() < 0.25) b.dab([xx + 0.016, top + 0.001, (r() - 0.5) * 0.7], [0, 0, 1], P.darkViolet, P.bridgeUnder, 0.3, 0.01, DETAIL, 1);
   }
   // the underside, seen from below the arch: dark
-  for (let i = 0; i < (location.search.includes("nosky") ? 0 : 2600); i++) {
+  for (let i = 0; i < 2600; i++) {
     const x = (r() * 2 - 1) * BRIDGE.half, z = (r() - 0.5) * BRIDGE.width;
     b.dab([x, deckTop(x) - BRIDGE.deck - 0.01, z], [1, deckSlope(x), 0], mix(P.bridgeUnder, P.leafDark, r()), P.darkViolet, 0.3, 0.12, GROUND, 0);
   }
@@ -1296,13 +1296,12 @@ function axis(b: Brush) {
     head([foot[0], 0.9 + rad, foot[2]], rad, rad * 0.95, Math.sign(l), bush);
   }
 
-  const FRONT_OF_HOUSE = AXIS.house;
   // round the house the marks are smaller and more of them: the canvas is thick with short dabs
   b.gain = 0.85;
   // the rose beds between the top of the allée and the house: low, red, crimson and orange, a little green
   // (the bottom half of the canvas). Not on the way.
   const rose = () => pick(r(), [H.red, 0.32], [H.crimson, 0.52], [H.orange, 0.7], [[0.55, 0.2, 0.3], 0.8], [H.green, 0.92], [H.teal, 1]);
-  for (let t = G1 + 1.5; t < FRONT_OF_HOUSE - 1.6; t += 1.3) {
+  for (let t = G1 + 1.5; t < AXIS.house - 1.6; t += 1.3) {
     for (let l = -12; l < 13; l += 1.4) {
       if (Math.abs(l) < 2 || Math.hypot(t - 78.6, l - 0.3) < 2.6) continue; // the way, and where he stood
       const rad = 0.45 + r() * 0.35;
@@ -1432,15 +1431,16 @@ const aimed = (from: V3, to: V3, fov: number, aspect: number) => {
   const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   return canvasCam(from, Math.atan2(-d[0], -d[2]), Math.atan2(d[1], Math.hypot(d[0], d[2])), fov, aspect);
 };
-const AXIS_TURN = -Math.PI / 2 - TURN;
+/** The yaw that looks up the axis, toward the house. */
+export const AXIS_YAW = -Math.PI / 2 - TURN;
 const CAMS: Record<string, Cam> = {
   // Weeping Willow, 1918–19: just past the fence, under the ropes of the first willow, looking back at its
   // trunk toward the pond (the timeline's station)
   willow: aimed(at(8.4, -2.3, 1.5), at(4.6, -2.3, 3.0), 50, 3600 / 2991),
   // Path under the Rose Arches, 1920–22: from in the allée, down it
-  arches: canvasCam(at(30, 0, 1.5), AXIS_TURN, 0.05, 50, 2839 / 2998),
+  arches: canvasCam(at(30, 0, 1.5), AXIS_YAW, 0.05, 50, 2839 / 2998),
   // The Artist's House Seen from the Rose Garden: from HOUSE_STAND (main.ts)
-  house: canvasCam(at(78.6, 0.3, 1.5), AXIS_TURN - 0.48, 0.3, 50, 3365 / 2955),
+  house: canvasCam(at(78.6, 0.3, 1.5), AXIS_YAW - 0.48, 0.3, 50, 3365 / 2955),
 };
 function fromCanvas(name: string, p: V3, k: number): CanvasMark | null {
   const c = CAMS[name], g = grids[name];
@@ -1489,5 +1489,3 @@ export const onAxis = (t: number, l = 0): [number, number] => {
   const p = at(t, l);
   return [p[0], p[2]];
 };
-/** The yaw that looks up the axis, toward the house. */
-export const AXIS_YAW = -Math.PI / 2 - TURN;

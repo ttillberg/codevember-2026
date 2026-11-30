@@ -192,7 +192,7 @@ function approach(dt: number) {
   // the time, is as fast as you may go.
   const left = (1 - portal.timed) * OPENING;
   const may = Math.max(0, d - OPEN_AT) / Math.max(left, 1e-3);
-  portal.hold = wade && into && left > 0 ? THREE.MathUtils.clamp(may / gait.topSpeed(here), 0.06, 1) : 1;
+  portal.hold = wade && into && left > 0 ? THREE.MathUtils.clamp(may / gait.topSpeed, 0.06, 1) : 1;
 }
 const hw = CANVAS_W / 2, hh = CANVAS_H / 2;
 const easel = new THREE.PerspectiveCamera();
@@ -455,13 +455,12 @@ function tick(dt: number) {
   const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger;
   const lr = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
   // left and right turn your head, slower late, eased in and out
-  const strafe = 0;
   const turnTo = -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
   turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
   if (Math.abs(turning) < 1e-3 && !turnTo) turning = 0;
   pose.yaw += turning * dt;
   const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), strafe, studio ? 0 : here, wheel, portal.hold, run);
+  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), 0 /* A D turn you, they do not step aside */, studio ? 0 : here, wheel, portal.hold, run);
   wheel = went.wheel;
   stride = went.stride;
   if (stride.forward || stride.right) {
