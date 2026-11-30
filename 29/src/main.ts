@@ -349,7 +349,8 @@ function draw(target: THREE.WebGLRenderTarget | null) {
       // no bigger than it is on the screen
       renderer.getDrawingBufferSize(drawing);
       const onScreen = (drawing.y * CANVAS_H) / (2 * reach * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-      const h = THREE.MathUtils.clamp(Math.ceil(onScreen / 96) * 96, 192, drawing.y);
+      // (in doublings from 192 px: a new multisampled target every 96 px of the approach was a hitch each time)
+      const h = Math.min(drawing.y, 192 * 2 ** Math.ceil(Math.log2(Math.max(1, onScreen / 192))));
       if (h !== painted.height) painted.setSize(Math.round(h * VANTAGE.aspect), h);
       aimEasel(eye, open);
       renderer.setRenderTarget(painted);
