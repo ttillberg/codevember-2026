@@ -30,85 +30,101 @@ canvas:active { cursor: grabbing; }
   .plate b { font-size: 36px; }
   .plate .head > i { font-size: 10px; }
 }
-/* the help: the keys bottom left on a desktop, the pointer lock (or a finger's way) bottom centre */
+/* the help: the keys bottom left on a desktop, one above the other; a finger's way bottom centre on a phone */
 .keymap, .dock {
-  position: fixed; z-index: 2; color: #f4f4f2; user-select: none; -webkit-user-select: none;
+  position: fixed; z-index: 2; color: #f4f4f2; user-select: none; -webkit-user-select: none; pointer-events: none;
   font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 0 6px rgba(11, 11, 13, 0.5);
 }
 .keymap {
-  left: max(24px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom));
-  display: flex; gap: 14px; opacity: 0.55; transition: opacity 0.4s; pointer-events: none;
+  left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 9px; opacity: 0.6; transition: opacity 0.4s;
 }
-.keymap span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.dock kbd, .keymap kbd {
+.keymap span { display: inline-flex; align-items: flex-end; gap: 6px; white-space: nowrap; }
+.keymap kbd {
   display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
   border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(11, 11, 13, 0.18);
-  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em;
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em; text-shadow: none;
 }
-.keymap kbd:last-of-type { margin-right: 4px; }
+.keymap kbd.wide { padding: 0 6px; }
+/* W over A S D, as on the keyboard */
+.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; font-style: normal; }
+.keymap .wasd kbd:nth-child(1) { grid-area: w; }
+.keymap .wasd kbd:nth-child(2) { grid-area: a; }
+.keymap .wasd kbd:nth-child(3) { grid-area: s; }
+.keymap .wasd kbd:nth-child(4) { grid-area: d; }
+body.walked .keymap { opacity: 0.35; }
 .dock { left: 0; right: 0; margin: 0 auto; width: max-content; bottom: max(24px, env(safe-area-inset-bottom)); font-size: 10px; }
-.dock > * { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.lockpill {
-  padding: 10px 12px 10px 12px; border: 0; border-radius: 999px; cursor: pointer; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit;
-  background: rgba(11, 11, 13, 0.35); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
-}
-.lockpill kbd { margin-left: 2px; }
-.lockpill:active { transform: scale(0.96); }
-.unlock { display: none !important; opacity: 0.75; }
-.unlock kbd { margin-right: 2px; }
-.touchhint { display: none !important; opacity: 0.8; transition: opacity 0.6s; }
-body.locked .lockpill { display: none; }
-body.locked .unlock { display: inline-flex !important; }
-body.locked canvas { cursor: none; }
-/* a phone: no keys, no lock; how a finger walks, until it has */
-body.touch .keymap, body.touch .lockpill, body.touch .unlock { display: none !important; }
-body.touch .touchhint { display: inline-flex !important; }
+.touchhint { display: none; opacity: 0.85; transition: opacity 0.6s; }
+body.touch .keymap { display: none; }
+body.touch .touchhint { display: block; }
 body.touch.walked .touchhint { opacity: 0; }
-body.walked .keymap { opacity: 0.3; }
-.keymap:hover { opacity: 0.95; }
 @media (max-width: 899px) { .keymap { display: none; } }
 
-/* the map, top right: the year, the place, the canvas, and the plan of the way with you on it (map.ts) */
-.map {
+/* the timeline, across the bottom an eighth of the way up: a tube line, his canvases its stations, you a dot on
+   it (timeline.ts). On a phone it is wider than the screen, scrolls, and fades out at the sides. */
+.tube {
   --gold: #e2b04a;
-  position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
-  width: 300px; padding: 12px 14px 10px; box-sizing: border-box; border-radius: 10px;
-  background: rgba(11, 11, 13, 0.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.16);
+  position: fixed; z-index: 2; left: 50%; bottom: 12.5vh; transform: translateX(-50%); width: min(860px, calc(100vw - 48px));
   color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
-  font: 600 10px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
   transition: opacity 0.3s;
 }
-.map .when { display: flex; align-items: baseline; gap: 10px; }
-.map .yr { font: 700 28px/1 "IBM Plex Sans", system-ui, sans-serif; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.map .canvas { margin-top: 5px; font-weight: 400; font-style: italic; letter-spacing: 0.01em; text-transform: none; font-size: 12px; opacity: 0.85; }
-.map .canvas.none { font-style: normal; opacity: 0.5; }
-.map svg { display: block; width: 100%; height: auto; margin-top: 10px; overflow: visible; }
-.map svg * { vector-effect: non-scaling-stroke; fill: none; stroke: rgba(244, 244, 242, 0.5); stroke-width: 1; }
-.map .water { fill: rgba(140, 180, 190, 0.22); stroke: none; }
-.map .bridge { stroke: #8fc7bd; stroke-width: 2.2; }
-.map .tree { fill: rgba(150, 175, 110, 0.25); stroke: none; }
-.map .room { stroke: rgba(244, 244, 242, 0.7); fill: rgba(244, 244, 242, 0.06); }
-.map .frame { stroke: var(--gold); stroke-width: 2.5; }
-.map .rail { stroke-dasharray: 2 2; }
-.map .road { fill: rgba(244, 244, 242, 0.1); stroke: none; }
-.map .arch { stroke: rgba(226, 150, 140, 0.6); }
-.map .house { fill: rgba(226, 176, 74, 0.25); stroke: rgba(244, 244, 242, 0.6); }
-.map .way { stroke: rgba(244, 244, 242, 0.35); stroke-dasharray: 1 3; stroke-width: 1.2; }
-.map .done { stroke: var(--gold); stroke-width: 2; stroke-linecap: round; }
-.map .station { fill: #0b0b0d; stroke: rgba(244, 244, 242, 0.75); stroke-width: 1.2; }
-.map .station.here { fill: var(--gold); stroke: var(--gold); }
-.map .you circle { fill: #f4f4f2; stroke: #0b0b0d; stroke-width: 1.5; }
-.map .you .look { stroke: #f4f4f2; stroke-width: 1.5; stroke-linecap: round; }
-body.nomap .map { opacity: 0; }
-/* a phone: along the bottom, over the hint */
+.tube .track { overflow: hidden; }
+.tube ol { position: relative; display: flex; margin: 0; padding: 0; list-style: none; }
+/* the line: a hairline from station to station, broken at each ring (the ring is hollow) */
+.tube li { position: relative; flex: 1 1 0; min-width: 0; opacity: 0.6; transition: opacity 0.4s; }
+.tube li::before, .tube li::after { content: ''; position: absolute; top: 5px; border-top: 1px solid rgba(244, 244, 242, 0.75); }
+.tube li::before { left: 0; right: calc(50% + 6px); }
+.tube li::after { left: calc(50% + 6px); right: 0; }
+.tube li:first-child::before, .tube li:last-of-type::after { display: none; }
+.tube li.past, .tube li.here, .tube li:hover { opacity: 1; }
+.tube button {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 0 4px 4px; cursor: pointer; pointer-events: auto; color: inherit; text-align: center;
+}
+.tube button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
+/* a station: a ring on the line, filled once passed */
+.tube i { display: block; width: 11px; height: 11px; box-sizing: border-box; border: 1px solid #f4f4f2; border-radius: 50%; background: transparent; transition: background 0.4s; }
+.tube li.past i { background: #f4f4f2; }
+.tube b { margin-top: 3px; font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; }
+.tube .title { font: italic 400 12px/1.2 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.tube li.here .title, .tube li.here b { color: var(--gold); }
+/* you */
+.tube .you { position: absolute; top: 2px; left: calc(10% + var(--at, 0) * 20%); width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px rgba(11, 11, 13, 0.6); }
+.tube.before .you { display: none; }
+body.notimeline .tube { opacity: 0; }
 @media (max-width: 640px) {
-  .map { top: auto; right: max(16px, env(safe-area-inset-right)); left: max(16px, env(safe-area-inset-left)); bottom: calc(max(24px, env(safe-area-inset-bottom)) + 28px); width: auto; padding: 10px 12px 8px; }
-  .map .yr { font-size: 22px; }
-  .map .canvas { font-size: 11px; }
-  .map svg { max-height: 96px; margin-top: 6px; }
+  .tube { width: 100vw; }
+  .tube .track {
+    overflow-x: auto; scrollbar-width: none; touch-action: pan-x; pointer-events: auto;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 22%, #000 78%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 22%, #000 78%, transparent);
+  }
+  .tube .track::-webkit-scrollbar { display: none; }
+  /* half a screen of nothing either side, so the first and the last station can come to the middle */
+  .tube ol { width: 720px; margin: 0 50vw; }
+}
+
+/* top right: the canvas of the place you stand in (preview.ts) */
+.preview {
+  position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 200px; margin: 0; color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
+  transition: opacity 0.5s; text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
+}
+.preview img { display: block; width: 100%; height: auto; box-shadow: 0 0 0 1px rgba(244, 244, 242, 0.25), 0 6px 24px rgba(11, 11, 13, 0.45); }
+.preview figcaption { display: grid; gap: 3px; margin-top: 8px; text-align: right; }
+.preview i { font: italic 400 12px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.preview b { font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.1em; }
+.preview span { font: 400 10px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; opacity: 0.7; }
+.preview.noimage img { display: none; }
+.preview.none { opacity: 0; }
+@media (max-width: 640px) {
+  .preview { width: 96px; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .preview figcaption span { display: none; }
+  .preview i { font-size: 10px; }
+  .preview b { font-size: 9px; }
 }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .keymap, .clean .dock, .clean .map { display: none !important; }
+.clean .plate, .clean .keymap, .clean .dock, .clean .tube, .clean .preview { display: none !important; }

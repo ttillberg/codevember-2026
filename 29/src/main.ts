@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { AXIS, fromPlan, groundAt, paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, groundAt, onAxis, paintGarden, placeOf, VANTAGE, walkable, yearOfPlace } from './garden';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
 import { createGait, type Stride } from './walk';
-import { createMap } from './map';
+import { createTimeline } from './timeline';
+import { createPreview } from './preview';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -234,23 +235,9 @@ function years() {
   uniforms.uIn.value = inside;
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
-  if (map) map.update(pose.x, pose.z, pose.yaw, through(pose) <= 0, 1899 + Math.round(here * 23));
-}
-// The map: where you are on the way, the year, the place and its canvas (not in the workbench's ?garden).
-// M hides it, and it stays hidden next time.
-const map = studio ? null : createMap({
-  room: [[ROOM.min.x, ROOM.min.z], [ROOM.max.x, ROOM.min.z], [ROOM.max.x, ROOM.max.z], [ROOM.min.x, ROOM.max.z]],
-  canvas: [[CANVAS_C.x - CANVAS_W / 2, CANVAS_C.z], [CANVAS_C.x + CANVAS_W / 2, CANVAS_C.z]],
-  route: [[start.x, start.z], [0, CANVAS_C.z], [0, 7.7], [-8.8, 7.6], [-8.6, 6.4], [-5.6, 4.2], [-4.8, 0.1], [4.6, 0], [5.4, 0.6], fromPlan(1.5, 0), fromPlan(AXIS.house - 1.6, 0)],
-});
-if (map) {
-  document.body.append(map.el);
-  const remember = (hidden: boolean) => { try { localStorage.setItem('29-map', hidden ? 'off' : 'on'); } catch { /* no storage */ } };
-  try { if (localStorage.getItem('29-map') === 'off') document.body.classList.add('nomap'); } catch { /* no storage */ }
-  window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyM' || e.repeat) return;
-    remember(document.body.classList.toggle('nomap'));
-  });
+  const inRoom = through(pose) <= 0;
+  timeline?.update(here, inRoom);
+  preview?.update(inRoom ? 'gallery' : placeOf(pose.x, pose.z).at);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
@@ -258,6 +245,34 @@ const fixedLens = query.has('lens') ? Number(query.get('lens')) : null;
 // It did not come evenly: he worked on for ten years after the diagnosis and gave in to surgery only when
 // he no longer could (the cube is that, by eye: no source gives his sight year by year from 1912 to 1922).
 const clouded = () => fixedLens ?? Math.max(0, (here - 0.3) / 0.7) ** 3;
+
+// The timeline: his canvases as the stations of a line, and you on it (not in the workbench's ?garden). M hides it, and it stays hidden next time.
+// A station clicked: you are where that canvas was painted from, looking at what he looked at.
+const STANDS: { at: [number, number]; yaw: number; pitch: number }[] = [
+  { at: [0, 7.8], yaw: 0, pitch: -0.12 }, // his bank, just through the canvas: the bridge
+  { at: [-4.4, 1.8], yaw: Math.atan2(-4.4, -1.7), pitch: -0.3 }, // the left bank by the bridge, over the water of 1905
+  { at: onAxis(4.6), yaw: AXIS_YAW, pitch: 0.05 }, // under the willows, in 1918
+  { at: onAxis(30), yaw: AXIS_YAW, pitch: 0 }, // in the allée
+  { at: onAxis(78.6, 0.3), yaw: AXIS_YAW - 0.48, pitch: 0.3 }, // HOUSE_STAND: between the yews at the top of the way, looking up at the house as on the canvas
+];
+const timeline = studio ? null : createTimeline((i) => {
+  const s = STANDS[i];
+  [pose.x, pose.z] = s.at;
+  pose.yaw = s.yaw;
+  pose.pitch = s.pitch;
+  wheel = 0;
+});
+// and top right, the canvas of the place you stand in
+const preview = studio ? null : createPreview();
+if (timeline && preview) {
+  document.body.append(timeline.el, preview.el);
+  const remember = (hidden: boolean) => { try { localStorage.setItem('29-timeline', hidden ? 'off' : 'on'); } catch { /* no storage */ } };
+  try { if (localStorage.getItem('29-timeline') === 'off') document.body.classList.add('notimeline'); } catch { /* no storage */ }
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyM' || e.repeat) return;
+    remember(document.body.classList.toggle('notimeline'));
+  });
+}
 
 const drawing = new THREE.Vector2();
 function render() {
@@ -379,10 +394,9 @@ function tick(dt: number) {
   time += dt;
   const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger;
   const lr = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-  // with the pointer locked the mouse looks, and left and right step sideways; else they turn your head,
-  // slower late, eased in and out
-  const strafe = locked() ? lr : 0;
-  const turnTo = locked() ? 0 : -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
+  // left and right turn your head, slower late, eased in and out
+  const strafe = 0;
+  const turnTo = -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
   turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
   if (Math.abs(turning) < 1e-3 && !turnTo) turning = 0;
   pose.yaw += turning * dt;
@@ -424,7 +438,6 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
   if (e.code === 'Period') smudge = Math.min(1.6, smudge + 0.1);
   if (e.code === 'Comma') smudge = Math.max(0, smudge - 0.1);
-  if (e.code === 'KeyL' && !e.repeat && !coarse) { if (locked()) document.exitPointerLock(); else lock(); }
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -434,21 +447,16 @@ canvas.addEventListener('wheel', (e) => {
   wheel = THREE.MathUtils.clamp(wheel - e.deltaY * 0.004, -1.5, 1.5);
 }, { passive: false });
 
-// The pointer lock (desktop: the pill at the bottom, or L): the mouse itself is your head, no drag.
 const coarse = matchMedia('(pointer: coarse)').matches;
 if (coarse) document.body.classList.add('touch');
-const locked = () => document.pointerLockElement === canvas;
-const lock = () => { canvas.requestPointerLock?.()?.catch?.(() => {}); };
-document.querySelector<HTMLButtonElement>('.lockpill')?.addEventListener('click', lock);
-document.addEventListener('pointerlockchange', () => { document.body.classList.toggle('locked', locked()); drag = null; });
 
-// Unlocked: drag to look (you drag the garden round). A finger held still a moment walks you on where you
+// Drag to look (you drag the garden round). A finger held still a moment walks you on where you
 // look, and on while it drags; held low on the screen, back. Let go and you stop.
 let drag: { x: number; y: number; x0: number; y0: number; id: number; moved: boolean } | null = null;
 let holdTimer = 0;
 const walked = () => document.body.classList.add('walked');
 canvas.addEventListener('pointerdown', (e) => {
-  if (locked() || drag) return;
+  if (drag) return;
   drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, id: e.pointerId, moved: false };
   try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
   clearTimeout(holdTimer);
@@ -461,13 +469,6 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (locked()) {
-    // mouse right looks right, up looks up
-    const k = (THREE.MathUtils.degToRad(camera.fov) / innerHeight) * 1.2;
-    pose.yaw -= e.movementX * k;
-    pose.pitch = THREE.MathUtils.clamp(pose.pitch - e.movementY * k, -1.2, 1.2);
-    return;
-  }
   if (!drag || e.pointerId !== drag.id) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8) drag.moved = true;
   const k = THREE.MathUtils.degToRad(camera.fov) / canvas.clientHeight;

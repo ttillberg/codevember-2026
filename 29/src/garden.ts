@@ -76,6 +76,8 @@ const ss = (x: number, a: number, b: number) => {
 // meets the bridge at its north end and runs on 21° east of it: the bridge is not quite on the axis.
 const TURN = (21.2 * Math.PI) / 180;
 const DX = Math.cos(TURN), DZ = Math.sin(TURN);
+/** The pillar of roses on the canvas of the house, at the top of the way (t, l): placed from where he stood. */
+const PILLAR = [83.1, 0.64];
 export const AXIS = { x: 4.2, z: 0, fence: 7.6, rails: [9.8, 11.2], road: [13.2, 17.0], wall: 17.3, allee: [20.3, 76.9], house: 89, front: [-14.3, 25.8] };
 /** metres along the axis from the north foot of the bridge, and to the east of it */
 const along = (x: number, z: number) => (x - AXIS.x) * DX + (z - AXIS.z) * DZ;
@@ -134,6 +136,7 @@ export function walkable(x: number, z: number) {
   if (t < AXIS.fence) return Math.abs(l) < 1.6;
   if (t < AXIS.wall) return Math.abs(l) < 12;
   if (t < AXIS.allee[1]) return Math.abs(l) < 5.4;
+  if (Math.hypot(t - PILLAR[0], l - PILLAR[1]) < 0.7) return false; // the pillar of roses at the top of the way
   return l > -12 && l < 13;
 }
 
@@ -765,7 +768,7 @@ function axis(b: Brush) {
   // arches' in arcs and hooks, the last ones round and round the bush
   b.curl = (p) => {
     const t = along(p[0], p[2]);
-    return (t < 9 ? 0.45 : t < 76 ? 0.7 : 0.85) * (0.5 + b.rand());
+    return t < 9 ? 0.45 * (0.5 + b.rand()) : t < 76 ? 0.7 * (0.5 + b.rand()) : 1.25 * (0.6 + 0.8 * b.rand()); // the house: swirls
   };
 
   // How many strokes it takes: they are drawn larger the further from where he stood and the later the
@@ -811,7 +814,7 @@ function axis(b: Brush) {
     const k = r();
     switch (canvasAt(t)) {
       case WILLOW: return pick(k, [[0.15, 0.2, 0.15], 0.45], [[0.22, 0.11, 0.13], 0.7], [[0.13, 0.15, 0.27], 1]);
-      case HOUSE: return pick(k, [[0.42, 0.13, 0.1], 0.5], [H.dark, 0.8], [[0.32, 0.14, 0.26], 1]);
+      case HOUSE: return pick(k, [[0.42, 0.13, 0.1], 0.5], [H.dark, 0.8], [[0.3, 0.18, 0.1], 1]);
       default: return pick(k, [[0.27, 0.09, 0.14], 0.5], [[0.21, 0.12, 0.26], 0.78], [[0.13, 0.15, 0.3], 1]);
     }
   };
@@ -1098,51 +1101,90 @@ function axis(b: Brush) {
   }
   // the two yews he kept at the top of the allée, nearest the house (giverny.org: "to please Alice")
   for (const side of [-1, 1]) {
-    const foot = at(G1 + 2.6, side * 4.2, 0.1);
+    const foot = at(G1 + 1.4, side * 5.6, 0.1); // (where they stand is a guess: either side, clear of the way)
     stem(foot, 1.5, 0.5);
-    head([foot[0], 4.6, foot[2]], 2.3, 4.2, side, () => pick(r(), [H.dark, 0.4], [R.blue, 0.65], [[0.12, 0.2, 0.14], 0.9], [H.crimson, 1]));
+    // (on the canvas there is no blue in this corner: the dark of the yews is crimson and a deep green)
+    head([foot[0], 4.6, foot[2]], 2.3, 4.2, side, () => pick(r(), [H.dark, 0.3], [H.crimson, 0.55], [[0.16, 0.3, 0.16], 0.8], [H.green, 0.92], [H.teal, 1]));
   }
   // the rose garden before the house: great round bushes, red and orange with green in them
   const bush = () => pick(r(), [H.red, 0.34], [H.orange, 0.56], [H.crimson, 0.7], [H.green, 0.86], [H.teal, 0.94], [H.cream, 1]);
-  for (const [t, l, rad] of [[80.5, 7.5, 2.7], [82, -8, 2.2], [85, 12, 2], [85.5, -11.5, 1.8], [79, 12.5, 1.6]]) {
+  for (const [t, l, rad] of [[82, -8, 2.2], [86, 13, 2], [85.5, -11.5, 1.8], [79, 12.5, 1.6]]) {
     const foot = at(t, l, 0.1);
     stem(foot, 1.2, 0.3);
     head([foot[0], 0.9 + rad, foot[2]], rad, rad * 0.95, Math.sign(l), bush);
   }
 
+  const FRONT_OF_HOUSE = AXIS.house;
+  // round the house the marks are smaller and more of them: the canvas is thick with short dabs
+  b.gain = 0.85;
+  // the rose beds between the top of the allée and the house: low, red, crimson and orange, a little green
+  // (the bottom half of the canvas). Not on the way.
+  const rose = () => pick(r(), [H.red, 0.32], [H.crimson, 0.52], [H.orange, 0.7], [[0.55, 0.2, 0.3], 0.8], [H.green, 0.92], [H.teal, 1]);
+  for (let t = G1 + 1.5; t < FRONT_OF_HOUSE - 1.6; t += 1.3) {
+    for (let l = -12; l < 13; l += 1.4) {
+      if (Math.abs(l) < 2 || Math.hypot(t - 78.6, l - 0.3) < 2.6) continue; // the way, and where he stood
+      const rad = 0.45 + r() * 0.35;
+      head(at(t + (r() - 0.5) * 0.6, l + (r() - 0.5) * 0.6, 0.15 + rad), rad, rad * 0.8, Math.sign(l), rose);
+    }
+  }
+
+  // ---- The Artist's House Seen from the Rose Garden, laid out from where he stood (HOUSE_STAND, main.ts): looking
+  // up from the top of the allée, between the yews, the house over the roses. On the right a great round head on a stem, in
+  // front of the right of the house, its top higher than the eaves; on the left, near him, a tall pillar of
+  // roses from the ground to over his head. Both read off the canvas, placed from the stand; the rest is
+  // the plan.
+  {
+    const dome = at(84.7, 6.2, 4.9);
+    stem(at(84.7, 6.2, 0.1), 3, 0.4);
+    head(dome, 1.7, 2.4, 1, () => pick(r(), [H.red, 0.26], [[0.62, 0.26, 0.14], 0.44], [H.crimson, 0.58], [H.orange, 0.7], [[0.45, 0.22, 0.16], 0.8], [H.green, 0.9], [H.teal, 1]));
+    const pillar = at(PILLAR[0], PILLAR[1], 2.9);
+    head(pillar, 0.55, 2.6, -1, () => pick(r(), [H.crimson, 0.3], [[0.16, 0.3, 0.16], 0.5], [H.red, 0.68], [H.green, 0.84], [H.teal, 0.92], [H.dark, 1]));
+  }
+
   // ---- the house. On the canvas wall and sky are one yellow; what tells it from the sky is the red of
   // the roof and the chimneys. Forty metres long (the plan); the heights and the windows are not from a source.
   const [F0, F1] = AXIS.front, FRONT = AXIS.house, EAVES = 6.6;
+  const CHIMNEY = 2.6; // the one at the top left of the canvas (where the chimneys stood is not from a source)
   for (let i = 0, n = (F1 - F0) * EAVES * per(at(FRONT, 5, 3), 0.25, 0.08, 3); i < n; i++) {
     const l = F0 + r() * (F1 - F0), y = r() * EAVES;
     const p = at(FRONT, l, y);
     // bays 3.3 m apart, two floors: a dark pane with a shutter either side
     const bay = ((((l - F0) / 3.3) % 1) + 1) % 1, floor = y > 0.9 && y < 2.9 ? 1 : y > 3.9 && y < 5.6 ? 2 : 0;
-    if (floor && bay > 0.33 && bay < 0.67) b.dab(p, [0, 1, 0], mix(H.violet, H.dark, r()), H.violet, 0.2, 0.07, COLOUR);
-    else if (floor && bay > 0.17 && bay < 0.83) b.dab(p, [0, 1, 0], mix(H.green, H.teal, r()), H.teal, 0.2, 0.05, COLOUR);
+    // (on the canvas no window is made out: the wall is one with the sky. A warmer patch where they are.)
+    if (floor && bay > 0.3 && bay < 0.7 && r() < 0.5) b.dab(p, lie(E, 0.6), mix(H.orange, H.red, r() * 0.5), H.orange, 0.22, 0.08, COLOUR);
+    else if (floor && bay > 0.2 && bay < 0.8 && r() < 0.15) b.dab(p, lie(E, 0.6), mix(H.green, H.teal, r()), H.teal, 0.2, 0.06, COLOUR);
     else if (r() < 0.2) b.dab(p, lie(E, 0.1), mix(H.orange, H.sky, r()), H.orange, 0.38, 0.2, GROUND);
     else b.dab(p, lie(E, 0.1), mix(H.cream, H.sky, r() * 0.8), H.cream, 0.25, 0.08, COLOUR);
   }
   for (let i = 0, n = (F1 - F0) * 3.4 * per(at(FRONT, 5, 8), 0.25, 0.08, 3); i < n; i++) {
     const u = r();
-    b.dab(at(FRONT + 0.2 + u * 2.6, F0 + r() * (F1 - F0), EAVES + u * 2.6), lie(E, 0.08), pick(r(), [H.roof, 0.55], [H.red, 0.8], [H.crimson, 1]), H.orange, 0.25, 0.08, r() < 0.2 ? GROUND : COLOUR);
+    // red only round the chimney he has on the left; elsewhere the roof is lost in the yellow, as on the canvas
+    const l = F0 + r() * (F1 - F0), red = Math.abs(l - CHIMNEY) < 2.6;
+    b.dab(at(FRONT + 0.2 + u * 2.6, l, EAVES + u * 2.6), lie(E, 0.08), red ? pick(r(), [H.roof, 0.55], [H.red, 0.8], [H.crimson, 1]) : mix(H.sky, H.orange, r() * 0.6), red ? H.orange : H.cream, 0.25, 0.08, r() < 0.2 ? GROUND : COLOUR);
   }
-  for (const l of [F0 + 5, (F0 + F1) / 2 - 4, (F0 + F1) / 2 + 6, F1 - 5]) {
+  for (const l of [F0 + 5, CHIMNEY, F1 - 5]) {
     for (let i = 0, n = 2 * 0.8 * per(at(FRONT, l, 10), 0.2, 0.07, 5); i < n; i++) b.dab(at(FRONT + 2.4, l + (r() - 0.5) * 0.8, EAVES + 2.4 + r() * 2), [0, 1, 0], r() < 0.6 ? H.roof : H.crimson, H.red, 0.2, 0.07, COLOUR);
   }
   // the balustrade and what climbs on it and up the wall
-  strip(F0, F1, 2.2, 0.1, 0.05, 2.5, (l) => {
-    const climb = fbm(l * 0.4 + 5, 2) > 0.55 ? r() * 3.2 : 0;
+  // (the house was grown over with creeper and roses: on the canvas they are the red across its middle, up
+  // to under the eaves; only the top of the wall is yellow)
+  strip(F0, F1, 5.5, 0.1, 0.05, 2.5, (l) => {
+    const climb = fbm(l * 0.4 + 5, 2) > 0.25 ? r() * (3.8 + 1.2 * fbm(l * 0.7, 4)) : 0;
     const p = at(FRONT - 1.3 + (climb ? 1.0 : 0) + (r() - 0.5) * 0.3, l, 0.3 + r() * 1.0 + climb);
     if (Math.abs(l - 1) < 1.3 && !climb) return; // the steps to the door
-    b.dab(p, up(), bush(), H.green, 0.1, 0.05, r() < 0.4 ? DETAIL : COLOUR);
+    const a = r() * 6.283; // round and round, as the bush
+    b.dab(p, [Math.cos(a), Math.sin(a), (r() - 0.5) * 0.4], rose(), H.orange, 0.12, 0.05, r() < 0.4 ? DETAIL : COLOUR);
   });
   // and the yellow of the sky behind it: from down the allée it is the light at the end
-  for (let i = 0, n = 110 * 34 * per(at(FRONT + 12, 5, 20), 1.2, 0.6, 2.4); i < n; i++) {
-    const l = -50 + r() * 110, y = 4 + 34 * r() ** 1.3;
-    const edge = Math.max(Math.abs(l - 5) / 55, y / 38);
-    b.dab(at(FRONT + 12 + y * 0.5, l, y), lie(E, 0.2), edge > 0.8 && r() < 0.5 ? H.violet : mix(H.sky, H.cream, fbm(l * 0.1, y * 0.15)), H.cream, 1.2, 0.6, GROUND);
+  // (from his stand, looking up, it is all the top of the canvas: deep yellow and orange, pale only low down)
+  for (let i = 0, n = 110 * 50 * per(at(FRONT + 10, 5, 20), 1.2, 0.6, 2.4); i < n; i++) {
+    const l = -50 + r() * 110, y = 4 + 50 * r() ** 1.3;
+    const k = fbm(l * 0.1, y * 0.15);
+    const col = Math.abs(l - 5) > 46 && r() < 0.5 ? H.violet : y > 14 ? mix(H.sky, H.orange, k * 0.7) : mix(H.sky, H.cream, k);
+    b.dab(at(FRONT + 10 + y * 0.08, l, y), lie(E, 0.2), col, y > 14 ? H.orange : H.cream, 1.2, 0.6, GROUND);
   }
+
+  b.gain = 1.3;
 
   // ---- the sky over all of it: low enough to stand at the ends of the road
   b.year = () => SKY_YEAR;
@@ -1174,28 +1216,12 @@ export function paintGarden(seed = 1899): Strokes {
   return b.done();
 }
 
-// ---- the plan, for the map
-
-/** Where a point of the garden is on the plan: metres along the axis from the north foot of the bridge, and to the east of it. */
-export const planOf = (x: number, z: number): [number, number] => [along(x, z), aside(x, z)];
-/** A point on the plan, in the garden: x and z. */
-export const fromPlan = (t: number, l: number): [number, number] => {
-  const p = at(t, l);
-  return [p[0], p[2]];
-};
-export const PLAN = {
-  water: WATER,
-  bridge: BRIDGE.half,
-  /** the walkable pond, a circle round the water */
-  pond: { x: 0, z: 4, r: 7 },
-  willows: [[4.6, -2.3], [6.2, 3.6]] as [number, number][],
-  arches: { first: AXIS.allee[0] + 1.9, span: 3.8, half: 2.2 },
-};
+// ---- where you are, for the timeline
 
 export type Place = { name: string; canvas: string | null; at: string };
 /**
  * What the place you stand in is called, and the canvas its strokes are in the colours of (RESEARCH.md,
- * "The walk"). `at` names the station on the map. Between the canvases there is none: he painted nothing there.
+ * "The walk"). `at` names the canvas on the timeline. Between the canvases there is none: he painted nothing there.
  */
 export function placeOf(x: number, z: number): Place {
   if (onDeck(x, z)) return { name: 'The Japanese bridge', canvas: null, at: 'bridge' };
@@ -1204,7 +1230,7 @@ export function placeOf(x: number, z: number): Place {
   if (out < 0.4) {
     // the water is in the colours of 1899 at his bank, of the Nymphéas from 1903 on, nearer the bridge
     if (z > 6.5) return { name: 'His bank', canvas: 'The Japanese Footbridge, 1899', at: 'bank' };
-    return pondYear(z) < Y(1903)
+    return pondYear(z) < Y(1902.5) // (as the year is shown, rounded)
       ? { name: 'The water-lily pond', canvas: 'The Japanese Footbridge, 1899', at: 'bank' }
       : { name: 'The water-lily pond', canvas: 'Water Lilies, 1903–08', at: 'water' };
   }
@@ -1214,3 +1240,11 @@ export function placeOf(x: number, z: number): Place {
   if (t < AXIS.allee[1]) return { name: 'The Grande Allée', canvas: 'Path under the Rose Arches, 1920–22', at: 'allee' };
   return { name: 'The house', canvas: "The Artist's House Seen from the Rose Garden, 1922–24", at: 'house' };
 }
+
+/** A point by the axis of the Grande Allée, metres from the north foot of the bridge and to the east of it: x and z. */
+export const onAxis = (t: number, l = 0): [number, number] => {
+  const p = at(t, l);
+  return [p[0], p[2]];
+};
+/** The yaw that looks up the axis, toward the house. */
+export const AXIS_YAW = -Math.PI / 2 - TURN;
