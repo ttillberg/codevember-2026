@@ -28,6 +28,7 @@ const MID_CELL = 8; // on the way to the house, where the strokes are few and la
 const FAR_CELL = 60; // for the sky
 const FADE = 55; // metres: how far off the small strokes round the pond are still drawn
 const GROUND_LAYER = 0;
+const LOD = [8, 24]; // metres past a region's edge: twelve segments to a bent stroke nearer than the first, four to the second, two beyond
 
 /** Once an attribute is on the GPU its array is not needed again (nothing reads it back, nothing changes it). */
 function letGo(this: { array: ArrayLike<number> | null }) {
@@ -85,44 +86,61 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   const width: Record<keyof typeof data, number> = { iPos: 3, iTan: 3, iCol: 3, iCol2: 3, iSize: 3, iParams: 4, iBend: 3, iGroup: 1 };
 
   const quad = new THREE.PlaneGeometry(2, 2);
-  // a bent stroke is a strip of twelve segments along its length, so that it can follow its curve
-  const strip = new THREE.PlaneGeometry(2, 2, 12, 1);
+  // A bent stroke is a strip of segments along its length, so that it can follow its curve: twelve close
+  // up, four a little way off, two far off. Each bent region has a mesh for each, sharing its strokes (they
+  // go to the GPU once), and the one for how far off it is is drawn. The bent strokes were nine in ten of
+  // all that was sent to the GPU, and the frame cost as much at a quarter of the pixels.
+  const strips = [new THREE.PlaneGeometry(2, 2, 12, 1), new THREE.PlaneGeometry(2, 2, 4, 1), new THREE.PlaneGeometry(2, 2, 2, 1)];
   const small: { mesh: THREE.Mesh; at: THREE.Vector3 }[] = [];
+  const lods: { meshes: THREE.Mesh[]; at: THREE.Vector3; radius: number; small: boolean }[] = [];
   const group = new THREE.Group();
   for (let start = 0; start < n; ) {
     const id = region[order[start]];
     let end = start;
     while (end < n && region[order[end]] === id) end++;
-    const geo = new THREE.InstancedBufferGeometry();
-    const k0 = order[start];
-    const shape = s.bend[k0 * 3] || s.bend[k0 * 3 + 1] || s.bend[k0 * 3 + 2] ? strip : quad;
-    geo.index = shape.index;
-    geo.setAttribute('position', shape.getAttribute('position'));
+    const attributes: [string, THREE.InstancedBufferAttribute][] = [];
     for (const name of Object.keys(data) as (keyof typeof data)[]) {
       const k = width[name];
       // once on the GPU the numbers are let go of: the whole garden is a hundred megabytes of them
-      geo.setAttribute(name, new THREE.InstancedBufferAttribute(data[name].subarray(start * k, end * k), k).onUpload(letGo));
+      attributes.push([name, new THREE.InstancedBufferAttribute(data[name].subarray(start * k, end * k), k).onUpload(letGo)]);
     }
-    geo.instanceCount = end - start;
     // its bounds, with room for the strokes themselves and for how far they stray late
     const box = new THREE.Box3();
     const p = new THREE.Vector3();
     for (let i = start; i < end; i++) box.expandByPoint(p.fromArray(data.iPos, i * 3));
-    geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
     p.fromArray(data.iPos, start * 3);
-    geo.boundingSphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 ? 1 : 3;
-    const mesh = new THREE.Mesh(geo, material);
+    sphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 ? 1 : 3;
+    const k0 = order[start];
+    const bent = s.bend[k0 * 3] || s.bend[k0 * 3 + 1] || s.bend[k0 * 3 + 2];
     const ground = data.iParams[start * 4 + 1] === GROUND_LAYER;
-    mesh.renderOrder = ground ? 1 : 0; // the ground last
     // round the pond the strokes are small and many: from up by the house they are a few pixels of the
     // view, behind two walls and a row of trees. Past this distance only their ground is drawn.
-    if (!ground && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22) small.push({ mesh, at: geo.boundingSphere.center });
-    group.add(mesh);
+    const isSmall = !ground && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22;
+    const meshes = (bent ? strips : [quad]).map((shape) => {
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.index = shape.index;
+      geo.setAttribute('position', shape.getAttribute('position'));
+      for (const [name, attribute] of attributes) geo.setAttribute(name, attribute);
+      geo.instanceCount = end - start;
+      geo.boundingSphere = sphere;
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.renderOrder = ground ? 1 : 0; // the ground last
+      group.add(mesh);
+      return mesh;
+    });
+    if (bent) lods.push({ meshes, at: sphere.center, radius: sphere.radius, small: isSmall });
+    else if (isSmall) small.push({ mesh: meshes[0], at: sphere.center });
     start = end;
   }
-  /** Leave out what is too far off to be made out. Call once a frame, before drawing. */
+  /** Leave out what is too far off to be made out, and draw the bent strokes as finely as they are seen. Call once a frame, before drawing. */
   const cull = (eye: THREE.Vector3) => {
     for (const s of small) s.mesh.visible = s.at.distanceToSquared(eye) < FADE * FADE;
+    for (const l of lods) {
+      const d = l.at.distanceTo(eye);
+      const level = l.small && d > FADE ? -1 : d - l.radius < LOD[0] ? 0 : d - l.radius < LOD[1] ? 1 : 2;
+      for (let i = 0; i < 3; i++) l.meshes[i].visible = i === level;
+    }
   };
-  return { group, material, uniforms: material.uniforms, regions: group.children.length, count: n, cull };
+  return { group, material, uniforms: material.uniforms, regions: ids.size, count: n, cull };
 }
