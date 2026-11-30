@@ -144,12 +144,16 @@ void main() {
   // The lumps on top of it all: late the paint stands up in lumps that are not the marks, lying over them
   // where they fall, a few centimetres to a hand across, anchored to the garden so they stay put as you move.
   // Written for the smudge pass, which lights them over the worked paint (smudge.ts).
-  vec3 lw = vWorld * 0.16;
-  float ln = (texture(uNoise, lw.xy).r + texture(uNoise, lw.zy + 0.37).g + texture(uNoise, lw.xz + 0.71).b) / 3.0;
-  float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
-  // (how many: where the field rises past a level, lower the more; their height is the smudge pass's)
-  float level = mix(0.86, 0.3, uLumpAmount);
-  // (none round the pond and the willow: they come with the arches, and are all there at the house)
-  float lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.6, 0.95, vYear);
+  // (none round the pond and the willow: they come with the arches, and are all there at the house. So
+  // before that the five fetches are not made at all)
+  float lumps = 0.0;
+  if (vYear > 0.6) {
+    vec3 lw = vWorld * 0.16;
+    float ln = (texture(uNoise, lw.xy).r + texture(uNoise, lw.zy + 0.37).g + texture(uNoise, lw.xz + 0.71).b) / 3.0;
+    float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
+    // (how many: where the field rises past a level, lower the more; their height is the smudge pass's)
+    float level = mix(0.86, 0.3, uLumpAmount);
+    lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.6, 0.95, vYear);
+  }
   outGroup = vec4(vGroup, vDepth, relief, lumps);
 }
