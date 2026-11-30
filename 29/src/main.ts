@@ -473,7 +473,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyV') toVantage();
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
-  if (e.code === 'Period') smudge = Math.min(1.6, smudge + 0.1);
+  if (e.code === 'Period') smudge = Math.min(2, smudge + 0.1); // (up to the default and the ?debug panel's top, 2)
   if (e.code === 'Comma') smudge = Math.max(0, smudge - 0.1);
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
