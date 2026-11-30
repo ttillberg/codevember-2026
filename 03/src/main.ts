@@ -1024,24 +1024,27 @@ function updatePointerWorld(clientX: number, clientY: number) {
     return;
   }
 
-  // Check if pointer is hovering an almost-released (moving) or falling fruit ready to grab!
-  let hoveringGrabbable = false;
-  if (fruitAssembly && !pointerPressed) {
-    const hoverIdx = fruitAssembly.pickGrabbableFruit(raycaster);
-    fruitAssembly.setHoveredFruit(hoverIdx);
-    hoveringGrabbable = hoverIdx >= 0;
-  }
-
-  if (!pointerPressed && activeTouchIds.size === 0) {
-    syncPointerCursor();
-  }
-
   // Cheap O(1) plane-bounds check skips the 3,700-triangle ice raycast when hovering the backdrop!
   const inSafeZone = isPointerInMeltSafeZone(hitPoint);
   const iceHits =
     inSafeZone && iceSystem && iceSystem.iceMesh.visible
       ? raycaster.intersectObject(iceSystem.iceMesh, false)
       : [];
+  const iceHitDist = iceHits.length > 0 ? iceHits[0].distance : Infinity;
+
+  // Only show hover grab when NOT holding/melting and pointing directly at an exposed almost-released/falling berry!
+  let hoveringGrabbable = false;
+  if (fruitAssembly && !pointerPressed && meltDragPointerId === null) {
+    const hoverIdx = fruitAssembly.pickGrabbableFruit(raycaster, iceHitDist);
+    fruitAssembly.setHoveredFruit(hoverIdx);
+    hoveringGrabbable = hoverIdx >= 0;
+  } else if (fruitAssembly) {
+    fruitAssembly.setHoveredFruit(-1);
+  }
+
+  if (!pointerPressed && activeTouchIds.size === 0) {
+    syncPointerCursor();
+  }
 
   // Direct 3D surface raycast on live melting ice: melts freezer hoarfrost right under the pointer
   if (iceHits.length > 0 && iceHits[0].uv) {
@@ -1162,27 +1165,34 @@ canvas.addEventListener(
     if (e.pointerType === 'touch') {
       activeTouchIds.add(e.pointerId);
       if (activeGrabPointerId !== null) return;
-      updatePointerRay(e.clientX, e.clientY);
-      if (fruitAssembly) {
-        const hitIdx = fruitAssembly.pickGrabbableFruit(raycaster);
-        if (hitIdx >= 0 && fruitAssembly.beginGrab(hitIdx, raycaster, camera)) {
-          activeGrabPointerId = e.pointerId;
-          try {
-            canvas.setPointerCapture(e.pointerId);
-          } catch {
-            // Safe fallback if synthetic pointer event has no native pointerId
+      // Never steal focus to pick up a berry while already holding/melting!
+      if (meltDragPointerId === null && !pointerPressed) {
+        updatePointerRay(e.clientX, e.clientY);
+        if (fruitAssembly) {
+          const iceHitDist =
+            iceSystem && iceSystem.iceMesh.visible
+              ? (raycaster.intersectObject(iceSystem.iceMesh, false)[0]?.distance ?? Infinity)
+              : Infinity;
+          const hitIdx = fruitAssembly.pickGrabbableFruit(raycaster, iceHitDist);
+          if (hitIdx >= 0 && fruitAssembly.beginGrab(hitIdx, raycaster, camera)) {
+            activeGrabPointerId = e.pointerId;
+            try {
+              canvas.setPointerCapture(e.pointerId);
+            } catch {
+              // Safe fallback if synthetic pointer event has no native pointerId
+            }
+            pointerPressed = false;
+            pointerActive = false;
+            prevFrostU = null;
+            prevFrostV = null;
+            syncPointerCursor();
+            renderDirty = true;
+            return;
           }
-          pointerPressed = false;
-          pointerActive = false;
-          prevFrostU = null;
-          prevFrostV = null;
-          syncPointerCursor();
-          renderDirty = true;
-          return;
         }
       }
       pointerPressed = true;
-      meltDragPointerId = e.pointerId;
+      if (meltDragPointerId === null) meltDragPointerId = e.pointerId;
       pendingPointerX = e.clientX;
       pendingPointerY = e.clientY;
       prevFrostU = null;
@@ -1196,8 +1206,12 @@ canvas.addEventListener(
       if (activeGrabPointerId !== null) return;
       updatePointerTiltTarget(e.clientX, e.clientY);
       updatePointerRay(e.clientX, e.clientY);
-      if (fruitAssembly) {
-        const hitIdx = fruitAssembly.pickGrabbableFruit(raycaster);
+      if (fruitAssembly && meltDragPointerId === null && !pointerPressed) {
+        const iceHitDist =
+          iceSystem && iceSystem.iceMesh.visible
+            ? (raycaster.intersectObject(iceSystem.iceMesh, false)[0]?.distance ?? Infinity)
+            : Infinity;
+        const hitIdx = fruitAssembly.pickGrabbableFruit(raycaster, iceHitDist);
         if (hitIdx >= 0 && fruitAssembly.beginGrab(hitIdx, raycaster, camera)) {
           activeGrabPointerId = e.pointerId;
           try {
@@ -2894,7 +2908,7 @@ if (paused && !holdLoader) {
           world: [f.mesh.position.x, f.mesh.position.y, f.mesh.position.z],
         };
       })
-      .filter((item) => item.visible && (item.detached || item.exposure >= 0.28));
+      .filter((item) => item.visible && (item.detached || item.exposure >= 0.72));
   },
   setToppingDebug(opts: {
     mode?: ToppingDebugMode;

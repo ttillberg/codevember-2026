@@ -146,8 +146,8 @@ export interface FruitAssembly {
   setRecipeColors(recipe: PopsicleRecipe): void;
   /** True while any detached fruit is still actively falling through the visible frame */
   hasFallingFruitInView(): boolean;
-  /** Returns index of closest loose (almost-released / moving) or falling fruit under ray, or -1 */
-  pickGrabbableFruit(raycaster: THREE.Raycaster): number;
+  /** Returns index of directly-hit almost-released or falling fruit not occluded by ice, or -1 */
+  pickGrabbableFruit(raycaster: THREE.Raycaster, maxIceDist?: number): number;
   /** Updates currently hovered loose fruit for subtle organic give */
   setHoveredFruit(index: number): void;
   /** Begins grabbing a loose or falling fruit at the exact pointer ray intersection */
@@ -2695,7 +2695,8 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
   });
 
   // === TACTILE POINTER GRAB / PEEL / TOSS STATE ===
-  const GRAB_EXPOSURE_MIN = 0.28; // matches exact onset of melt-shift movement ("almost released / start moving")
+  const SAG_EXPOSURE_MIN = 0.28; // onset of gentle pre-release melt-shift movement
+  const GRAB_EXPOSURE_MIN = 0.72; // only genuinely almost-released (protruding) or detached fruits can be picked up
   let hoveredIdx = -1;
   let grabbedIdx = -1;
   let hoverTime = 0;
@@ -3703,7 +3704,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
       return;
     }
 
-    const sagRaw = smoothstep(GRAB_EXPOSURE_MIN, 1.0, f.exposure);
+    const sagRaw = smoothstep(SAG_EXPOSURE_MIN, 1.0, f.exposure);
     // Cubic-quadratic hybrid creep: firm while deeply frozen, noticeably yielding & tipping right before slipping free
     const sag = sagRaw * sagRaw * (0.65 + 0.35 * sagRaw);
     const sideSign = Math.abs(f.basePos.x) > 0.03 ? Math.sign(f.basePos.x) : 1;
@@ -4731,7 +4732,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
   const _pickCandidates: THREE.Object3D[] = [];
   const _pickCandidateIdx: number[] = [];
 
-  function pickGrabbableFruit(raycaster: THREE.Raycaster): number {
+  function pickGrabbableFruit(raycaster: THREE.Raycaster, maxIceDist = Infinity): number {
     _pickCandidates.length = 0;
     _pickCandidateIdx.length = 0;
     for (let i = 0; i < fruits.length; i++) {
@@ -4743,24 +4744,29 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     }
     if (_pickCandidates.length === 0) return -1;
 
-    // 1. Exact 3D mesh raycast (closest surface hit wins)
+    // 1. Direct 3D mesh raycast: only pick a berry directly clicked on the camera-facing side (not through the popsicle to a back-face berry!)
     const hits = raycaster.intersectObjects(_pickCandidates, false);
-    if (hits.length > 0) {
-      const hitObj = hits[0].object;
+    for (let h = 0; h < hits.length; h++) {
+      const hit = hits[h];
+      // Reject back-face / deeply occluded hits behind the front ice thickness
+      if (hit.distance > maxIceDist + 0.14) break;
+      const hitObj = hit.object;
       for (let k = 0; k < _pickCandidates.length; k++) {
         if (_pickCandidates[k] === hitObj) return _pickCandidateIdx[k];
       }
     }
 
-    // 2. Forgiving ray-to-sphere proximity fallback so fast-falling / small berries are effortless to catch!
+    // 2. Proximity catch fallback ONLY for detached mid-air falling berries when the click is clear of the ice
+    if (maxIceDist < Infinity) return -1;
     let bestIdx = -1;
     let bestCamDist = Infinity;
     const ray = raycaster.ray;
     for (let k = 0; k < _pickCandidateIdx.length; k++) {
       const idx = _pickCandidateIdx[k];
       const f = fruits[idx];
+      if (!f.detached) continue;
       const distSq = ray.distanceSqToPoint(f.mesh.position);
-      const pickR = f.radius * (f.detached ? 1.38 : 1.12);
+      const pickR = f.radius * 1.18;
       if (distSq <= pickR * pickR) {
         ray.closestPointToPoint(f.mesh.position, rayClosestTmp);
         const camDist = ray.origin.distanceToSquared(rayClosestTmp);
