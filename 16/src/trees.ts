@@ -10,7 +10,7 @@ import { groundHeight, TREE_CELL, trunkInCell, type Trunk } from './world';
 import { COARSE } from './perf';
 
 const RANGE = COARSE ? 20 : 25; // full textured trunks + crowns up to here
-const FAR_RANGE = COARSE ? 38 : 52; // dark trunk silhouettes beyond RANGE into the golden mist (zero foliage cost)
+const FAR_RANGE = COARSE ? 38 : 52; // distant tree silhouettes (trunks + ultra-light lacy crowns) into the golden mist
 const LOD_DIST = COARSE ? [3.2, 9] : [4.5, 12]; // fine up to here, mid up to the next, far beyond
 const HEIGHT = 30;
 const MAX = COARSE ? 240 : 420;
@@ -116,6 +116,100 @@ export function buildPreviewTrunk(
   };
 }
 
+/** Pointed-taper silhouette trunk (20 tris) that thins cleanly to a fine tip inside the distant crown. */
+function silTrunkGeometry() {
+  const radial = 5, rings = 2;
+  const pos: number[] = [], nrm: number[] = [], uvs: number[] = [], idx: number[] = [];
+  const ys = [-0.65, HEIGHT * 0.52, HEIGHT];
+  const rs = [1.05, 0.56, 0.06];
+  for (let j = 0; j <= rings; j++) {
+    const y = ys[j], r = rs[j];
+    for (let i = 0; i <= radial; i++) {
+      const a = (i / radial) * Math.PI * 2;
+      pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      nrm.push(Math.cos(a), 0.08, Math.sin(a));
+      uvs.push(i / radial, y);
+    }
+  }
+  for (let j = 0; j < rings; j++) for (let i = 0; i < radial; i++) {
+    const a = j * (radial + 1) + i, b = a + radial + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+/**
+ * Ultra-lightweight 3D crown silhouette for distant mist trees (25..52 m): 3 crossed vertical star planes
+ * (0°, 60°, 120°) plus 3 gently drooped canopy discs (at v = 0.24, 0.56, 0.84) so distant trees read as lush
+ * feathery spruce spires, high umbrella Scots pines, and airy golden birches from EVERY angle — including
+ * looking steeply upward through gaps in the foreground canopy (~18 tris/tree, 1 single instanced draw call).
+ */
+function silCrownGeometry() {
+  const pos: number[] = [], nrm: number[] = [], uv: number[] = [], meta: number[] = [], idx: number[] = [];
+  const pushQuad = (
+    pts: [number, number, number][],
+    n: [number, number, number],
+    uvs: [number, number][],
+    isDisc: number,
+    tierV: number,
+  ) => {
+    const k = pos.length / 3;
+    for (let i = 0; i < 4; i++) {
+      pos.push(pts[i][0], pts[i][1], pts[i][2]);
+      nrm.push(n[0], n[1], n[2]);
+      uv.push(uvs[i][0], uvs[i][1]);
+      meta.push(isDisc, tierV);
+    }
+    idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  };
+
+  // 3 vertical crossed star planes (u: -1..1 across width, v: 0..1 bottom..top)
+  for (let p = 0; p < 3; p++) {
+    const a = (p * Math.PI) / 3;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    pushQuad(
+      [[-ca, 0, -sa], [ca, 0, sa], [-ca, 1, -sa], [ca, 1, sa]],
+      [-sa, 0.25, ca],
+      [[-1, 0], [1, 0], [-1, 1], [1, 1]],
+      0,
+      p / 3,
+    );
+  }
+
+  // 3 gently drooped 4-tri umbrella canopy tiers (u, v in -1..1) so looking straight up shows lacy bough whorls
+  const tiers = [0.24, 0.56, 0.84];
+  for (const tv of tiers) {
+    const k = pos.length / 3;
+    const droop = 0.08;
+    // center vertex slightly higher than 4 outer corners
+    pos.push(0, tv + 0.03, 0);
+    nrm.push(0, 1, 0);
+    uv.push(0, 0);
+    meta.push(1, tv);
+    const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (const [cx, cz] of corners) {
+      pos.push(cx, tv - droop, cz);
+      nrm.push(cx * 0.25, 0.94, cz * 0.25);
+      uv.push(cx, cz);
+      meta.push(1, tv);
+    }
+    idx.push(k, k + 1, k + 2, k, k + 2, k + 3, k, k + 3, k + 4, k, k + 4, k + 1);
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 2));
+  g.setIndex(idx);
+  return g;
+}
+
 export class Trees {
   readonly root = new THREE.Group();
   trunks: Trunk[] = []; // full-detail trunks within RANGE (for foliage, collisions, autofocus)
@@ -123,6 +217,8 @@ export class Trees {
   readonly levels: THREE.InstancedMesh[];
   readonly birches: THREE.InstancedMesh[];
   readonly silhouettes: THREE.InstancedMesh;
+  readonly silCrowns: THREE.InstancedMesh;
+  private silData: Float32Array;
   private farTrunks: Trunk[] = [];
   private cellKey = '';
   private lastSort = new THREE.Vector2(Infinity, Infinity);
@@ -146,10 +242,21 @@ export class Trees {
     // Ultra-lightweight dark silhouette trunks (20 tris/trunk, 1 draw call) extending deep into the distant mist
     const silMat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: { SILHOUETTE: 1 } });
     setup(silMat);
-    this.silhouettes = new THREE.InstancedMesh(trunkGeometry(5, 2, 0), silMat, MAX_SIL);
+    this.silhouettes = new THREE.InstancedMesh(silTrunkGeometry(), silMat, MAX_SIL);
     this.silhouettes.count = 0;
     this.silhouettes.frustumCulled = false;
     this.root.add(this.silhouettes);
+
+    // Matching ultra-light lacy silhouette crowns (18 tris/tree, 1 draw call) so distant trunks NEVER look like bare poles when looking up!
+    const crownGeo = silCrownGeometry();
+    this.silData = new Float32Array(MAX_SIL * 4);
+    crownGeo.setAttribute('aSil', new THREE.InstancedBufferAttribute(this.silData, 4));
+    const crownMat = new THREE.ShaderMaterial({ vertexShader: silCrownVert, fragmentShader: silCrownFrag, side: THREE.DoubleSide, uniforms: {} });
+    setup(crownMat);
+    this.silCrowns = new THREE.InstancedMesh(crownGeo, crownMat, MAX_SIL);
+    this.silCrowns.count = 0;
+    this.silCrowns.frustumCulled = false;
+    this.root.add(this.silCrowns);
   }
 
   update(px: number, pz: number) {
@@ -192,15 +299,57 @@ export class Trees {
     let ns = 0;
     for (const t of this.farTrunks) {
       if (ns >= MAX_SIL) break;
+      const foot = trunkFoot(t);
+      const seed = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.turn);
-      s.set(t.r, t.h, t.r);
-      p.set(t.x, trunkFoot(t), t.z);
-      this.silhouettes.setMatrixAt(ns++, m.compose(p, q, s));
+
+      // Species-matched distant height & crown envelope (seamlessly matching foliage.ts & pine.ts at RANGE!)
+      let trunkScaleY: number, cLow: number, cTop: number, cRad: number, species: number;
+      if (t.spruce) {
+        const topH = HEIGHT * t.h;
+        trunkScaleY = t.h * 0.84; // tapers cleanly inside the dense upper spire foliage
+        cLow = 2.0 + seed * 1.1;
+        cTop = topH + 0.7;
+        cRad = (2.6 + 1.1 * t.r) * (0.88 + 0.24 * seed);
+        species = 0;
+      } else if (t.birch) {
+        const topH = HEIGHT * t.h;
+        trunkScaleY = t.h * 0.72; // real birches fork into slender twigs inside the upper lacy crown
+        cLow = 3.2 + seed * 1.2;
+        cTop = topH + 0.6;
+        cRad = (2.5 + 1.3 * t.r) * (0.86 + 0.28 * seed);
+        species = 2;
+      } else {
+        // Scots Pine: soaring bare column with high billowing flat-topped umbrella crown (matching pine.ts ~13.5..19.5 m!)
+        const sy = THREE.MathUtils.clamp(t.h * 2.02, 0.84, 1.24);
+        const pineH = 15.6 * sy;
+        trunkScaleY = (pineH * 0.74) / HEIGHT; // ends inside the high umbrella limbs so bare poles never poke out above!
+        cLow = pineH * (0.56 + 0.06 * seed);
+        cTop = pineH * 1.04;
+        cRad = (2.9 + 1.4 * t.r) * (0.86 + 0.28 * seed);
+        species = 1;
+      }
+
+      s.set(t.r, trunkScaleY, t.r);
+      p.set(t.x, foot, t.z);
+      this.silhouettes.setMatrixAt(ns, m.compose(p, q, s));
+
+      s.set(cRad, Math.max(cTop - cLow, 2.5), cRad);
+      p.set(t.x, foot + cLow, t.z);
+      this.silCrowns.setMatrixAt(ns, m.compose(p, q, s));
+      this.silData[ns * 4] = species;
+      this.silData[ns * 4 + 1] = seed;
+      this.silData[ns * 4 + 2] = 0;
+      this.silData[ns * 4 + 3] = 0;
+      ns++;
     }
     this.levels.forEach((l, i) => { l.count = counts[i]; l.instanceMatrix.needsUpdate = true; });
     this.birches.forEach((l, i) => { l.count = bcounts[i]; l.instanceMatrix.needsUpdate = true; });
     this.silhouettes.count = ns;
     this.silhouettes.instanceMatrix.needsUpdate = true;
+    this.silCrowns.count = ns;
+    this.silCrowns.instanceMatrix.needsUpdate = true;
+    (this.silCrowns.geometry.getAttribute('aSil') as THREE.InstancedBufferAttribute).needsUpdate = true;
     this.changed = true;
   }
 
@@ -626,4 +775,128 @@ void main() {
 }
 #endif
 #endif
+`;
+
+const silCrownVert = /* glsl */ `
+attribute vec2 aMeta; // (isDisc 0/1, planeOrTierV)
+attribute vec4 aSil;  // (species: 0 spruce / 1 pine / 2 birch, seed, 0, 0)
+uniform float uTime;
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying vec2 vMeta;
+varying vec2 vSil;
+void main() {
+  vec4 lp = instanceMatrix * vec4(position, 1.0);
+  vec3 ln = mat3(instanceMatrix) * normal;
+  vec4 wp = modelMatrix * lp;
+  // Gentle slow woodland sway high up in the distant crowns
+  float swayAmt = (aMeta.x > 0.5 ? aMeta.y : uv.y) * 0.14;
+  float ph = aSil.y * 25.0 + wp.x * 0.12 + wp.z * 0.10;
+  wp.x += sin(uTime * 0.72 + ph) * swayAmt;
+  wp.z += cos(uTime * 0.61 + ph * 1.15) * swayAmt * 0.75;
+  vWorldPos = wp.xyz;
+  vNormal = normalize(mat3(modelMatrix) * ln);
+  vUv = uv;
+  vMeta = aMeta;
+  vSil = aSil.xy;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const silCrownFrag = /* glsl */ `
+precision highp float;
+uniform vec3 uLightDir;
+${mossLighting}
+${common}
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying vec2 vMeta;
+varying vec2 vSil;
+void main() {
+  float species = vSil.x;
+  float seed = vSil.y;
+  float isDisc = vMeta.x;
+  float edge = 0.0;
+  float yFrac = 0.5;
+
+  if (isDisc < 0.5) {
+    // Vertical crossed star plane (u: -1..1 across crown width, v: 0..1 bottom..top)
+    float x = vUv.x, y = vUv.y, ax = abs(x);
+    float planeOff = vMeta.y * 13.7;
+    yFrac = y;
+
+    if (species < 0.5) {
+      // Norway Spruce distant silhouette: ragged tiered conical spire with drooping bough whorls & spiky tip
+      float env = mix(0.96, 0.07, pow(y, 0.86));
+      float yDroop = y + ax * 0.11;
+      float whorl = 0.5 + 0.5 * sin(yDroop * 38.0 + seed * 19.0 + planeOff + n21(vec2(x * 3.5 + planeOff, y * 10.0 + seed * 7.0)) * 2.2);
+      float ragged = n21(vec2(x * 7.0 + seed * 11.0 + planeOff, yDroop * 15.0)) * 0.55
+                   + n21(vec2(x * 22.0 + planeOff, yDroop * 34.0 + seed * 5.0)) * 0.45;
+      float maxW = env * (0.58 + 0.42 * whorl) * (0.74 + 0.50 * ragged);
+      if (ax > maxW) discard;
+      // Open sky gaps between outer bough whorls so distant spruces stay feathery instead of solid triangles
+      if (ax > 0.14 && y < 0.88 && whorl < 0.28 && ragged < 0.58) discard;
+      edge = clamp(ax / max(maxW, 0.05), 0.0, 1.0);
+    } else if (species < 1.5) {
+      // Scots Pine distant silhouette: high billowing irregular flat-topped umbrella cloud with lacy sky windows
+      float env = pow(sin(3.14159 * clamp(y * 0.94 + 0.05, 0.0, 1.0)), 0.48) * mix(0.72, 1.06, smoothstep(0.22, 0.72, y));
+      float lobe = n21(vec2(x * 3.6 + seed * 13.0 + planeOff, y * 4.4 + seed * 7.0));
+      float tuft = n21(vec2(x * 16.0 + seed * 5.0 + planeOff, y * 17.0));
+      float maxW = env * (0.68 + 0.52 * lobe) * (0.78 + 0.40 * tuft);
+      float density = (1.0 - ax / max(maxW, 0.05)) + (lobe - 0.5) * 0.65 + (tuft - 0.5) * 0.48;
+      if (ax > maxW || density < 0.22) discard;
+      edge = clamp(1.0 - density * 0.85, 0.0, 1.0);
+    } else {
+      // Silver Birch distant silhouette: graceful airy weeping oval fountain with delicate stippled autumn leaves
+      float env = pow(sin(3.14159 * clamp(y * 0.94 + 0.05, 0.0, 1.0)), 0.56);
+      float curtain = n21(vec2(x * 11.0 + seed * 17.0 + planeOff, y * 3.8 + seed * 3.0));
+      float leaf = n21(vec2(x * 26.0 + seed * 9.0 + planeOff, y * 28.0));
+      float maxW = env * (0.66 + 0.52 * curtain) * (0.76 + 0.44 * leaf);
+      float density = (1.0 - ax / max(maxW, 0.05)) * 0.96 + (curtain - 0.5) * 0.54 + (leaf - 0.5) * 0.58;
+      if (ax > maxW || density < 0.28) discard;
+      edge = clamp(1.0 - density * 0.80, 0.0, 1.0);
+    }
+  } else {
+    // Horizontal arched canopy tier disc (seen cleanly when looking steeply UP through foreground canopy gaps!)
+    float tv = vMeta.y;
+    yFrac = tv;
+    float r = length(vUv);
+    float ang = atan(vUv.y, vUv.x);
+    float env = species < 0.5
+      ? mix(0.94, 0.14, pow(tv, 0.86))
+      : (species < 1.5
+        ? pow(sin(3.14159 * clamp(tv * 0.94 + 0.05, 0.0, 1.0)), 0.48)
+        : pow(sin(3.14159 * clamp(tv * 0.94 + 0.05, 0.0, 1.0)), 0.56));
+    float lobes = 0.5 + 0.5 * sin(ang * (species < 0.5 ? 7.0 : 5.0) + seed * 21.0 + tv * 9.0);
+    float fine = n21(vUv * (species < 1.5 ? 11.0 : 16.0) + seed * 17.0 + tv * 5.0);
+    float maxR = env * (0.64 + 0.42 * lobes) * (0.78 + 0.40 * fine);
+    float density = (1.0 - r / max(maxR, 0.05)) + (fine - 0.5) * 0.62 + (lobes - 0.5) * 0.25;
+    if (r > maxR || density < (species >= 1.5 ? 0.30 : 0.22)) discard;
+    edge = clamp(r / max(maxR, 0.05), 0.0, 1.0);
+  }
+
+  DEPTH_ONLY
+
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  if (dot(N, V) < 0.0) N = -N;
+  vec3 L = normalize(uLightDir);
+  float backSun = pow(max(dot(-V, L), 0.0), 2.2);
+  float topLit = 0.55 + 0.45 * yFrac;
+
+  vec3 col;
+  if (species < 1.5) {
+    // Atmospheric dark Nordic spruce / Scots pine crown matching the misty silhouettes + warm backlit needle fringe
+    col = vec3(0.009, 0.014, 0.009) * (0.65 + 0.35 * skyTint(N, 1.0)) * topLit;
+    col += vec3(0.036, 0.044, 0.011) * (0.25 + 0.75 * edge) * backSun;
+  } else {
+    // Misty golden autumn birch foliage extending the near golden crowns naturally into the haze
+    col = vec3(0.038, 0.030, 0.010) * (0.60 + 0.40 * skyTint(N, 1.0)) * topLit;
+    col += vec3(0.095, 0.062, 0.013) * (0.35 + 0.65 * backSun) * (0.45 + 0.55 * edge);
+  }
+  gl_FragColor = vec4(tonemap(grade(col)), 1.0);
+  #include <colorspace_fragment>
+}
 `;
