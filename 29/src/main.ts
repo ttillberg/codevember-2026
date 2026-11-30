@@ -19,6 +19,8 @@ const studio = query.has('garden') || query.has('ref');
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.autoClear = false;
+// the counts of a whole frame, not of its last pass (the smudge and the lens are passes of their own): reset in render()
+renderer.info.autoReset = false;
 // The toned ground of the canvas, where no stroke lands. Three takes a clear colour for sRGB and writes it
 // linear into a render target; the strokes write what is to be seen. So for a target it is given as stored.
 const GROUND_SEEN = new THREE.Color(0x4b5236), GROUND_STORED = new THREE.Color().setHex(0x4b5236, THREE.LinearSRGBColorSpace);
@@ -306,6 +308,7 @@ const smudger = createSmudge(renderer);
 /** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
 const wet = { on: !query.has('dry'), from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
 function render() {
+  renderer.info.reset();
   const amount = clouded();
   const out = amount > 0.004 ? lens.frame : null;
   if (!studio && wet.on && smudge > 0) {
