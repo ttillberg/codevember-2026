@@ -314,8 +314,14 @@ def thorax(m, rig):
     # The first texture coordinate says which part this is, for the coat the page paints on it (see PART).
     m.add(shell, root, DARK * (1 - core) + lin('#14230f') * core, fur=(1 - 0.62 * back[:, 0]) * (1 - 0.97 * core[:, 0]) + 0.4 * ring[:, 0] + 0.45 * low,
           furcol=tone, comb=comb, soft=1 - 0.4 * back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
-    m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2), skip=3)       # scutellum
-    m.add(ball(V(0.17, 0.16, 0.10), 7, 14), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum (at every level: it is the thorax's rear outline)
+    def outwards(sh, at):
+        # all the fur of the thorax lies away from the middle of its back
+        o = np.stack([sh.v[:, 0] + at[0], np.zeros(len(sh.v)), sh.v[:, 2] + at[2] - 0.013], axis=1)
+        o = o / np.maximum(np.linalg.norm(o, axis=1), 1e-4)[:, None]
+        return o * 0.95 + V(0, -0.25, 0)
+    scutellum, propodeum = ball(V(0.12, 0.07, 0.075), 6, 12), ball(V(0.17, 0.16, 0.10), 7, 14)
+    m.add(scutellum, root, SKIN, fur=1, soft=1, comb=outwards(scutellum, V(0, 0.125, -0.2)), uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2), skip=3)       # scutellum
+    m.add(propodeum, root, SKIN, fur=1, soft=1, comb=outwards(propodeum, V(0, -0.03, -0.18)), uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum (at every level: it is the thorax's rear outline)
     m.add(loft(V(0, -0.01, 0.19) + np.outer(np.linspace(0, 1, 4), V(0, 0, 0.1)), 0.075, sides=10), root, DARK, skip=2)   # neck
     m.add(loft(V(0, -0.03, -0.2) + np.outer(np.linspace(0, 1, 4), V(0, 0, -0.1)), 0.05, sides=10), root, DARK, skip=2)   # waist
     for sgn in (1, -1):
@@ -431,7 +437,10 @@ def head(m, rig):
     # and round the back of it, behind the eyes and over the crown's rear edge, a fringe of yellow fluff
     rim = np.clip((-skull.v[:, 2] - 0.015) / 0.03, 0, 1) * np.clip((0.75 - skull.t) / 0.3, 0, 1) * np.clip((skull.t - 0.1) / 0.15, 0, 1)
     pale = np.maximum(0.12 + 0.88 * face, rim)[:, None]
-    m.add(skull, bone, HEAD, fur=np.maximum((0.4 + 0.15 * face) * (1 - 0.8 * beside), 0.7 * rim), furcol=DUSK * (1 - pale) + STRAW * pale,
+    # The skull itself, the crown and the face between the eyes, is bare: black polished shell, a little rough, with
+    # the fur only at the sides and behind.
+    bare = (np.clip((skull.v[:, 2] + 0.04) / 0.03, 0, 1) * (1 - beside))[:, None]       # (the fringe behind the eyes too: that strip is polished black)
+    m.add(skull, bone, HEAD * (1 - bare) + lin('#050605') * bare, fur=np.maximum((0.4 + 0.15 * face) * (1 - 0.8 * beside), 0.7 * rim) * (1 - 0.97 * bare[:, 0]), furcol=DUSK * (1 - pale) + STRAW * pale,
           comb=down * (1 - rim[:, None]) + HEAD_TURN @ V(0, 0.1, -0.5) * rim[:, None], soft=np.maximum(0.38 + 0.3 * face, 0.95 * rim),
           uv=(PART_HEAD, 0), **put)
     m.add(ball(V(0.065, 0.07, 0.035), 5, 10), bone, HEAD, fur=0.2, furcol=STRAW, comb=down, soft=0.2, uv=(PART_HEAD, 0), turn=HEAD_M,
