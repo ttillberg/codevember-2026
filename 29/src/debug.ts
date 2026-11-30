@@ -1,4 +1,5 @@
-// ?debug: a panel, right under the canvas preview, to tune by eye. Three parts: the smudge pass (smudge.ts: on, its radius in the
+// ?debug: a panel, right under the canvas preview, to tune by eye. Four parts (the fourth, Step in: the strokes
+// stirring as you step through the canvas, how far, how fast, a wave or each its own, how many): the smudge pass (smudge.ts: on, its radius in the
 // garden early and late, how much, the gaps between strokes, how far off a neighbour may be), the paint
 // (stroke.vert.glsl: how wet, the year, the lens, the size of the strokes, the near cap, the sway), and the
 // traces of the brush (stroke.frag.glsl: each mark in a flat colour of its own, only the line it ran, or a
@@ -10,6 +11,8 @@ export interface DebugTargets {
   wet: { on: boolean; from: number; to: number; amount: number };
   smudge: { uFill: U; uTol: U; uBump: U; uLumps: U };
   paint: { uSize: U; uNear: U; uSway: U; uTrace: U; uLumpAmount: U };
+  stir: { uStirAmount: U; uStirSpeed: U; uStirWave: U; uStirCount: U };
+  stirPreview: number;
   wetness: number;
   year: number;
   lens: number | null;
@@ -106,6 +109,14 @@ export function debugPanel(t: DebugTargets) {
   slider('Stroke size', 'paint.size', () => t.paint.uSize.value, (v) => (t.paint.uSize.value = v), 0.3, 2, 0.01);
   slider('Near cap', 'paint.near', () => t.paint.uNear.value, (v) => (t.paint.uNear.value = v), 0.05, 1, 0.01);
   slider('Sway', 'paint.sway', () => t.paint.uSway.value, (v) => (t.paint.uSway.value = v), 0, 3, 0.01);
+
+  add(el, 'h4', { textContent: 'Step in' });
+  // (the strokes stirring as you step through the canvas: Preview holds it on, to look at it standing still)
+  slider('Preview', 'stir.preview', () => t.stirPreview, (v) => (t.stirPreview = v), 0, 1, 0.01);
+  slider('Amount', 'stir.amount', () => t.stir.uStirAmount.value, (v) => (t.stir.uStirAmount.value = v), 0, 1, 0.01);
+  slider('Speed', 'stir.speed', () => t.stir.uStirSpeed.value, (v) => (t.stir.uStirSpeed.value = v), 0, 4, 0.05);
+  slider('Wave', 'stir.wave', () => t.stir.uStirWave.value, (v) => (t.stir.uStirWave.value = v), 0, 1, 0.01);
+  slider('Count', 'stir.count', () => t.stir.uStirCount.value, (v) => (t.stir.uStirCount.value = v), 0, 1, 0.01);
 
   add(el, 'h4', { textContent: 'Traces' });
   choose('Show', 'traces', ['The paint', 'Each mark', 'Where it ran', 'Each thing'], () => t.paint.uTrace.value, (v) => (t.paint.uTrace.value = v));

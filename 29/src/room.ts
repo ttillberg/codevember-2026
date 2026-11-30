@@ -10,15 +10,19 @@ const rad = THREE.MathUtils.degToRad;
 export const CANVAS_H = 0.813; // metres; the real canvas is 81.3 × 101.6 cm
 export const CANVAS_W = CANVAS_H * VANTAGE.aspect;
 const reach = CANVAS_H / 2 / Math.tan(rad(VANTAGE.fov / 2)); // from his eye to the canvas, 1.67 m
-/** The centre of the canvas. He looked down at it: his eye is 30 cm above. */
+/**
+ * The centre of the canvas. Hung at the height of your eye, so that when it fills your screen its middle is
+ * the middle of what you see, and the move in starts from what was on the screen (main.ts, MORPH). (?vantage: where his picture
+ * plane was: he looked down at it, his eye 30 cm above.)
+ */
 export const CANVAS_C = new THREE.Vector3(
   VANTAGE.eye[0],
-  VANTAGE.eye[1] + Math.sin(rad(VANTAGE.pitch)) * reach,
+  new URLSearchParams(location.search).has('vantage') ? VANTAGE.eye[1] + Math.sin(rad(VANTAGE.pitch)) * reach : VANTAGE.eye[1],
   VANTAGE.eye[2] - Math.cos(rad(VANTAGE.pitch)) * reach,
 );
 
 // The room: a gallery with a laylight. The garden's ground is 20 cm above its floor, so that the eye,
-// which stays at his height, is at 1.7 m here and the canvas hangs with its centre at 1.4 m.
+// which stays at his height, is at 1.7 m here, and the canvas hangs with its centre there too (?vantage: 1.4 m).
 const FLOOR = -0.2;
 const HEIGHT = 4.8;
 const HALF_W = 4.6;

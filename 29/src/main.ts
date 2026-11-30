@@ -144,12 +144,26 @@ function placeCamera() {
     const fit = THREE.MathUtils.radToDeg(2 * Math.atan(aspect >= VANTAGE.aspect ? half : (half * VANTAGE.aspect) / aspect));
     const inside = THREE.MathUtils.smoothstep(Math.hypot(pose.x - vantage.x, pose.z - vantage.z), 0, 2.5);
     camera.fov = THREE.MathUtils.lerp(fit, WALK_FOV, inside);
-  } else camera.fov = WALK_FOV;
+  } else {
+    camera.fov = WALK_FOV;
+  }
   camera.aspect = aspect;
   // the walk carries the eye: up over each step, toward the foot it stands on, the head down late
   const g = stride;
   camera.position.set(pose.x + Math.cos(pose.yaw) * g.sway, vantage.y + lift + g.up, pose.z - Math.sin(pose.yaw) * g.sway);
   camera.rotation.set(THREE.MathUtils.clamp(pose.pitch - g.nod, -1.25, 1.25), pose.yaw, -g.roll);
+  if (portal.active) {
+    // stepping in: from his eye, his view as narrow as the canvas fills the screen (and narrowing as you come
+    // on, as the canvas grows), to yours. Eased, so that it leaves the picture as gently as it arrives at you.
+    const k = THREE.MathUtils.smootherstep(portal.step, 0, 1);
+    // (as much of his picture as the screen holds of the canvas: the screen's half height at that distance,
+    // over the canvas's)
+    const tanIn = Math.tan(THREE.MathUtils.degToRad(VANTAGE.fov / 2)) * (portal.near * Math.tan(THREE.MathUtils.degToRad(WALK_FOV / 2))) / (CANVAS_H / 2);
+    camera.fov = THREE.MathUtils.lerp(THREE.MathUtils.radToDeg(2 * Math.atan(tanIn)), camera.fov, k);
+    morphTo.copy(camera.quaternion);
+    camera.quaternion.slerpQuaternions(morphFrom, morphTo, k);
+    camera.position.lerpVectors(vantage, camera.position, k);
+  }
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 }
@@ -165,7 +179,7 @@ const IMMERSED = 0.8; // how much of the screen the canvas covers when the photo
 const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever else
 const OPENING = 3; // seconds the picture takes to open round you, once you are in it
 /** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
-const portal = { fade: 0, open: 0, timed: 0, hold: 1 };
+const portal = { fade: 0, open: 0, timed: 0, hold: 1, enterAt: 0.7, step: 0, active: false, near: 0.7, daylight: 0 };
 // The photograph gives way to the paint as you come up to it, done a little before the canvas covers four
 // fifths of the screen. It stays his, flat, until you are inside its frame: the canvas over all the screen,
 // no frame to be seen. From there it opens round you, in its own time if you stand, sooner if you walk on:
@@ -177,7 +191,7 @@ function approach(dt: number) {
   const eye = camera.position;
   const d = eye.z - CANVAS_C.z;
   const reach = eye.distanceTo(CANVAS_C);
-  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const tanV = Math.tan(THREE.MathUtils.degToRad((studio ? camera.fov : WALK_FOV) / 2));
   const fillH = CANVAS_H / (2 * tanV), fillW = CANVAS_W / (2 * tanV * camera.aspect);
   const lo = Math.min(fillH, fillW), hi = Math.max(fillH, fillW);
   const inside = lo / IMMERSED <= hi ? lo / IMMERSED : Math.sqrt((fillH * fillW) / IMMERSED);
@@ -189,7 +203,25 @@ function approach(dt: number) {
   // Walking on, it opens with the way still to go, so that it is open at the hole however fast you came.
   // (?wade: you are held back instead, as if wading in, and it opens in its own time.)
   // (d, not reach: the eye is above the middle of the canvas, never that near it)
-  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, lo * 0.95));
+  portal.enterAt = Math.max(OPEN_AT + 0.2, lo * 0.95);
+  if (!fromHim) {
+    // The photograph, until it fills the screen; from there to a little way past it, the move from his eye to
+    // yours, as far along as you have walked: stop and it stops, step back and it goes back. Only looking into
+    // the garden: turned to the room you see the room, through the hole.
+    portal.fade = 0;
+    const dP = pose.z - CANVAS_C.z; // (where you are, not the eye: that is on its way from his)
+    const facing = Math.cos(pose.yaw) > 0.3 && byRoom(pose.x) && Math.abs(pose.x) < DOOR + 0.3;
+    portal.step = THREE.MathUtils.clamp((portal.enterAt - dP) / (portal.enterAt + PAST), 0, 1);
+    portal.active = facing && portal.step > 0 && portal.step < 1;
+    portal.near = Math.max(dP, 0.12); // how far off the canvas is, while it is still ahead: the photograph and his view grow with it
+    portal.open = d > 0 ? 0 : 1;
+    // the last metre before you step in it stops being paint in the room's light: it is the garden in its own
+    // daylight, as it is once you are in it
+    portal.daylight = 1 - THREE.MathUtils.smoothstep(d, portal.enterAt, portal.enterAt + 1.0);
+    portal.hold = 1;
+    return;
+  }
+  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : portal.enterAt);
   portal.open = d > 0 ? Math.max(THREE.MathUtils.smoothstep(portal.timed, 0, 1), floor) : 1;
   // wading: you cannot get to the canvas before it has opened. What is left of the way, over what is left of
   // the time, is as fast as you may go.
@@ -205,7 +237,17 @@ painted.texture.generateMipmaps = false;
 room.uniforms.uGarden.value = painted.texture;
 
 const tmp = { r: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(), n: new THREE.Vector3(), eye: new THREE.Vector3(), to: new THREE.Vector3() };
-/** His view, seen through the canvas from an eye part of the way from where he stood (0) to where you are (1). */
+// Stepping in. On the wall the canvas is the photograph, in the room's light, until it fills your screen.
+// Then in one go it turns into the garden: the photograph gives way to the paint while the eye it is seen
+// with moves from his, where he stood, looking down at his picture through as narrow a view as the canvas
+// fills, to yours, where you are and the way you look. A camera move, a dolly and a zoom out: nothing bends.
+// (?vantage: the old way, the canvas painted as he saw it from across the room, opening round you as the eye
+// it is drawn from slides over to yours.)
+const fromHim = query.has('vantage');
+const PAST = 0.9; // metres past the canvas where the move in is done (it starts where the canvas fills the screen; the water is 1.2 m in)
+const morphFrom = new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(VANTAGE.pitch), 0, 0, 'YXZ'));
+const morphTo = new THREE.Quaternion();
+/** The view through the canvas from an eye part of the way from where it is drawn from (0) to where you are (1). */
 function aimEasel(you: THREE.Vector3, open: number) {
   // his picture plane leaned back with his gaze; a canvas on a wall is upright. It stands up as it opens.
   const lean = (1 - open) * THREE.MathUtils.degToRad(-VANTAGE.pitch);
@@ -213,7 +255,8 @@ function aimEasel(you: THREE.Vector3, open: number) {
   tmp.u.set(0, Math.cos(lean), -Math.sin(lean));
   tmp.eye.lerpVectors(vantage, you, open);
   tmp.to.subVectors(CANVAS_C, tmp.eye);
-  const near = 0.05, k = near / -tmp.to.dot(tmp.n);
+  // (nothing nearer than the canvas: what is between the eye and it is the room, not the garden)
+  const plane = -tmp.to.dot(tmp.n), near = Math.max(0.05, plane * 0.97), k = near / plane;
   const cx = tmp.to.dot(tmp.r), cy = tmp.to.dot(tmp.u);
   easel.projectionMatrix.makePerspective((cx - hw) * k, (cx + hw) * k, (cy + hh) * k, (cy - hh) * k, near, 200);
   easel.projectionMatrixInverse.copy(easel.projectionMatrix).invert();
@@ -332,9 +375,51 @@ const drawing = new THREE.Vector2();
 // Wet into wet: each thing's strokes worked into each other (smudge.ts), a centimetre in 1899, six by 1922
 // (set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
 const smudger = createSmudge(renderer);
+// and one of its own for the canvas on the wall: it is the garden too, and worked the same (or the step in
+// would go from dry paint to wet)
+const canvasSmudger = createSmudge(renderer);
 /** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
 const wet = { on: !dry, from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
+// Stepping in, the photograph is laid over the garden where it was on the screen, and gives way to it over
+// the first part of the move.
+const photoQuad = new THREE.Mesh(
+  new THREE.PlaneGeometry(2, 2),
+  new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uPhoto: { value: photo }, uScale: { value: new THREE.Vector2(1, 1) }, uAlpha: { value: 0 } },
+    vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D uPhoto; uniform vec2 uScale; uniform float uAlpha;
+      in vec2 vUv;
+      out vec4 outColor;
+      void main() {
+        vec2 uv = 0.5 + (vUv - 0.5) * uScale;
+        outColor = vec4(pow(texture(uPhoto, clamp(uv, 0.0, 1.0)).rgb, vec3(1.0 / 2.2)), uAlpha);
+      }`,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  }),
+);
+photoQuad.frustumCulled = false;
+const photoScene = new THREE.Scene().add(photoQuad);
+const flatCamera = new THREE.Camera(); // (the quad is in clip space already)
+let stirPreview = 0; // ?debug: the stir held on, to look at it without stepping in
+/** Stepping in: the strokes stirring, most halfway; the photograph over them, where it was on the screen, going first. */
+function stepIn() {
+  const t = portal.step, m = photoQuad.material as THREE.ShaderMaterial;
+  uniforms.uStir.value = stirPreview > 0 ? stirPreview : portal.active ? Math.sin(Math.PI * t) ** 2 : 0;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(WALK_FOV / 2));
+  // (the part of the canvas the screen holds: the screen's half extent at that distance over the canvas's)
+  m.uniforms.uScale.value.set((portal.near * tanV * camera.aspect) / (CANVAS_W / 2), (portal.near * tanV) / (CANVAS_H / 2));
+  m.uniforms.uAlpha.value = 1 - THREE.MathUtils.smoothstep(t, 0.0, 0.3);
+}
+function photoOver(target: THREE.WebGLRenderTarget | null) {
+  renderer.setRenderTarget(target);
+  renderer.render(photoScene, flatCamera);
+}
 function render() {
+  stepIn();
   renderer.info.reset();
   const amount = clouded();
   const smudged = !studio && wet.on && smudge > 0;
@@ -343,6 +428,7 @@ function render() {
     draw(smudger.target);
     smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), camera.fov);
   } else draw(out);
+  if (portal.active) photoOver(out);
   if (amount > 0.004) lens.see(amount, ratio);
 }
 /** The frame, to the screen or to the lens. */
@@ -358,7 +444,8 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   }
   const eye = camera.position;
   const d = eye.z - CANVAS_C.z; // in front of the canvas, or through it
-  if (!byRoom(eye.x) && d > -0.5) {
+  if (portal.active || (!byRoom(eye.x) && d > -0.5)) {
+    // (stepping in, the eye still on its way from his: the garden alone, the photograph laid over it after)
     // on the way to the house, past the plane of the wall: the room is nowhere to be seen
     renderer.setClearColor(ground(target));
     renderer.clear();
@@ -368,7 +455,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   const reach = eye.distanceTo(CANVAS_C);
   const { fade, open } = portal;
   room.uniforms.uFade.value = fade;
-  room.uniforms.uOpen.value = open;
+  room.uniforms.uOpen.value = fromHim ? open : portal.daylight;
   room.uniforms.uThrough.value = 0;
 
   if (open < 1) {
@@ -379,12 +466,17 @@ function draw(target: THREE.WebGLRenderTarget | null) {
       const onScreen = (drawing.y * CANVAS_H) / (2 * reach * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
       // (in doublings from 192 px: a new multisampled target every 96 px of the approach was a hitch each time)
       const h = Math.min(drawing.y, 192 * 2 ** Math.ceil(Math.log2(Math.max(1, onScreen / 192))));
-      if (h !== painted.height) painted.setSize(Math.round(h * VANTAGE.aspect), h);
+      if (h !== painted.height) {
+        painted.setSize(Math.round(h * VANTAGE.aspect), h);
+        canvasSmudger.setSize(Math.round(h * VANTAGE.aspect), h);
+      }
       aimEasel(eye, open);
-      renderer.setRenderTarget(painted);
+      const wetCanvas = wet.on && smudge > 0;
+      renderer.setRenderTarget(wetCanvas ? canvasSmudger.target : painted);
       renderer.setClearColor(GROUND_STORED);
       renderer.clear();
       renderer.render(gardenScene, easel);
+      if (wetCanvas) canvasSmudger.run(painted, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), VANTAGE.fov);
       renderer.setRenderTarget(target);
     }
     room.canvas.visible = true;
@@ -614,6 +706,7 @@ if (import.meta.env.DEV) {
       get year() { return year; },
       set ratio(v: number) { ratio = v; resize(); },
       get ratio() { return ratio; },
+      get portal() { return portal; },
       set smudge(v: number) { smudge = v; },
       get smudge() { return smudge; },
       /** step the scene without waiting for frames (a hidden pane runs rAF at 3 fps) */
@@ -636,6 +729,9 @@ if (query.has('debug')) {
     wet,
     smudge: smudger.uniforms,
     paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace, uLumpAmount: uniforms.uLumpAmount },
+    stir: { uStirAmount: uniforms.uStirAmount, uStirSpeed: uniforms.uStirSpeed, uStirWave: uniforms.uStirWave, uStirCount: uniforms.uStirCount },
+    get stirPreview() { return stirPreview; },
+    set stirPreview(v: number) { stirPreview = v; },
     get wetness() { return smudge; },
     set wetness(v: number) { smudge = v; },
     get year() { return year; },

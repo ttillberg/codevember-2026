@@ -8,6 +8,11 @@ uniform float uYear;      // added to the year of the place, 0 = 1899, 1 = 1922
 uniform float uIn;        // how far in you are: 0 in the room and at the frame, where all of it is 1899
 uniform float uAhead;     // the latest year to be seen from where you stand
 uniform float uHere;      // the year of the place you stand in (0 in the room): the water is in its colours too
+uniform float uStir;      // stepping in, the strokes stir, 0 … 1 (main.ts): 0 the rest of the time
+uniform float uStirAmount; // ?debug: how far, as a part of a stroke's length
+uniform float uStirSpeed;  // ?debug: how fast
+uniform float uStirWave;   // ?debug: 0 each stroke at its own pace, 1 a wave through the garden
+uniform float uStirCount;  // ?debug: how many of the strokes stir, 0 … 1
 uniform vec3 uVantage;    // where Monet stood: strokes are sized for the canvas seen from there
 uniform float uNear;      // the longest a stroke may be, as a part of its distance from the eye
 uniform float uSize;      // ?debug: every stroke this much larger
@@ -140,6 +145,12 @@ void main() {
   if (layer < 0.5) drift = vec3(0.0);                // the ground is a stain: it stays under what was laid on it
   p += drift;
   p += T * sin(uTime * 0.7 + seed * 6.2831) * sway * uSway;
+  // stepping in, the paint is still wet: each stroke stirs, along itself and a little up and down, each at its
+  // own pace, by its own length (none of it at his bank, after, or anywhere else)
+  if (uStir > 0.0 && hash(seed * 71.1 + 3.3) < uStirCount) {
+    float ph = mix(seed * 37.0, dot(p.xz, vec2(0.9, 0.6)) * 1.5, uStirWave), ph2 = mix(seed * 53.0, dot(p.xz, vec2(-0.5, 0.8)) * 1.5, uStirWave);
+    p += (T * sin(uTime * 2.6 * uStirSpeed + ph) + vec3(0.0, 0.5, 0.0) * sin(uTime * 2.1 * uStirSpeed + ph2)) * size.x * uStirAmount * uStir;
+  }
 
   // the mark fades out short of its quad (see the fragment shader: wet, softEnd, softSide): do not send
   // the part of it where there is no paint. Late the stroke bends, and needs its whole width.
