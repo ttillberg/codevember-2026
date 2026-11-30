@@ -159,13 +159,23 @@ export interface MeltBounds {
   iceGone: boolean;
 }
 
+let _lastMeltBoundsKey = -1;
+const _meltBoundsCache: MeltBounds = {
+  yTop: POPSICLE.yTop,
+  yBot: POPSICLE.yBottom,
+  slideY: 0,
+  iceAmount: 1,
+  iceGone: false,
+};
+
 /**
  * Shared live vertical bounds & endgame dissolve state for a given melt progress [0..1].
- * Keeps 0..0.50 faithful to the classic slow backlit melt, then smoothly collapses the
- * remaining ice sleeve onto the upper wooden stick and lets it slide smoothly downward
- * along the slick wet wood toward the very end until only the bare glazed stick remains.
+ * Returns a cached singleton scratch (all callers destructure immediately -> zero per-call allocation!).
  */
 export function getMeltBounds(melt: number): MeltBounds {
+  if (melt === _lastMeltBoundsKey) return _meltBoundsCache;
+  _lastMeltBoundsKey = melt;
+
   const m = getStructuralMelt(melt);
   const collapse = smoothstep(0.40, 0.975, m);
   const collapse2 = collapse * collapse;
@@ -184,7 +194,12 @@ export function getMeltBounds(melt: number): MeltBounds {
   // in lockstep so no phantom ice collar or mid-stick liquid cutoff lingers once the ice is visibly gone.
   const iceAmount = 1.0 - smoothstep(0.78, 0.885, m);
   const iceGone = m >= 0.895 || yTop - yBot < 0.014;
-  return { yTop, yBot, slideY, iceAmount, iceGone };
+  _meltBoundsCache.yTop = yTop;
+  _meltBoundsCache.yBot = yBot;
+  _meltBoundsCache.slideY = slideY;
+  _meltBoundsCache.iceAmount = iceAmount;
+  _meltBoundsCache.iceGone = iceGone;
+  return _meltBoundsCache;
 }
 
 export interface ProfileFrameCache {
@@ -331,8 +346,8 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.flatKeep = 0.86 * (1.0 - bulletTaper * 0.62) * (1.0 - endRound * 0.85);
   out.fluteCenter = POPSICLE.fluteX * (1.0 - m * 0.25);
   out.waveScale = (1.0 - collapse * 0.78) * iceAmount;
-  // Porous crystalline silhouette erosion emerges after ~1/3 melt once smooth molded skin melts away
-  out.erodeScale = smoothstep(0.30, 0.52, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
+  // Porous crystalline silhouette erosion emerges right as active melting begins after frost clears
+  out.erodeScale = smoothstep(0.185, 0.34, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
   out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.01, FROST_CLEAR_MELT + 0.02, rawMelt);
   out.so = state.seedOffset;
   out.timeMacroY = state.time * 0.012;
@@ -643,6 +658,23 @@ export interface IceContainmentInfo {
 
 const _containmentScratch: IceContainmentInfo = { depth: 0, dx: 0, dz: 0, dyBot: 0, dyTop: 0 };
 
+let _cMeltKey = -1;
+let _cM = 0;
+let _cYTop: number = POPSICLE.yTop;
+let _cYBot: number = POPSICLE.yBottom;
+let _cInvSpan = 1 / (POPSICLE.yTop - POPSICLE.yBottom);
+let _cIceAmount = 1;
+let _cIceGone = false;
+let _cEndRound = 0;
+let _cBulletTaper = 0;
+let _cRadialCollapseW = 1;
+let _cRadialCollapseD = 1;
+let _cDomeStart: number = POPSICLE.domeStartNorm;
+let _cBotBevel = 0.072;
+let _cFlatKeep = 0.86;
+let _cExpP = 2.6;
+let _cInvExpP = 1 / 2.6;
+
 /**
  * Full 3D signed-distance containment & per-axis clearance query against the live melted ice body.
  * Positive strictly inside the live melted ice, ~0 on the ice surface, and smoothly negative outside.
@@ -655,9 +687,28 @@ export function sampleIceContainment(
   out: IceContainmentInfo = _containmentScratch,
 ): IceContainmentInfo {
   const rawMelt = clamp(state.melt, 0, 1);
-  const m = getStructuralMelt(rawMelt);
-  const { yTop, yBot, iceAmount, iceGone } = getMeltBounds(rawMelt);
-  if (iceGone) {
+  if (rawMelt !== _cMeltKey) {
+    _cMeltKey = rawMelt;
+    const m = getStructuralMelt(rawMelt);
+    const b = getMeltBounds(rawMelt);
+    _cM = m;
+    _cYTop = b.yTop;
+    _cYBot = b.yBot;
+    _cInvSpan = 1.0 / Math.max(0.02, b.yTop - b.yBot);
+    _cIceAmount = b.iceAmount;
+    _cIceGone = b.iceGone;
+    const collapse = smoothstep(0.40, 0.975, m);
+    _cEndRound = smoothstep(0.72, 0.94, m);
+    _cBulletTaper = smoothstep(0.06, 0.72, m);
+    _cRadialCollapseW = 1.0 - Math.pow(collapse, 1.58) * 0.85;
+    _cRadialCollapseD = 1.0 - Math.pow(collapse, 1.50) * 0.88;
+    _cDomeStart = POPSICLE.domeStartNorm - _cBulletTaper * 0.14 - _cEndRound * 0.08;
+    _cBotBevel = 0.072 + _cBulletTaper * 0.24 + _cEndRound * 0.16;
+    _cFlatKeep = 0.86 * (1.0 - _cBulletTaper * 0.62) * (1.0 - _cEndRound * 0.85);
+    _cExpP = 2.6 - _cBulletTaper * 0.5;
+    _cInvExpP = 1.0 / _cExpP;
+  }
+  if (_cIceGone) {
     out.depth = -99.0;
     out.dx = -99.0;
     out.dz = -99.0;
@@ -666,27 +717,19 @@ export function sampleIceContainment(
     return out;
   }
 
-  const collapse = smoothstep(0.40, 0.975, m);
-  const endRound = smoothstep(0.72, 0.94, m);
-  const yClamped = clamp(y, yBot, yTop);
-  const hNorm = clamp((yClamped - yBot) / Math.max(0.02, yTop - yBot), 0, 1);
-  const bulletTaper = smoothstep(0.06, 0.72, m);
-  const radialCollapseW = 1.0 - Math.pow(collapse, 1.58) * 0.85;
-  const radialCollapseD = 1.0 - Math.pow(collapse, 1.50) * 0.88;
-  const domeStart = POPSICLE.domeStartNorm - bulletTaper * 0.14 - endRound * 0.08;
-  const botBevel = 0.072 + bulletTaper * 0.24 + endRound * 0.16;
-  const flatKeep = 0.86 * (1.0 - bulletTaper * 0.62) * (1.0 - endRound * 0.85);
+  const yClamped = clamp(y, _cYBot, _cYTop);
+  const hNorm = clamp((yClamped - _cYBot) * _cInvSpan, 0, 1);
 
   evalCrossSectionAtHeight(
     hNorm,
-    m,
-    bulletTaper,
-    endRound,
-    radialCollapseW,
-    radialCollapseD,
-    domeStart,
-    botBevel,
-    flatKeep,
+    _cM,
+    _cBulletTaper,
+    _cEndRound,
+    _cRadialCollapseW,
+    _cRadialCollapseD,
+    _cDomeStart,
+    _cBotBevel,
+    _cFlatKeep,
     true,
     _csScratch,
   );
@@ -694,17 +737,16 @@ export function sampleIceContainment(
   let halfD = _csScratch.halfD;
 
   const localHeat = sampleLocalHeat(x, yClamped, state, z);
-  const carve = Math.min(0.64, localHeat * 0.44) * iceAmount;
+  const carve = Math.min(0.64, localHeat * 0.44) * _cIceAmount;
   halfW *= 1.0 - carve * 0.56;
   halfD *= 1.0 - carve * 0.86;
-  const localYTop = yTop - carve * 0.24 * smoothstep(0.54, 0.96, hNorm);
-  const localYBot = yBot + carve * 0.13 * smoothstep(0.28, 0.02, hNorm);
+  const localYTop = _cYTop - carve * 0.24 * smoothstep(0.54, 0.96, hNorm);
+  const localYBot = _cYBot + carve * 0.13 * smoothstep(0.28, 0.02, hNorm);
 
   // Smooth superelliptical boundary in XZ for accurate 3D collision & containment
   const nx = Math.abs(x) / Math.max(0.015, halfW);
   const nz = Math.abs(z) / Math.max(0.012, halfD);
-  const p = 2.6 - bulletTaper * 0.5;
-  const rNorm = Math.pow(Math.pow(nx, p) + Math.pow(nz, p), 1.0 / p);
+  const rNorm = Math.pow(Math.pow(nx, _cExpP) + Math.pow(nz, _cExpP), _cInvExpP);
   const radialScale = Math.min(halfW, halfD) + (Math.max(halfW, halfD) - Math.min(halfW, halfD)) * (nx / Math.max(1e-4, nx + nz));
   const radialDepth = (1.0 - rNorm) * radialScale;
 

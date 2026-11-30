@@ -1,13 +1,40 @@
 import * as THREE from 'three';
 import { clamp, fbm2D, mulberry32, smoothstep } from './rng';
 import { sampleFastFbm3 } from './noise3d';
+import norasPaletasLogoUrl from './assets/noras-paletas-logo.png';
 
 const IS_COMPACT_TEX =
   typeof window !== 'undefined' &&
   (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 820);
 
-export const CARVE_TEX_W = IS_COMPACT_TEX ? 512 : 1024;
-export const CARVE_TEX_H = IS_COMPACT_TEX ? 170 : 340;
+export const CARVE_TEX_W = IS_COMPACT_TEX ? 384 : 512;
+export const CARVE_TEX_H = IS_COMPACT_TEX ? 384 : 512;
+
+let cachedNorasLogoImg: HTMLImageElement | null = null;
+const norasLogoWaiters: Array<(img: HTMLImageElement) => void> = [];
+let norasLogoRequested = false;
+
+function requestNorasLogo(onReady: (img: HTMLImageElement) => void) {
+  if (cachedNorasLogoImg) {
+    onReady(cachedNorasLogoImg);
+    return;
+  }
+  norasLogoWaiters.push(onReady);
+  if (norasLogoRequested || typeof Image === 'undefined') return;
+  norasLogoRequested = true;
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    cachedNorasLogoImg = img;
+    const waiters = norasLogoWaiters.splice(0, norasLogoWaiters.length);
+    for (let i = 0; i < waiters.length; i++) waiters[i](img);
+  };
+  img.src = norasPaletasLogoUrl;
+}
+// Kick off async logo decode immediately at module load so carving is ready before first reveal!
+if (typeof Image !== 'undefined') {
+  requestNorasLogo(() => {});
+}
 
 export interface StrawberryTextures {
   albedo: THREE.CanvasTexture;
@@ -398,8 +425,7 @@ export function createWoodTextures(seed = 311): WoodTextures {
   const bump = new THREE.CanvasTexture(bmpCanvas);
   bump.anisotropy = 4;
 
-  // High-res dedicated carving depth + bevel mask mapped strictly to the hidden upper birch stick
-  // underneath the ice cream (1024x340 -> exact 3.01:1 square-texel match to stick span 0.53 x 0.176!)
+  // High-res 1:1 square carving depth + bevel mask for the Nora's Paletas heart emblem on the upper birch shaft!
   const cw = CARVE_TEX_W;
   const ch = CARVE_TEX_H;
   const carveCanvas = document.createElement('canvas');
@@ -407,36 +433,8 @@ export function createWoodTextures(seed = 311): WoodTextures {
   carveCanvas.height = ch;
   const cCtx = carveCanvas.getContext('2d')!;
 
-  const drawHeartPath = (ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) => {
-    // Balanced crisp vector heart centered at (cx, cy), upright in canvas space to match letter baselines
-    const topY = cy - size * 0.16;
-    const botY = cy + size * 0.46;
-    ctx.beginPath();
-    ctx.moveTo(cx, botY);
-    ctx.bezierCurveTo(
-      cx - size * 0.58,
-      cy + size * 0.12,
-      cx - size * 0.56,
-      cy - size * 0.48,
-      cx - size * 0.22,
-      cy - size * 0.46,
-    );
-    ctx.bezierCurveTo(cx - size * 0.06, cy - size * 0.45, cx, cy - size * 0.30, cx, topY);
-    ctx.bezierCurveTo(cx, cy - size * 0.30, cx + size * 0.06, cy - size * 0.45, cx + size * 0.22, cy - size * 0.46);
-    ctx.bezierCurveTo(
-      cx + size * 0.56,
-      cy - size * 0.48,
-      cx + size * 0.58,
-      cy + size * 0.12,
-      cx,
-      botY,
-    );
-    ctx.closePath();
-  };
-
-  const renderCarving = () => {
-    // Scratch crisp pass (R channel = V-groove depth), soft bevel pass (G channel = pressed edge compression),
-    // and crisp vector heart mask (B channel = warm red wood-stamped heart tint!)
+  const renderCarvingFromLogo = (logoImg: HTMLImageElement) => {
+    // Scratch crisp pass (R channel = V-groove depth) & soft bevel pass (G channel = pressed edge compression)
     const sharpCanvas = document.createElement('canvas');
     sharpCanvas.width = cw;
     sharpCanvas.height = ch;
@@ -447,81 +445,37 @@ export function createWoodTextures(seed = 311): WoodTextures {
     softCanvas.height = ch;
     const bCtx = softCanvas.getContext('2d')!;
 
-    const heartCanvas = document.createElement('canvas');
-    heartCanvas.width = cw;
-    heartCanvas.height = ch;
-    const hCtx = heartCanvas.getContext('2d')!;
+    const sc = cw / 512;
+    const pad = Math.round(16 * sc);
+    const drawSize = cw - pad * 2;
 
-    const sc = cw / 1024;
-    const fontStr = `700 ${Math.round(92 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
-    const tracking = 7.5 * sc;
-    const heartSize = 86 * sc;
-    const gap = 26 * sc;
-
-    const measureTracked = (ctx: CanvasRenderingContext2D, text: string) => {
-      const chars = Array.from(text);
-      const widths = chars.map((chChar) => ctx.measureText(chChar).width);
-      const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
-      return { chars, widths, total };
-    };
-
-    const drawTrackedLeft = (
-      ctx: CanvasRenderingContext2D,
-      measured: { chars: string[]; widths: number[]; total: number },
-      startX: number,
-      cy: number,
-    ) => {
-      let cursor = startX;
-      for (let i = 0; i < measured.chars.length; i++) {
-        ctx.fillText(measured.chars[i], cursor + measured.widths[i] * 0.5, cy);
-        cursor += measured.widths[i] + tracking;
-      }
-    };
-
-    const paintLetters = (ctx: CanvasRenderingContext2D, blurPx: number, heartOnly = false) => {
+    const paintLogo = (ctx: CanvasRenderingContext2D, blurPx: number) => {
       ctx.clearRect(0, 0, cw, ch);
       ctx.save();
       ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = fontStr;
-
-      const leftM = measureTracked(ctx, 'NORA');
-      const rightM = measureTracked(ctx, 'PALETAS');
-      const totalW = leftM.total + gap + heartSize + gap + rightM.total;
-      const startX = cw * 0.5 - totalW * 0.5;
-      const cy = ch * 0.51;
-      const heartCx = startX + leftM.total + gap + heartSize * 0.5;
-
-      if (!heartOnly) {
-        drawTrackedLeft(ctx, leftM, startX, cy);
-        drawTrackedLeft(ctx, rightM, startX + leftM.total + gap + heartSize + gap, cy);
-      }
-      drawHeartPath(ctx, heartCx, cy - 2 * sc, heartSize);
-      ctx.fill();
+      ctx.drawImage(logoImg, pad, pad, drawSize, drawSize);
       ctx.restore();
     };
 
-    const blurSc = cw / 1024;
-    paintLetters(sCtx, 2.2 * blurSc, false);
-    paintLetters(bCtx, 5.4 * blurSc, false);
-    paintLetters(hCtx, 1.4 * blurSc, true);
+    paintLogo(sCtx, 1.15 * sc);
+    paintLogo(bCtx, 3.6 * sc);
 
     const sData = sCtx.getImageData(0, 0, cw, ch).data;
     const bData = bCtx.getImageData(0, 0, cw, ch).data;
-    const hData = hCtx.getImageData(0, 0, cw, ch).data;
     const outImg = cCtx.createImageData(cw, ch);
     for (let i = 0; i < outImg.data.length; i += 4) {
       outImg.data[i] = sData[i + 3]; // R = crisp V-groove depth
       outImg.data[i + 1] = bData[i + 3]; // G = soft pressed-wood halo
-      outImg.data[i + 2] = hData[i + 3]; // B = crisp heart stamp mask
+      outImg.data[i + 2] = 0;
       outImg.data[i + 3] = 255;
     }
     cCtx.putImageData(outImg, 0, 0);
   };
 
-  renderCarving();
+  // Start clean transparent black until logo decode completes (usually <1ms once cached)
+  cCtx.fillStyle = '#000000';
+  cCtx.fillRect(0, 0, cw, ch);
+
   const carving = new THREE.CanvasTexture(carveCanvas);
   carving.anisotropy = 8;
   carving.generateMipmaps = true;
@@ -530,23 +484,16 @@ export function createWoodTextures(seed = 311): WoodTextures {
   carving.wrapS = THREE.ClampToEdgeWrapping;
   carving.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Re-bake cleanly once IBM Plex Sans finishes loading (skip if already loaded or disposed!)
   let carveDisposed = false;
   carving.addEventListener('dispose', () => {
     carveDisposed = true;
   });
-  if (
-    typeof document !== 'undefined' &&
-    document.fonts &&
-    document.fonts.ready &&
-    (!document.fonts.check || !document.fonts.check('700 84px "IBM Plex Sans"'))
-  ) {
-    document.fonts.ready.then(() => {
-      if (carveDisposed) return;
-      renderCarving();
-      carving.needsUpdate = true;
-    });
-  }
+  requestNorasLogo((img) => {
+    if (carveDisposed) return;
+    renderCarvingFromLogo(img);
+    carving.needsUpdate = true;
+    window.dispatchEvent(new Event('day03-texture-dirty'));
+  });
 
   return { albedo, bump, carving };
 }

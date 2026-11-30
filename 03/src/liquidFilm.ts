@@ -40,7 +40,7 @@ export interface LiquidFilmSystem {
    */
   rimeTexture: THREE.DataTexture;
   /**
-   * 64x64 single-channel RedFormat DataTexture (RepeatWrapping in S, ClampToEdge in T, LinearFilter):
+   * 128x128 single-channel RedFormat DataTexture (RepeatWrapping in S, ClampToEdge in T, LinearFilter):
    *   R = melted dark-chocolate syrup streak density [0..1] bled from melting chocolate chips!
    */
   chocTexture: THREE.DataTexture;
@@ -70,6 +70,8 @@ export interface LiquidFilmSystem {
   deposit(uNorm: number, vNorm: number, amount: number, radiusCells?: number): void;
   /** Deposit melted dark-chocolate syrup pigment right beneath a melting chocolate chip */
   depositChocolate(uNorm: number, vNorm: number, amount: number, radiusCells?: number): void;
+  /** Clear all melted chocolate streaks (e.g. when chocolate topping is toggled off) */
+  clearChocolate(): void;
   reset(): void;
   update(state: MeltFieldState, dt: number, meltSpeedMul: number): void;
   dispose(): void;
@@ -102,6 +104,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
   const roughGradU = new Float32Array(N);
   const bottomFlux = new Float32Array(FILM_U);
   let hasChocMass = false;
+  let filmDirty = false;
 
   // RGBA Uint8 texture buffer for universal hardware bilinear filtering
   const texData = new Uint8Array(N * 4);
@@ -453,6 +456,16 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         wetMem[idx] = Math.min(1.0, wetMem[idx] + amount * w * 1.4);
       }
     }
+    filmDirty = true;
+  }
+
+  function clearChocolate() {
+    if (!hasChocMass) return;
+    choc.fill(0);
+    chocNext.fill(0);
+    chocTexData.fill(0);
+    chocTexture.needsUpdate = true;
+    hasChocMass = false;
   }
 
   function depositChocolate(uNorm: number, vNorm: number, amount: number, radiusCells = 1) {
@@ -489,17 +502,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     h[fIdx] = Math.min(1.4, h[fIdx] + amount * 0.12);
     wetMem[fIdx] = Math.min(1.0, wetMem[fIdx] + amount * 0.45);
     hasChocMass = true;
-  }
-
-  function packChocTexture() {
-    let anyLeft = false;
-    for (let i = 0; i < N_CHOC; i++) {
-      const c = choc[i];
-      if (c > 0.006) anyLeft = true;
-      chocTexData[i] = clamp(Math.round(c * 255), 0, 255);
-    }
-    hasChocMass = anyLeft;
-    chocTexture.needsUpdate = true;
+    filmDirty = true;
   }
 
   function smoothPass(src: Float32Array, dst: Float32Array) {
@@ -799,12 +802,17 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
           }
         }
       }
-      // Very gentle meltwater washout so older high streaks slowly thin & taper over time
+      // Very gentle meltwater washout fused directly with 128x128 Uint8 texture pack (single pass!)
       const chocFade = Math.exp(-subDt * 0.010);
+      let anyChocLeft = false;
       for (let i = 0; i < N_CHOC; i++) {
-        choc[i] = clamp(chocNext[i] * chocFade, 0, 1.15);
+        const c = clamp(chocNext[i] * chocFade, 0, 1.15);
+        choc[i] = c;
+        if (c > 0.006) anyChocLeft = true;
+        chocTexData[i] = c >= 1.0 ? 255 : Math.round(c * 255);
       }
-      packChocTexture();
+      hasChocMass = anyChocLeft;
+      chocTexture.needsUpdate = true;
     }
     } // end activeMeltPhase
 
@@ -870,8 +878,10 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         smoothstep(0.08, 0.005, avgRime) * smoothstep(DRIP_START_MELT - 0.015, DRIP_START_MELT + 0.06, state.melt);
       stickWetness = clamp(stickWetness + (totalDrain * 0.018 + dt * 0.0025 * meltRate) * stickThawGate, 0.0, 1.0);
       packTexture();
-    } else if (hasPointer) {
+      filmDirty = false;
+    } else if (filmDirty) {
       packTexture();
+      filmDirty = false;
     }
   }
 
@@ -900,6 +910,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     syncRimeToMelt,
     deposit,
     depositChocolate,
+    clearChocolate,
     reset,
     update,
     dispose,

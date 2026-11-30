@@ -91,6 +91,8 @@ export interface WaterDropSystem {
   getDebugParams(): DropDebugParams;
   /** True when at least one surface metaball splat needs Pass 6a (`dropFieldRT`) rendering */
   hasDropField(): boolean;
+  /** True when at least one 3D pendant/stick/filament drop mesh needs Pass 6c rendering */
+  hasVisiblePendants(): boolean;
   /** Live-updates drop absorption, creamy opacity, underside pools & stick syrup tint for custom recipes */
   setRecipe(recipe: PopsicleRecipe): void;
   /** Instantly bead up tiny glistening micro-drops where the pointer just melted freezer frost */
@@ -1096,9 +1098,10 @@ function createStickMeltOverlay(sharedUniforms: WaterDropUniforms, seed: number)
         iceFlow = clamp((collar * smoothstep(0.10, 0.36, wet) + layered) * faceMask * topFade, 0.0, 0.95);
       }
 
-      // Smoothly coat the revealed upper stick as the sliding ice retreats downward (wide blend prevents any horizontal seam!),
-      // and seamlessly wrap the entire stick once bare!
-      float bareWeight = clamp(max(1.0 - iceBlend, smoothstep(uIceTopY - 0.14, uIceTopY + 0.08, wy) * smoothstep(-1.45, -1.05, wy)), 0.0, 1.0);
+      // Smoothly coat the revealed upper stick while ice is still actively melting, then let the
+      // glossy glaze drain/dry away cleanly to zero once the popsicle finishes melting!
+      float wetAlive = smoothstep(0.0, 0.45, uIceAmount);
+      float bareWeight = clamp(max(1.0 - iceBlend, smoothstep(uIceTopY - 0.14, uIceTopY + 0.08, wy) * smoothstep(-1.45, -1.05, wy)), 0.0, 1.0) * wetAlive;
       float bareSticky = 0.0;
       if (bareWeight > 0.005) {
         float sticky = evalStickyResidue(xzNorm, wy);
@@ -1108,7 +1111,7 @@ function createStickMeltOverlay(sharedUniforms: WaterDropUniforms, seed: number)
         bareSticky = clamp(sticky * bareMask, 0.0, 0.92);
       }
 
-      return clamp(max(iceFlow * iceBlend, bareSticky * bareWeight), 0.0, 0.94);
+      return clamp(max(iceFlow * iceBlend, bareSticky * bareWeight) * wetAlive, 0.0, 0.94);
     }
   `;
 
@@ -1207,10 +1210,20 @@ function createStickMeltOverlay(sharedUniforms: WaterDropUniforms, seed: number)
         float epsS = 0.028;
         vec2 stepXZ = vec2(T.x * epsS, T.z * epsS * (${(hw / hd).toFixed(4)}));
         float dv = 0.010;
-        float fR = max(evalSyrupField(vLocalXZ + stepXZ, vWorldY), evalSideEdgeRunoff(vLocalXZ + stepXZ, vWorldY));
-        float fL = max(evalSyrupField(vLocalXZ - stepXZ, vWorldY), evalSideEdgeRunoff(vLocalXZ - stepXZ, vWorldY));
-        float fD = max(evalSyrupField(vLocalXZ, vWorldY - dv), evalSideEdgeRunoff(vLocalXZ, vWorldY - dv));
-        float fU = max(evalSyrupField(vLocalXZ, vWorldY + dv), evalSideEdgeRunoff(vLocalXZ, vWorldY + dv));
+        // Skip redundant field evaluations when only face or only side-edge runoff is active (~45% fewer ops!)
+        float fR = 0.0, fL = 0.0, fD = 0.0, fU = 0.0;
+        if (fFace > 0.001) {
+          fR = evalSyrupField(vLocalXZ + stepXZ, vWorldY);
+          fL = evalSyrupField(vLocalXZ - stepXZ, vWorldY);
+          fD = evalSyrupField(vLocalXZ, vWorldY - dv);
+          fU = evalSyrupField(vLocalXZ, vWorldY + dv);
+        }
+        if (fEdge > 0.001) {
+          fR = max(fR, evalSideEdgeRunoff(vLocalXZ + stepXZ, vWorldY));
+          fL = max(fL, evalSideEdgeRunoff(vLocalXZ - stepXZ, vWorldY));
+          fD = max(fD, evalSideEdgeRunoff(vLocalXZ, vWorldY - dv));
+          fU = max(fU, evalSideEdgeRunoff(vLocalXZ, vWorldY + dv));
+        }
 
         float gradT = (fR - fL) / (2.0 * epsS);
         float gradV = (fD - fU) / (2.0 * dv);
@@ -2967,13 +2980,7 @@ export function createWaterDropSystem(
     u: Float32Array;
     x0: Float32Array;
     y0: Float32Array;
-    z0: Float32Array;
     ny0: Float32Array;
-    x1: Float32Array;
-    y1: Float32Array;
-    z1: Float32Array;
-    ny1: Float32Array;
-    lowestY: number;
     flatEdgeAbsX: number;
     innerPouchY: number;
     maxRimAbsX: number;
@@ -2985,13 +2992,7 @@ export function createWaterDropSystem(
       u: new Float32Array(BOTTOM_SCAN_N),
       x0: new Float32Array(BOTTOM_SCAN_N),
       y0: new Float32Array(BOTTOM_SCAN_N),
-      z0: new Float32Array(BOTTOM_SCAN_N),
       ny0: new Float32Array(BOTTOM_SCAN_N),
-      x1: new Float32Array(BOTTOM_SCAN_N),
-      y1: new Float32Array(BOTTOM_SCAN_N),
-      z1: new Float32Array(BOTTOM_SCAN_N),
-      ny1: new Float32Array(BOTTOM_SCAN_N),
-      lowestY: Infinity,
       flatEdgeAbsX: 0,
       innerPouchY: Infinity,
       maxRimAbsX: 0,
@@ -3001,9 +3002,11 @@ export function createWaterDropSystem(
 
   const leftBottomScan = makeSideScan();
   const rightBottomScan = makeSideScan();
+  const _scanSampleOut = { found: false, u: 0, y: 0, ny: 0 };
+  const _pendantSlotOut = { found: false, u: 0, v: 0.008, minSafeAbsX: 0, maxSafeAbsX: 0, availSpan: 0 };
 
   /**
-   * Samples a side's bottom flat-underside profile ONCE per side per frame, computing exact sub-pixel
+   * Samples a side's bottom flat-underside profile ONCE per side per mesh rebuild, computing exact sub-pixel
    * linear crossings for `flatEdgeAbsX` and `maxRimAbsX` so bottom pearls & pendants glide smoothly
    * inward with zero discrete bin jumps even during fast melt!
    */
@@ -3023,7 +3026,6 @@ export function createWaterDropSystem(
       ice.sampleLiveSurface(u, 0.008, scanPos, scanNorm);
       out.x0[k] = scanPos.x;
       out.y0[k] = scanPos.y;
-      out.z0[k] = scanPos.z;
       out.ny0[k] = scanNorm.y;
 
       const ax = Math.abs(scanPos.x);
@@ -3045,12 +3047,6 @@ export function createWaterDropSystem(
       if (ax >= stickClearX && scanNorm.y <= -0.72 && scanPos.y < lowestY) {
         lowestY = scanPos.y;
       }
-
-      ice.sampleLiveSurface(u, 0.018, scanPos, scanNorm);
-      out.x1[k] = scanPos.x;
-      out.y1[k] = scanPos.y;
-      out.z1[k] = scanPos.z;
-      out.ny1[k] = scanNorm.y;
     }
 
     // Continuous sub-pixel linear crossing of both normal-flatness & height-flatness margins
@@ -3074,7 +3070,6 @@ export function createWaterDropSystem(
       prevFlatAx = ax;
     }
 
-    out.lowestY = lowestY;
     out.innerPouchY = innerPouchY;
     if (dt > 0 && out.hasSmooth) {
       const alpha = 1.0 - Math.exp(-dt * 16.0);
@@ -3087,7 +3082,7 @@ export function createWaterDropSystem(
     }
   }
 
-  /** Continuous linear interpolation along the cached bottom rim scan (zero discrete bin snapping!). */
+  /** Continuous linear interpolation along the cached bottom rim scan (zero discrete bin snapping & zero alloc!). */
   function sampleScanAtAbsX(
     scan: SideBottomScan,
     absX: number,
@@ -3100,12 +3095,11 @@ export function createWaterDropSystem(
       if (absX >= lo && absX <= hi && (scan.ny0[k] <= -0.60 || scan.ny0[k + 1] <= -0.60)) {
         const span = ax1 - ax0;
         const t = Math.abs(span) > 1e-6 ? clamp((absX - ax0) / span, 0, 1) : 0;
-        return {
-          found: true,
-          u: scan.u[k] + (scan.u[k + 1] - scan.u[k]) * t,
-          y: scan.y0[k] + (scan.y0[k + 1] - scan.y0[k]) * t,
-          ny: scan.ny0[k] + (scan.ny0[k + 1] - scan.ny0[k]) * t,
-        };
+        _scanSampleOut.found = true;
+        _scanSampleOut.u = scan.u[k] + (scan.u[k + 1] - scan.u[k]) * t;
+        _scanSampleOut.y = scan.y0[k] + (scan.y0[k + 1] - scan.y0[k]) * t;
+        _scanSampleOut.ny = scan.ny0[k] + (scan.ny0[k + 1] - scan.ny0[k]) * t;
+        return _scanSampleOut;
       }
     }
     let bestK = -1;
@@ -3119,9 +3113,17 @@ export function createWaterDropSystem(
       }
     }
     if (bestK < 0 || bestDist > 0.05) {
-      return { found: false, u: 0, y: 0, ny: 0 };
+      _scanSampleOut.found = false;
+      _scanSampleOut.u = 0;
+      _scanSampleOut.y = 0;
+      _scanSampleOut.ny = 0;
+      return _scanSampleOut;
     }
-    return { found: true, u: scan.u[bestK], y: scan.y0[bestK], ny: scan.ny0[bestK] };
+    _scanSampleOut.found = true;
+    _scanSampleOut.u = scan.u[bestK];
+    _scanSampleOut.y = scan.y0[bestK];
+    _scanSampleOut.ny = scan.ny0[bestK];
+    return _scanSampleOut;
   }
 
   /**
@@ -3140,9 +3142,15 @@ export function createWaterDropSystem(
     const minSafeAbsX = stickClearX + 0.022;
     const maxSafeAbsX = scan.flatEdgeAbsX - refCollarHalfW * 1.05 - 0.014;
     const availSpan = maxSafeAbsX - minSafeAbsX;
+    _pendantSlotOut.v = 0.008;
+    _pendantSlotOut.minSafeAbsX = minSafeAbsX;
+    _pendantSlotOut.maxSafeAbsX = maxSafeAbsX;
+    _pendantSlotOut.availSpan = availSpan;
 
     if (availSpan < -0.018) {
-      return { found: false, u: uMid, v: 0.008, minSafeAbsX, maxSafeAbsX, availSpan };
+      _pendantSlotOut.found = false;
+      _pendantSlotOut.u = uMid;
+      return _pendantSlotOut;
     }
 
     const clampMaxX = Math.max(minSafeAbsX, maxSafeAbsX);
@@ -3153,10 +3161,14 @@ export function createWaterDropSystem(
     );
     const samp = sampleScanAtAbsX(scan, targetAbsX);
     if (!samp.found) {
-      return { found: false, u: uMid, v: 0.008, minSafeAbsX, maxSafeAbsX, availSpan };
+      _pendantSlotOut.found = false;
+      _pendantSlotOut.u = uMid;
+      return _pendantSlotOut;
     }
 
-    return { found: true, u: samp.u, v: 0.008, minSafeAbsX, maxSafeAbsX, availSpan };
+    _pendantSlotOut.found = true;
+    _pendantSlotOut.u = samp.u;
+    return _pendantSlotOut;
   }
 
   function feedPendantFromDrop(uNorm: number, volumeBoost: number) {
@@ -3301,6 +3313,7 @@ export function createWaterDropSystem(
     hasWetness = false;
     activeDropInstances = 0;
     lastLowScanMelt = -999;
+    lastLowScanMeshVer = -1;
     leftBottomScan.hasSmooth = false;
     rightBottomScan.hasSmooth = false;
     respawnRand = mulberry32(seed * 911 + 73);
@@ -3448,8 +3461,10 @@ export function createWaterDropSystem(
       ice.sampleLiveSurface(d.uNorm, d.vNorm, d.pos, d.normal);
 
       const localHeat = sampleLocalHeat(d.pos.x, d.pos.y, state);
-      const liveDist = Math.hypot(d.pos.x - state.pointerX, d.pos.y - state.pointerY);
-      const liveHeat = state.pointerHeat * Math.exp(-(liveDist * liveDist) / 0.14);
+      const liveHeat =
+        state.pointerHeat > 0.001
+          ? state.pointerHeat * Math.exp(-(Math.pow(d.pos.x - state.pointerX, 2) + Math.pow(d.pos.y - state.pointerY, 2)) / 0.14)
+          : 0;
       const heatBoost = 1.0 + localHeat * 3.5 + liveHeat * 6.5;
 
       // Sample continuous 2D viscous glaze film thickness right under this bead!
@@ -4061,6 +4076,7 @@ export function createWaterDropSystem(
   }
 
   let lastLowScanMelt = -999;
+  let lastLowScanMeshVer = -1;
 
   function stepMinimalDrops(state: MeltFieldState, ice: PopsicleIceSystem, film: LiquidFilmSystem, dt: number, meltSpeedMul: number) {
     const condensationOnset = smoothstep(FROST_CLEAR_MELT - 0.02, DRIP_START_MELT + 0.04, state.melt);
@@ -4138,8 +4154,10 @@ export function createWaterDropSystem(
 
       ice.sampleLiveSurface(md.uNorm, md.vNorm, md.pos, md.normal);
 
-      const liveDist = Math.hypot(md.pos.x - state.pointerX, md.pos.y - state.pointerY);
-      const liveHeat = state.pointerHeat * Math.exp(-(liveDist * liveDist) / 0.14);
+      const liveHeat =
+        state.pointerHeat > 0.001
+          ? state.pointerHeat * Math.exp(-(Math.pow(md.pos.x - state.pointerX, 2) + Math.pow(md.pos.y - state.pointerY, 2)) / 0.14)
+          : 0;
       const localBoost = 1.0 + liveHeat * 6.5;
       const localThaw = 1.0 - smoothstep(0.24, 0.68, film.sampleRime(md.uNorm, md.vNorm));
 
@@ -4290,7 +4308,10 @@ export function createWaterDropSystem(
     stickMelt.uniforms.uIceAmount.value = iceAmount;
     stickMelt.uniforms.uStickWetness.value = liveStickWet;
     stickMelt.uniforms.uMelt.value = state.melt;
-    stickMelt.mesh.visible = !(liveStickWet < 0.08 && iceAmount > 0.95 && state.melt < DRIP_START_MELT);
+    stickMelt.mesh.visible =
+      !iceGone &&
+      iceAmount > 0.002 &&
+      !(liveStickWet < 0.08 && iceAmount > 0.95 && state.melt < DRIP_START_MELT);
 
     stickFlow.uniforms.uIceBottomY.value = yBotLive;
     stickFlow.uniforms.uIceAmount.value = iceAmount;
@@ -4790,9 +4811,12 @@ export function createWaterDropSystem(
       1,
     );
     const shouldRescanLow =
-      !leftBottomScan.hasSmooth || dt > 0 || Math.abs(state.melt - lastLowScanMelt) > 1e-6;
+      !leftBottomScan.hasSmooth ||
+      ice.meshVersion !== lastLowScanMeshVer ||
+      Math.abs(state.melt - lastLowScanMelt) > 1e-6;
     if (shouldRescanLow && !iceGone && activeIceScale > 0.05) {
       lastLowScanMelt = state.melt;
+      lastLowScanMeshVer = ice.meshVersion;
       scanSideBottom(ice, -1, stickClearX, leftBottomScan, dt);
       scanSideBottom(ice, 1, stickClearX, rightBottomScan, dt);
     }
@@ -4878,8 +4902,10 @@ export function createWaterDropSystem(
 
       if (dt > 0 && activeIceScale > 0.06 && clearOfEdges) {
         const localHeat = sampleLocalHeat(tmpPos.x, tmpPos.y, state);
-        const liveDist = Math.hypot(tmpPos.x - state.pointerX, tmpPos.y - state.pointerY);
-        const liveHeat = state.pointerHeat * Math.exp(-(liveDist * liveDist) / 0.35);
+        const liveHeat =
+          state.pointerHeat > 0.001
+            ? state.pointerHeat * Math.exp(-(Math.pow(tmpPos.x - state.pointerX, 2) + Math.pow(tmpPos.y - state.pointerY, 2)) / 0.35)
+            : 0;
         // Calm when idle, immediately lively when warmed directly by your pointer!
         const heatFactor = 1.0 + localHeat * 3.2 + liveHeat * 6.5;
 
@@ -5086,6 +5112,14 @@ export function createWaterDropSystem(
     }
   }
 
+  function hasVisiblePendants(): boolean {
+    const ch = pendantGroup.children;
+    for (let i = 0; i < ch.length; i++) {
+      if (ch[i].visible) return true;
+    }
+    return false;
+  }
+
   function dispose() {
     for (const d of disposables) d.dispose();
   }
@@ -5100,6 +5134,7 @@ export function createWaterDropSystem(
     setDebugParams,
     getDebugParams,
     hasDropField: () => activeDropInstances > 0,
+    hasVisiblePendants,
     setRecipe,
     spawnFrostMeltDrops,
     clearFrostDrops,

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { clamp } from './rng';
 import {
   DEFAULT_INITIAL_MELT,
@@ -158,11 +157,19 @@ function targetPixelRatio(): number {
   return Math.min(window.devicePixelRatio || 1, isMobile ? 1.35 : 2);
 }
 
+const _cachedViewport = {
+  w: Math.max(1, window.innerWidth),
+  h: Math.max(1, window.innerHeight),
+};
+
+function refreshViewportCache(): { w: number; h: number } {
+  _cachedViewport.w = Math.max(1, window.innerWidth);
+  _cachedViewport.h = Math.max(1, window.innerHeight);
+  return _cachedViewport;
+}
+
 function safeViewportSize(): { w: number; h: number } {
-  return {
-    w: Math.max(1, window.innerWidth),
-    h: Math.max(1, window.innerHeight),
-  };
+  return _cachedViewport;
 }
 
 // === RENDERER ===
@@ -191,6 +198,11 @@ canvas.addEventListener('webglcontextlost', (e) => {
 });
 canvas.addEventListener('webglcontextrestored', () => {
   contextLost = false;
+  if (studioEnv) {
+    studioEnv.dispose();
+    studioEnv = null;
+    ensureStudioEnv();
+  }
   rebuildRenderTargets();
   updatePresetPeekShift();
   renderDirty = true;
@@ -256,8 +268,8 @@ function updateCameraFromBase(forceRender = false) {
   const sinY = Math.sin(yaw);
   _camTiltOffset.set(bx * cosY + pz * sinY, py, -bx * sinY + pz * cosY);
 
-  camera.position.copy(orbit.target).add(_camTiltOffset);
-  camera.lookAt(orbit.target);
+  camera.position.copy(BASE_TARGET).add(_camTiltOffset);
+  camera.lookAt(BASE_TARGET);
   camera.updateMatrixWorld();
   if (forceRender) renderDirty = true;
 }
@@ -290,14 +302,6 @@ function applyPointerCameraTilt(dt: number) {
   tiltPitch += dp * alpha;
   updateCameraFromBase(true);
 }
-
-const orbit = new OrbitControls(camera, canvas);
-orbit.target.copy(BASE_TARGET);
-orbit.enableRotate = false;
-orbit.enableZoom = false;
-orbit.enablePan = false;
-orbit.enabled = false;
-const userOrbiting = false;
 
 // === STUDIO MACRO LIGHTING & ENVIRONMENT (built async during wireframe loading unless paused!) ===
 let studioEnv: THREE.Texture | null = null;
@@ -744,12 +748,8 @@ let currentRecipe: PopsicleRecipe = {
 
 let pointerActive = false;
 let pointerPressed = false;
-let orbitDragging = false;
-let hoveringOutsideIce = false;
-let twoFingerOrbiting = false;
 let meltDragPointerId: number | null = null;
 let activeGrabPointerId: number | null = null;
-let rightOrbitPointerId: number | null = null;
 const activeTouchIds = new Set<number>();
 let prevFrostU: number | null = null;
 let prevFrostV: number | null = null;
@@ -790,6 +790,11 @@ function buildPopsicle(seed: number, startMelt = initialMelt) {
     releaseActiveGrab();
   }
   if (seed !== currentSeed) {
+    if (toppingDebugStage) {
+      solidScene.remove(toppingDebugStage.group);
+      toppingDebugStage.dispose();
+      toppingDebugStage = null;
+    }
     // Free cached CanvasTextures belonging to the previous seed so VRAM never grows across `New mix`!
     disposeSeedTextureCache();
   }
@@ -894,6 +899,9 @@ function applyRecipe(nextRaw: PopsicleRecipe, forceRefreezeIfMelted = true) {
     solidScene.add(fruitAssembly.group);
     surfaceScene.add(fruitAssembly.surfaceGroup);
     if (liquidFilm) {
+      if (!currentRecipe.toppings.includes('chocolate')) {
+        liquidFilm.clearChocolate();
+      }
       fruitAssembly.update(meltState, 0, liquidFilm.stickWetness);
     }
   } else {
@@ -925,6 +933,7 @@ function resetMelt() {
     fruitAssembly.update(meltState, 0, liquidFilm.stickWetness);
     waterDrops.update(meltState, iceSystem, liquidFilm, 0, simParams.speed);
   }
+  applyMeltCameraZoom(0, true);
   renderDirty = true;
 }
 
@@ -952,25 +961,13 @@ function updatePointerRay(clientX: number, clientY: number) {
   raycaster.setFromCamera(pointerNdc, camera);
 }
 
-/** Exact 3D raycast test against the live melted ice body & attached protruding fruits. */
-function hitEmbeddedFruit(): boolean {
-  if (!fruitAssembly) return false;
-  for (let i = 0; i < fruitAssembly.fruits.length; i++) {
-    const f = fruitAssembly.fruits[i];
-    if (!f.detached && f.mesh.visible && raycaster.intersectObject(f.mesh, false).length > 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
 const _camPlaneNorm = new THREE.Vector3(0, 0, 1);
 const _camPlaneRight = new THREE.Vector3(1, 0, 0);
 const MELT_SAFE_MARGIN_SIDE = 0.34;
 const MELT_SAFE_MARGIN_TOP = 0.34;
 
 function syncCamPointerPlane() {
-  _camPlaneNorm.set(camera.position.x - orbit.target.x, 0, camera.position.z - orbit.target.z);
+  _camPlaneNorm.set(camera.position.x - BASE_TARGET.x, 0, camera.position.z - BASE_TARGET.z);
   if (_camPlaneNorm.lengthSq() > 1e-6) {
     _camPlaneNorm.normalize();
   } else {
@@ -982,8 +979,7 @@ function syncCamPointerPlane() {
 
 /**
  * Generous safe melt halo around the left, right, and top of the live ice cream
- * so melting along edges/dome never accidentally grabs & rotates the camera —
- * with NO extra padding at the bottom so dragging below the ice cream (around the stick) rotates freely!
+ * (with no extra padding below the bottom edge around the stick).
  */
 function isPointerInMeltSafeZone(outHit?: THREE.Vector3): boolean {
   if (reveal < 0.85 || toppingDebugMode === 'outside') return false;
@@ -1006,41 +1002,22 @@ function isPointerInMeltSafeZone(outHit?: THREE.Vector3): boolean {
   );
 }
 
-function isPointerOnIceCream(): boolean {
-  if (reveal < 0.85 || toppingDebugMode === 'outside') return false;
-  if (iceSystem && iceSystem.iceMesh.visible) {
-    if (raycaster.intersectObject(iceSystem.iceMesh, false).length > 0) return true;
-  }
-  if (hitEmbeddedFruit()) return true;
-  return isPointerInMeltSafeZone();
-}
-
 function updatePointerWorld(clientX: number, clientY: number) {
   updatePointerRay(clientX, clientY);
 
   if (activeGrabPointerId !== null && fruitAssembly) {
     fruitAssembly.moveGrab(raycaster, meltState);
     pointerActive = false;
-    hoveringOutsideIce = false;
     syncPointerCursor();
     return;
   }
 
-  if (orbitDragging || twoFingerOrbiting || rightOrbitPointerId !== null) {
-    pointerActive = false;
-    prevFrostU = null;
-    prevFrostV = null;
-    syncPointerCursor();
-    return;
-  }
-
-  // While wireframe loader or outside-ice debug stage is showing, dragging anywhere orbits cleanly
+  // While wireframe loader or outside-ice debug stage is showing, skip melting
   if (reveal < 0.85 || toppingDebugMode === 'outside') {
     pointerActive = false;
     prevFrostU = null;
     prevFrostV = null;
     if (!pointerPressed && activeTouchIds.size === 0) {
-      hoveringOutsideIce = true;
       syncPointerCursor();
     }
     return;
@@ -1054,19 +1031,18 @@ function updatePointerWorld(clientX: number, clientY: number) {
     hoveringGrabbable = hoverIdx >= 0;
   }
 
-  // Single 3D ice raycast shared by both hoarfrost-rubbing and outside-ice grab cursor affordance!
-  const iceHits =
-    iceSystem && iceSystem.iceMesh.visible ? raycaster.intersectObject(iceSystem.iceMesh, false) : [];
-  const inSafeZone = isPointerInMeltSafeZone(hitPoint);
-  const onIce = iceHits.length > 0 || hitEmbeddedFruit() || inSafeZone;
-
   if (!pointerPressed && activeTouchIds.size === 0) {
-    hoveringOutsideIce = !hoveringGrabbable && !onIce;
     syncPointerCursor();
   }
 
+  // Cheap O(1) plane-bounds check skips the 3,700-triangle ice raycast when hovering the backdrop!
+  const inSafeZone = isPointerInMeltSafeZone(hitPoint);
+  const iceHits =
+    inSafeZone && iceSystem && iceSystem.iceMesh.visible
+      ? raycaster.intersectObject(iceSystem.iceMesh, false)
+      : [];
+
   // Direct 3D surface raycast on live melting ice: melts freezer hoarfrost right under the pointer
-  // while hovering or dragging across the ice cream (paused cleanly during camera orbit!)
   if (iceHits.length > 0 && iceHits[0].uv) {
     pointerHitU = iceHits[0].uv.x;
     pointerHitV = iceHits[0].uv.y;
@@ -1172,12 +1148,8 @@ function clearTransientInput() {
     releaseActiveGrab();
   }
   activeTouchIds.clear();
-  twoFingerOrbiting = false;
   meltDragPointerId = null;
-  rightOrbitPointerId = null;
   pointerPressed = false;
-  orbitDragging = false;
-  hoveringOutsideIce = false;
   pointerActive = false;
   tiltTargetX = 0;
   tiltTargetY = 0;
@@ -1271,7 +1243,6 @@ canvas.addEventListener(
       // Left-click / drag warms & melts cleanly without ever rotating the camera!
       meltDragPointerId = e.pointerId;
       pointerPressed = true;
-      hoveringOutsideIce = false;
       pendingPointerX = e.clientX;
       pendingPointerY = e.clientY;
       prevFrostU = null;
@@ -1318,7 +1289,6 @@ canvas.addEventListener('pointerleave', () => {
   if (activeGrabPointerId !== null || meltDragPointerId !== null) return;
   pointerActive = false;
   pointerPressed = false;
-  hoveringOutsideIce = false;
   prevFrostU = null;
   prevFrostV = null;
   pointerHitU = null;
@@ -1987,7 +1957,6 @@ function applyToppingDebugVisibility() {
     iceSystem.backZMesh.visible = !hidePopsicle;
   }
   if (waterDrops) waterDrops.pendantGroup.visible = !hidePopsicle;
-  orbit.minDistance = toppingDebugMode !== 'off' ? 1.35 : 3.2;
 }
 
 function applyToppingDebugState(syncRecipe = true) {
@@ -2321,7 +2290,7 @@ function renderPicturePasses() {
   const gl = renderer.getContext();
 
   // Keep studio key lights & rear lightbox locked to the viewer's azimuth so 360° turntable stays evenly backlit!
-  const camAzimuth = Math.atan2(camera.position.x - orbit.target.x, camera.position.z - orbit.target.z);
+  const camAzimuth = Math.atan2(camera.position.x - BASE_TARGET.x, camera.position.z - BASE_TARGET.z);
   solidLights.rotation.y = camAzimuth;
 
   // Synchronize grazing side-back key light & raspberry side-translucency direction!
@@ -2352,19 +2321,24 @@ function renderPicturePasses() {
     return;
   }
 
-  // --- PASS 1: Back-Face Ice Camera Depth (measures exact optical slab thickness from any 3D angle!) ---
-  renderer.setRenderTarget(backIceZRT);
-  renderer.setClearColor(clearDepthVal, 1);
-  renderer.clear(true, true, false);
-  renderer.render(backZScene, camera);
+  const hasIce = iceSystem.iceMesh.visible;
+  const isOpaqueMilk = iceSystem.uniforms.uOpacity.value >= 0.98;
 
-  // --- PASS 2: Solid Interior Fruits & Wood Stick Camera Depth (measures exact front-layer ice thickness!) ---
-  renderer.setRenderTarget(interiorZRT);
-  renderer.setClearColor(clearDepthVal, 1);
-  renderer.clear(true, true, false);
-  solidScene.overrideMaterial = iceSystem.solidWorldZMat;
-  renderer.render(solidScene, camera);
-  solidScene.overrideMaterial = null;
+  if (hasIce) {
+    // --- PASS 1: Back-Face Ice Camera Depth (measures exact optical slab thickness from any 3D angle!) ---
+    renderer.setRenderTarget(backIceZRT);
+    renderer.setClearColor(clearDepthVal, 1);
+    renderer.clear(true, true, false);
+    renderer.render(backZScene, camera);
+
+    // --- PASS 2: Solid Interior Fruits & Wood Stick Camera Depth (measures exact front-layer ice thickness!) ---
+    renderer.setRenderTarget(interiorZRT);
+    renderer.setClearColor(clearDepthVal, 1);
+    renderer.clear(true, true, false);
+    solidScene.overrideMaterial = iceSystem.solidWorldZMat;
+    renderer.render(solidScene, camera);
+    solidScene.overrideMaterial = null;
+  }
 
   // --- PASS 3: Interior Scene behind front ice surface (Lightbox + Solid Fruits) ---
   renderer.setRenderTarget(bgRT);
@@ -2374,7 +2348,7 @@ function renderPicturePasses() {
   renderer.render(solidScene, camera);
 
   // --- PASS 3b: Dedicated Crisp Internal Air Micro-Bubbles (skip completely when hidden / coconut / melted!) ---
-  if (iceSystem.bubblesMesh.visible) {
+  if (hasIce && iceSystem.bubblesMesh.visible) {
     renderer.setRenderTarget(bubblesRT);
     renderer.setClearColor(clearColorDark, 0);
     if (tryBlitRT(bgRT, bubblesRT, gl.DEPTH_BUFFER_BIT)) {
@@ -2394,28 +2368,33 @@ function renderPicturePasses() {
     bubblesRtHasContent = false;
   }
 
-  // --- PASS 4: Multi-Mip Separable Optical Frost Blur Pyramid (full -> 1/2 -> 1/4 -> 1/8) ---
-  renderSeparableBlur(bgRT.texture, blurTemp1RT, bgBlur1RT, 1.45);
-  renderSeparableBlur(bgBlur1RT.texture, blurTemp2RT, bgBlur2RT, 2.25);
-  renderSeparableBlur(bgBlur2RT.texture, blurTemp3RT, bgBlur3RT, 2.85);
+  // --- PASS 4: Multi-Mip Separable Optical Frost Blur Pyramid (skip blur2 & blur3 on opaque milk; skip all when iceGone!) ---
+  if (hasIce) {
+    renderSeparableBlur(bgRT.texture, blurTemp1RT, bgBlur1RT, 1.45);
+    if (!isOpaqueMilk) {
+      renderSeparableBlur(bgBlur1RT.texture, blurTemp2RT, bgBlur2RT, 2.25);
+      renderSeparableBlur(bgBlur2RT.texture, blurTemp3RT, bgBlur3RT, 2.85);
+    }
+  }
 
   // --- PASS 5: Post-Ice Scene (Blit Lightbox + Solids color & depth from bgRT -> render Hero Optical Ice!) ---
-  iceSystem.uniforms.uBgTex.value = bgRT.texture;
-  iceSystem.uniforms.uBgBlur1.value = bgBlur1RT.texture;
-  iceSystem.uniforms.uBgBlur2.value = bgBlur2RT.texture;
-  iceSystem.uniforms.uBgBlur3.value = bgBlur3RT.texture;
-  iceSystem.uniforms.uBubblesTex.value = bubblesRT.texture;
-  iceSystem.uniforms.uInteriorZ.value = interiorZRT.texture;
-  iceSystem.uniforms.uBackIceZ.value = backIceZRT.texture;
-  iceSystem.uniforms.uResolution.value.set(rtWidth, rtHeight);
-
   if (!tryBlitRT(bgRT, postIceRT, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)) {
     renderer.setRenderTarget(postIceRT);
     renderer.clear(true, true, false);
     renderer.render(backdropScene, fsCam);
     renderer.render(solidScene, camera);
   }
-  renderer.render(iceScene, camera);
+  if (hasIce) {
+    iceSystem.uniforms.uBgTex.value = bgRT.texture;
+    iceSystem.uniforms.uBgBlur1.value = bgBlur1RT.texture;
+    iceSystem.uniforms.uBgBlur2.value = bgBlur2RT.texture;
+    iceSystem.uniforms.uBgBlur3.value = bgBlur3RT.texture;
+    iceSystem.uniforms.uBubblesTex.value = bubblesRT.texture;
+    iceSystem.uniforms.uInteriorZ.value = interiorZRT.texture;
+    iceSystem.uniforms.uBackIceZ.value = backIceZRT.texture;
+    iceSystem.uniforms.uResolution.value.set(rtWidth, rtHeight);
+    renderer.render(iceScene, camera);
+  }
   // Superficial toppings (e.g. Tajín spice coating) render crisp right on top of the live ice with hardware depth test!
   if (fruitAssembly.surfaceGroup.children.length > 0) {
     renderer.render(surfaceScene, camera);
@@ -2435,11 +2414,11 @@ function renderPicturePasses() {
     } else {
       renderer.clear(true, true, false);
       solidScene.overrideMaterial = depthOnlyMat;
-      iceScene.overrideMaterial = depthOnlyMat;
+      if (hasIce) iceScene.overrideMaterial = depthOnlyMat;
       renderer.render(solidScene, camera);
-      renderer.render(iceScene, camera);
+      if (hasIce) renderer.render(iceScene, camera);
       solidScene.overrideMaterial = null;
-      iceScene.overrideMaterial = null;
+      if (hasIce) iceScene.overrideMaterial = null;
     }
     renderer.render(waterDrops.fieldScene, camera);
   }
@@ -2449,17 +2428,19 @@ function renderPicturePasses() {
   renderer.clear(true, false, false);
   renderer.render(waterDrops.resolveScene, fsCam);
 
-  // 6c. Reuse postIceRT depth buffer + render 3D Rayleigh-Plateau bottom pendants & stick flow streams!
-  if (!tryBlitRT(postIceRT, compositeRT, gl.DEPTH_BUFFER_BIT)) {
-    renderer.clear(false, true, false);
-    solidScene.overrideMaterial = depthOnlyMat;
-    iceScene.overrideMaterial = depthOnlyMat;
-    renderer.render(solidScene, camera);
-    renderer.render(iceScene, camera);
-    solidScene.overrideMaterial = null;
-    iceScene.overrideMaterial = null;
+  // 6c. Reuse postIceRT depth buffer + render 3D Rayleigh-Plateau bottom pendants & stick flow streams (skip when dry!)
+  if (waterDrops.hasVisiblePendants()) {
+    if (!tryBlitRT(postIceRT, compositeRT, gl.DEPTH_BUFFER_BIT)) {
+      renderer.clear(false, true, false);
+      solidScene.overrideMaterial = depthOnlyMat;
+      if (hasIce) iceScene.overrideMaterial = depthOnlyMat;
+      renderer.render(solidScene, camera);
+      if (hasIce) renderer.render(iceScene, camera);
+      solidScene.overrideMaterial = null;
+      if (hasIce) iceScene.overrideMaterial = null;
+    }
+    renderer.render(dropsScene, camera);
   }
-  renderer.render(dropsScene, camera);
 }
 
 function renderFrame() {
@@ -2555,8 +2536,8 @@ function tick(now: number) {
     }
   }
 
-  // Smooth live pointer heat ramp (pause warming while dragging to orbit or before reveal finishes)
-  const warmingActive = reveal >= 0.85 && pointerActive && !orbitDragging && !twoFingerOrbiting && rightOrbitPointerId === null;
+  // Smooth live pointer heat ramp (pause warming before reveal finishes)
+  const warmingActive = reveal >= 0.85 && pointerActive;
   const targetHeat = warmingActive ? (pointerPressed ? 1.0 : 0.62) : 0.0;
   meltState.pointerHeat += (targetHeat - meltState.pointerHeat) * Math.min(1, rawDt * 10.0);
 
@@ -2650,12 +2631,11 @@ function tick(now: number) {
 
 // === RESIZE HANDLER ===
 window.addEventListener('resize', () => {
-  const vp = safeViewportSize();
+  const vp = refreshViewportCache();
   const nextMobileFraming = syncBaseFraming(vp);
   if (nextMobileFraming !== lastMobileFraming) {
     lastMobileFraming = nextMobileFraming;
     cameraBaseOffset.subVectors(BASE_CAM_POS, BASE_TARGET);
-    orbit.target.copy(BASE_TARGET);
     appliedMeltZoom = 0;
     applyMeltCameraZoom(0, true);
   }
@@ -2911,7 +2891,6 @@ if (paused && !holdLoader) {
     tiltYaw = 0;
     tiltPitch = 0;
     turntableAngle = 0;
-    orbit.target.copy(BASE_TARGET);
     camera.position.set(x, y, z);
     cameraBaseOffset.subVectors(camera.position, BASE_TARGET);
     appliedMeltZoom = 0;
@@ -2984,5 +2963,9 @@ if (paused && !holdLoader) {
     };
   },
 };
+
+window.addEventListener('day03-texture-dirty', () => {
+  renderDirty = true;
+});
 
 requestAnimationFrame(tick);
