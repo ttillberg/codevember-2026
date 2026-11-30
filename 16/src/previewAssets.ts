@@ -10,8 +10,9 @@ import { loadModels } from './models';
 import { buildPreviewTrunk, trunkFoot, type Trunk } from './trees';
 import { Foliage, type FoliageLod } from './foliage';
 import { buildOakLods, createOakMaterial } from './oak';
+import { buildPineLods, createPineMaterial } from './pine';
 import { buildPreviewFern } from './ferns';
-import { buildPreviewFloorKind } from './floor';
+import { buildPreviewFloorKind, type FloorKind } from './floor';
 import { buildFronds } from './fronds';
 import { Props } from './props';
 import { buildPreviewBoulder } from './boulders';
@@ -394,11 +395,11 @@ function makeMossDressLod(
   };
 }
 
-/** Build a 3-tier LOD group for floor lump assets (`CUSHION` or `STONE`, matching `floor.ts` LUMP_DETAIL). */
-function buildLumpLodGroup(
-  kind: 'CUSHION' | 'STONE',
+/** Build a 3-tier LOD group for any floor flora/litter kind (`floor.ts` LUMP_LOD = [1.6, 4.0]). */
+function buildFloorLodGroup(
+  kind: FloorKind,
   share: (m: THREE.ShaderMaterial) => void,
-  opts: { seed?: number; count?: number; radius?: number },
+  opts: { seed?: number; variant?: number; count?: number; radius?: number },
 ) {
   const root = new THREE.Group();
   const built = ([0, 1, 2] as const).map((lod) => {
@@ -420,12 +421,40 @@ function buildLumpLodGroup(
   };
 }
 
-/** Build a mushroom specimen (all 9 species from fungi.ts / fungarium.ts). */
+/** Build a standalone floor specimen with live 3-tier LOD switching. */
+function buildFloorLodSpecimen(
+  kind: FloorKind,
+  ctx: BuildContext,
+  opts: { variant?: number; count?: number; radius?: number },
+  bounds: THREE.Box3,
+): BuiltSpecimen {
+  const built = buildFloorLodGroup(kind, ctx.share, { seed: ctx.seed, ...opts });
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncLod = () => {
+    built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
+  };
+  syncLod();
+  return {
+    root: built.root,
+    bounds,
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncLod();
+    },
+    update() {
+      if (lodStep === 0) syncLod();
+    },
+    dispose: built.dispose,
+  };
+}
+
+/** Build a mushroom specimen (all 9 species from fungi.ts / models.ts) with live 3-tier LODs. */
 function buildMushroomSpecimen(kind: FungusKind, defaultScale: number, ctx: BuildContext): BuiltSpecimen {
   const layout = String(ctx.params.layout ?? 'cluster');
   let growth = Number(ctx.params.growth ?? 1);
   let rot = Number(ctx.params.rot ?? 0);
   let timelapse = Boolean(ctx.params.timelapse ?? false);
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
   const fungi = new Fungi(ctx.share, ctx.dewMaterial);
   const c: Cluster = fungi.spawn(kind, 0, 0, 0, {
     grown: !timelapse && growth >= 0.999,
@@ -436,15 +465,21 @@ function buildMushroomSpecimen(kind: FungusKind, defaultScale: number, ctx: Buil
   let timeAcc = 0;
   let lapPhase = 0;
 
+  const syncLod = () => {
+    fungi.setClusterLod(c, resolveLodStep(lodStep, ctx.camera.position.length(), 2.2, 5.2), timeAcc);
+  };
+
   if (!timelapse) {
     fungi.setProgress(c, growth, rot, 0);
   } else {
     fungi.setProgress(c, 0.05, 0, 0);
   }
+  syncLod();
 
   // When agaric.glb / porcini.glb finishes loading asynchronously, repack and refresh preview
   loadModels().then(() => {
     if (!fungi.list.includes(c)) return;
+    c.lod = resolveLodStep(lodStep, ctx.camera.position.length(), 2.2, 5.2);
     fungi.setProgress(c, timelapse ? Math.max(0.05, lapPhase) : growth, timelapse ? 0 : rot, timeAcc);
     ctx.onAsyncReady();
   });
@@ -459,13 +494,21 @@ function buildMushroomSpecimen(kind: FungusKind, defaultScale: number, ctx: Buil
     onParamChange(p) {
       growth = Number(p.growth ?? 1);
       rot = Number(p.rot ?? 0);
+      lodStep = Math.round(Number(p.lodStep ?? 0));
       const nextTl = Boolean(p.timelapse ?? false);
       if (nextTl && !timelapse) lapPhase = 0.02;
       timelapse = nextTl;
-      if (!timelapse) fungi.setProgress(c, growth, rot, timeAcc);
+      const nextLod = resolveLodStep(lodStep, ctx.camera.position.length(), 2.2, 5.2);
+      if (!timelapse) {
+        c.lod = nextLod;
+        fungi.setProgress(c, growth, rot, timeAcc);
+      } else {
+        fungi.setClusterLod(c, nextLod, timeAcc);
+      }
     },
     update(dt, simTime) {
       timeAcc = simTime;
+      if (lodStep === 0) syncLod();
       if (timelapse && dt > 0) {
         lapPhase += dt * 0.16;
         if (lapPhase > 1.28) lapPhase = 0.02;
@@ -487,9 +530,9 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   const birch = species === 'birch';
   const spruce = species === 'spruce';
 
-  const baseH = birch ? 0.56 + 0.12 * r() : spruce ? 0.62 + 0.14 * r() : 0.78 + 0.14 * r();
+  const baseH = birch ? 0.56 + 0.12 * r() : spruce ? 0.62 + 0.14 * r() : 0.44 + 0.12 * r();
   const h = baseH * scaleH;
-  const rad = birch ? 0.14 + 0.06 * r() : spruce ? 0.24 + 0.08 * r() : 0.28 + 0.10 * r();
+  const rad = birch ? 0.14 + 0.06 * r() : spruce ? 0.24 + 0.08 * r() : 0.17 + 0.06 * r();
   const turn = r() * Math.PI * 2;
   // Synthetic trunk positioned at a seed-derived offset so Foliage's hash varies with seed, then shifted to (0, 0, 0)!
   const tx = ((ctx.seed % 97) - 48) * 0.13;
@@ -521,7 +564,10 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   syncTrunkLod();
 
   if (showCrown) {
-    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, mid: 1800, leaf: 500, birchMid: 500, birchNear: 400, near: 650 });
+    foliage = new Foliage(ctx.share, ctx.lightDir, {
+      bough: 1800, mid: 1800, near: 650,
+      leaf: 500, birchMid: 500, birchNear: 400,
+    });
     crownOffset.add(foliage.root);
     // Pass camera position transformed into foliage's local space so near-bough 3D needles/leaves switch accurately
     const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
@@ -530,10 +576,10 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   }
 
   const totalH = 30 * h;
-  const crownR = birch ? 4.0 : spruce ? 3.4 : 4.2;
+  const crownR = birch ? 4.0 : spruce ? 3.4 : 3.8;
   const bounds = new THREE.Box3(
     new THREE.Vector3(-crownR, 0, -crownR),
-    new THREE.Vector3(crownR, totalH * 0.98, crownR),
+    new THREE.Vector3(crownR, totalH * 1.04, crownR),
   );
 
   return {
@@ -559,6 +605,73 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
     dispose() {
       trunkBuilt.dispose();
       foliage?.dispose();
+    },
+  };
+}
+
+/** Build the procedural 3-tier sculptural Nordic Scots Pine (curving forked trunk + dark twigs + domed cushions). */
+function buildPineSpecimen(ctx: BuildContext): BuiltSpecimen {
+  const root = new THREE.Group();
+  const mat = createPineMaterial(ctx.share, true);
+  const scale = Number(ctx.params.scale ?? 1.0);
+  const lods = buildPineLods(ctx.seed);
+
+  // Keep local wind-swept profile framed clearly from front preset (slight natural yaw variation per seed)
+  const r = mulberry32(ctx.seed);
+  const yaw = (r() - 0.5) * 0.45;
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, -0.04 * scale, 0),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+    new THREE.Vector3(scale, scale, scale),
+  );
+  const makeMesh = (geo: THREE.BufferGeometry) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, 1);
+    mesh.setMatrixAt(0, m);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    root.add(mesh);
+    return mesh;
+  };
+  const farMesh = makeMesh(lods.far);
+  const midMesh = makeMesh(lods.mid);
+  const closeMesh = makeMesh(lods.close);
+
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncLod = () => {
+    const active = resolveLodStep(lodStep, ctx.camera.position.length(), 8.5 * scale, 18.5 * scale);
+    closeMesh.visible = active === 0;
+    midMesh.visible = active === 1;
+    farMesh.visible = active === 2;
+  };
+  syncLod();
+
+  const bounds = new THREE.Box3(
+    new THREE.Vector3(-4.5 * scale, 0, -4.5 * scale),
+    new THREE.Vector3(6.0 * scale, 11.0 * scale, 4.5 * scale),
+  );
+  if (lods.mid.boundingBox) {
+    bounds.copy(lods.mid.boundingBox);
+    bounds.min.multiplyScalar(scale);
+    bounds.max.multiplyScalar(scale);
+    bounds.min.y = Math.max(0, bounds.min.y);
+  }
+
+  return {
+    root,
+    bounds,
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncLod();
+    },
+    update() {
+      if (lodStep === 0) syncLod();
+    },
+    dispose() {
+      lods.dispose();
+      mat.dispose();
+      farMesh.dispose();
+      midMesh.dispose();
+      closeMesh.dispose();
     },
   };
 }
@@ -787,42 +900,49 @@ function buildFloorLitterDiorama(ctx: BuildContext): BuiltSpecimen {
   subDisposables.push(() => moss.dispose());
   if (moss.forShadow) subShadows.push(moss.forShadow);
 
-  const leaves = buildPreviewFloorKind('LEAF', ctx.share, { seed: ctx.seed + 1, count: 24, radius: 0.44 });
-  leaves.mesh.position.y = 0.055;
-  root.add(leaves.mesh);
+  const leaves = buildFloorLodGroup('LEAF', ctx.share, { seed: ctx.seed + 1, count: 24, radius: 0.44 });
+  leaves.root.position.y = 0.055;
+  root.add(leaves.root);
   subDisposables.push(() => leaves.dispose());
 
-  const stones = buildLumpLodGroup('STONE', ctx.share, { seed: ctx.seed + 2, count: 3, radius: 0.32 });
+  const stones = buildFloorLodGroup('STONE', ctx.share, { seed: ctx.seed + 2, count: 3, radius: 0.32 });
   stones.root.position.y = 0.025;
   root.add(stones.root);
   subDisposables.push(() => stones.dispose());
 
-  const sorrel = buildPreviewFloorKind('SORREL', ctx.share, { seed: ctx.seed + 3, count: 22, radius: 0.34 });
-  sorrel.mesh.position.set(0.14, 0.05, 0.08);
-  root.add(sorrel.mesh);
+  const sorrel = buildFloorLodGroup('SORREL', ctx.share, { seed: ctx.seed + 3, count: 22, radius: 0.34 });
+  sorrel.root.position.set(0.14, 0.05, 0.08);
+  root.add(sorrel.root);
   subDisposables.push(() => sorrel.dispose());
 
-  const grass = buildPreviewFloorKind('GRASS', ctx.share, { seed: ctx.seed + 4, count: 36, radius: 0.38 });
-  grass.mesh.position.set(-0.1, 0.045, -0.08);
-  root.add(grass.mesh);
+  const grass = buildFloorLodGroup('GRASS', ctx.share, { seed: ctx.seed + 4, count: 36, radius: 0.38 });
+  grass.root.position.set(-0.1, 0.045, -0.08);
+  root.add(grass.root);
   subDisposables.push(() => grass.dispose());
 
-  const cups = buildPreviewFloorKind('CUP', ctx.share, { seed: ctx.seed + 5, count: 14, radius: 0.12 });
-  cups.mesh.position.set(-0.18, 0.055, 0.14);
-  root.add(cups.mesh);
+  const cups = buildFloorLodGroup('CUP', ctx.share, { seed: ctx.seed + 5, count: 14, radius: 0.12 });
+  cups.root.position.set(-0.18, 0.055, 0.14);
+  root.add(cups.root);
   subDisposables.push(() => cups.dispose());
 
   const fungi = new Fungi(ctx.share, ctx.dewMaterial);
-  fungi.spawn('funnel', 0.02, 0.065, -0.05, { grown: true, seed: ctx.seed + 11, scale: 1.0 });
-  fungi.spawn('finger', -0.14, 0.055, -0.14, { grown: true, seed: ctx.seed + 17, scale: 0.9 });
+  const f1 = fungi.spawn('funnel', 0.02, 0.065, -0.05, { grown: true, seed: ctx.seed + 11, scale: 1.0 });
+  const f2 = fungi.spawn('finger', -0.14, 0.055, -0.14, { grown: true, seed: ctx.seed + 17, scale: 0.9 });
   root.add(fungi.group);
   subDisposables.push(() => fungi.dispose());
 
   let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
-  const syncStones = () => {
-    stones.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
+  const syncProps = () => {
+    const lod = resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0);
+    leaves.setLod(lod);
+    stones.setLod(lod);
+    sorrel.setLod(lod);
+    grass.setLod(lod);
+    cups.setLod(lod);
+    fungi.setClusterLod(f1, lod);
+    fungi.setClusterLod(f2, lod);
   };
-  syncStones();
+  syncProps();
 
   return {
     root,
@@ -830,15 +950,15 @@ function buildFloorLitterDiorama(ctx: BuildContext): BuiltSpecimen {
     onParamChange(p) {
       lodStep = Math.round(Number(p.lodStep ?? 0));
       moss.onParamChange?.(p);
-      syncStones();
+      syncProps();
     },
     update(dt, simTime, rawDt) {
       moss.update?.(dt, simTime, rawDt);
-      if (lodStep === 0) syncStones();
+      if (lodStep === 0) syncProps();
     },
     forShadow(on) {
       for (const fn of subShadows) fn(on);
-      grass.mesh.visible = !on;
+      grass.root.visible = !on;
     },
     dispose() {
       for (const d of subDisposables) d();
@@ -1120,10 +1240,11 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
   };
 }
 
-/** Build the Carpenter / Wood Ant specimen (ants.ts) with live tripod leg gait animation. */
+/** Build the Carpenter / Wood Ant specimen (ants.ts) with live 3-tier LODs & tripod leg gait animation. */
 function buildAntSpecimen(ctx: BuildContext): BuiltSpecimen {
   const formation = String(ctx.params.formation ?? 'single');
   let walking = ctx.params.walking !== false;
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
   const count = formation === 'trail' ? 5 : 1;
   const built = buildPreviewAnts(ctx.share, count);
   const phases = built.phase.array as Float32Array;
@@ -1133,7 +1254,11 @@ function buildAntSpecimen(ctx: BuildContext): BuiltSpecimen {
     for (let i = 0; i < built.count; i++) walks[i] = walking ? 1 : 0;
     built.walk.needsUpdate = true;
   };
+  const syncLod = () => {
+    built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 0.65, 1.8));
+  };
   setWalk();
+  syncLod();
 
   const bounds = formation === 'trail'
     ? new THREE.Box3(new THREE.Vector3(-0.012, 0, -0.032), new THREE.Vector3(0.012, 0.008, 0.032))
@@ -1144,9 +1269,12 @@ function buildAntSpecimen(ctx: BuildContext): BuiltSpecimen {
     bounds,
     onParamChange(p) {
       walking = p.walking !== false;
+      lodStep = Math.round(Number(p.lodStep ?? 0));
       setWalk();
+      syncLod();
     },
     update(dt) {
+      if (lodStep === 0) syncLod();
       if (!walking || dt <= 0) return;
       for (let i = 0; i < built.count; i++) {
         phases[i] += dt * (22 + (i % 3) * 3.5);
@@ -1162,6 +1290,7 @@ function buildAntSpecimen(ctx: BuildContext): BuiltSpecimen {
 // ---------------------------------------------------------------------------
 
 const MUSHROOM_CONTROLS: ControlDef[] = [
+  LOD_STEP_CONTROL,
   {
     kind: 'select', key: 'layout', label: 'Arrangement', default: 'cluster', rebuild: true,
     options: [
@@ -1210,12 +1339,16 @@ const treeAssets: AssetDefinition[] = [
   {
     id: 'tree-pine',
     name: 'Scots Pine',
-    subtitle: 'Pinus sylvestris · plated bark + canopy',
+    subtitle: 'Pinus sylvestris · 3-tier LOD curving trunk & domed cushions',
     category: 'Trees',
-    sourceFile: 'trees.ts · foliage.ts',
+    sourceFile: 'pine.ts',
     defaultSeed: 27,
-    controls: CONIFER_TREE_CONTROLS,
-    build: (ctx) => buildProceduralTree('pine', ctx),
+    defaultPreset: 'front',
+    controls: [
+      LOD_STEP_CONTROL,
+      { kind: 'range', key: 'scale', label: 'Scale', min: 0.6, max: 1.5, step: 0.05, default: 1.0, rebuild: true },
+    ],
+    build: buildPineSpecimen,
   },
   {
     id: 'tree-birch',
@@ -1345,11 +1478,12 @@ const greenAssets: AssetDefinition[] = [
   {
     id: 'green-grass',
     name: 'Woodland Grass',
-    subtitle: 'Deschampsia flexuosa · hair-grass & sedge',
+    subtitle: 'Deschampsia flexuosa · 3-tier LOD hair-grass & sedge',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 21,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'tone', label: 'Autumn Tone', default: '0', rebuild: true,
         options: [
@@ -1361,27 +1495,22 @@ const greenAssets: AssetDefinition[] = [
       },
       { kind: 'range', key: 'count', label: 'Blades', min: 16, max: 96, step: 4, default: 48, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildPreviewFloorKind('GRASS', ctx.share, {
-        seed: ctx.seed,
-        variant: Number(ctx.params.tone ?? 0),
-        count: Number(ctx.params.count ?? 48),
-      });
-      return {
-        root: built.mesh,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.22, 0, -0.22), new THREE.Vector3(0.22, 0.28, 0.22)),
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'GRASS',
+      ctx,
+      { variant: Number(ctx.params.tone ?? 0), count: Number(ctx.params.count ?? 48) },
+      new THREE.Box3(new THREE.Vector3(-0.22, 0, -0.22), new THREE.Vector3(0.22, 0.28, 0.22)),
+    ),
   },
   {
     id: 'green-flowers',
     name: 'Meadow Flowers',
-    subtitle: 'Starflower, wood violet, tormentil & twinflower',
+    subtitle: 'Starflower, wood violet, tormentil & twinflower · 3-tier LOD',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 31,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'variant', label: 'Species', default: '0', rebuild: true,
         options: [
@@ -1394,49 +1523,40 @@ const greenAssets: AssetDefinition[] = [
       },
       { kind: 'range', key: 'count', label: 'Blossoms', min: 4, max: 28, step: 2, default: 14, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildPreviewFloorKind('FLOWER', ctx.share, {
-        seed: ctx.seed,
-        variant: Number(ctx.params.variant ?? 0),
-        count: Number(ctx.params.count ?? 14),
-      });
-      return {
-        root: built.mesh,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.22, 0.24)),
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'FLOWER',
+      ctx,
+      { variant: Number(ctx.params.variant ?? 0), count: Number(ctx.params.count ?? 14) },
+      new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.22, 0.24)),
+    ),
   },
   {
     id: 'green-sorrel',
     name: 'Wood Sorrel',
-    subtitle: 'Oxalis acetosella · translucent heart leaflets',
+    subtitle: 'Oxalis acetosella · 3-tier LOD heart leaflets',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 13,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'count', label: 'Stems', min: 8, max: 52, step: 2, default: 30, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildPreviewFloorKind('SORREL', ctx.share, {
-        seed: ctx.seed,
-        count: Number(ctx.params.count ?? 30),
-      });
-      return {
-        root: built.mesh,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.16, 0.24)),
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'SORREL',
+      ctx,
+      { count: Number(ctx.params.count ?? 30) },
+      new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.16, 0.24)),
+    ),
   },
   {
     id: 'green-cups',
     name: 'Lichen Cups',
-    subtitle: 'Cladonia fimbriata & British soldier',
+    subtitle: 'Cladonia fimbriata & British soldier · 3-tier LOD',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 29,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'variant', label: 'Tip Style', default: '0', rebuild: true,
         options: [
@@ -1447,18 +1567,12 @@ const greenAssets: AssetDefinition[] = [
       },
       { kind: 'range', key: 'count', label: 'Goblets', min: 6, max: 32, step: 2, default: 18, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildPreviewFloorKind('CUP', ctx.share, {
-        seed: ctx.seed,
-        variant: Number(ctx.params.variant ?? 0),
-        count: Number(ctx.params.count ?? 18),
-      });
-      return {
-        root: built.mesh,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.12, 0, -0.12), new THREE.Vector3(0.12, 0.075, 0.12)),
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'CUP',
+      ctx,
+      { variant: Number(ctx.params.variant ?? 0), count: Number(ctx.params.count ?? 18) },
+      new THREE.Box3(new THREE.Vector3(-0.12, 0, -0.12), new THREE.Vector3(0.12, 0.075, 0.12)),
+    ),
   },
   {
     id: 'green-cushion',
@@ -1471,51 +1585,30 @@ const greenAssets: AssetDefinition[] = [
       LOD_STEP_CONTROL,
       { kind: 'range', key: 'count', label: 'Cushions', min: 1, max: 6, step: 1, default: 3, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildLumpLodGroup('CUSHION', ctx.share, {
-        seed: ctx.seed,
-        count: Number(ctx.params.count ?? 3),
-      });
-      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
-      const syncLod = () => {
-        built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
-      };
-      syncLod();
-      return {
-        root: built.root,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.14, 0.24)),
-        onParamChange(p) {
-          lodStep = Math.round(Number(p.lodStep ?? 0));
-          syncLod();
-        },
-        update() {
-          if (lodStep === 0) syncLod();
-        },
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'CUSHION',
+      ctx,
+      { count: Number(ctx.params.count ?? 3) },
+      new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.14, 0.24)),
+    ),
   },
   {
     id: 'green-leaves',
     name: 'Fallen Autumn Leaves',
-    subtitle: 'Curled birch leaves · yellow, amber & umber',
+    subtitle: 'Curled birch leaves · 3-tier LOD yellow, amber & umber',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 16,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'count', label: 'Leaves', min: 4, max: 40, step: 2, default: 18, rebuild: true },
     ],
-    build(ctx) {
-      const built = buildPreviewFloorKind('LEAF', ctx.share, {
-        seed: ctx.seed,
-        count: Number(ctx.params.count ?? 18),
-      });
-      return {
-        root: built.mesh,
-        bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.09, 0.24)),
-        dispose: built.dispose,
-      };
-    },
+    build: (ctx) => buildFloorLodSpecimen(
+      'LEAF',
+      ctx,
+      { count: Number(ctx.params.count ?? 18) },
+      new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.09, 0.24)),
+    ),
   },
   {
     id: 'green-litter',
@@ -1598,25 +1691,13 @@ const rockAssets: AssetDefinition[] = [
     ],
     build(ctx) {
       const n = Number(ctx.params.count ?? 1);
-      const built = buildLumpLodGroup('STONE', ctx.share, { seed: ctx.seed, count: n });
-      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
-      const syncLod = () => {
-        built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
-      };
-      syncLod();
       const r = n > 1 ? 0.28 : 0.16;
-      return {
-        root: built.root,
-        bounds: new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.16, r)),
-        onParamChange(p) {
-          lodStep = Math.round(Number(p.lodStep ?? 0));
-          syncLod();
-        },
-        update() {
-          if (lodStep === 0) syncLod();
-        },
-        dispose: built.dispose,
-      };
+      return buildFloorLodSpecimen(
+        'STONE',
+        ctx,
+        { count: n },
+        new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.16, r)),
+      );
     },
   },
 ];
@@ -1649,11 +1730,12 @@ const animalAssets: AssetDefinition[] = [
   {
     id: 'animal-ant',
     name: 'Wood Ant',
-    subtitle: 'Camponotus herculeanus · 9 mm glossy chitin',
+    subtitle: 'Camponotus herculeanus · 3-tier LOD glossy chitin',
     category: 'Animals',
     sourceFile: 'ants.ts',
     defaultSeed: 1,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'formation', label: 'Formation', default: 'single', rebuild: true,
         options: [

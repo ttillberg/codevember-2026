@@ -10,13 +10,13 @@ import { buildDew } from './dew';
 import type { ChunkJob, ChunkResult } from './chunk.worker';
 import {
   SPECIES, CHUNK, TREE_CELL, PUDDLE_CELL, ss,
-  clearing, trunkInCell, land, rawBaseHeight, puddleNorm, puddleInCell, puddleAt, baseHeight, groundHeight, mossAt,
+  clearing, hummockZone, trunkInCell, land, rawBaseHeight, puddleNorm, puddleInCell, puddleAt, baseHeight, groundHeight, mossAt,
   type Trunk, type Puddle,
 } from './terrain';
 
 export {
   SPECIES, CHUNK, TREE_CELL, PUDDLE_CELL,
-  clearing, trunkInCell, land, rawBaseHeight, puddleNorm, puddleInCell, puddleAt, baseHeight, groundHeight, mossAt,
+  clearing, hummockZone, trunkInCell, land, rawBaseHeight, puddleNorm, puddleInCell, puddleAt, baseHeight, groundHeight, mossAt,
   type Trunk, type Puddle,
 };
 
@@ -80,7 +80,13 @@ function chunkGeometry(cx: number, cz: number, step: number) {
     // cavity darkens the soaked humus bed and the damp moss rim around puddles for free.
     const pd = puddleAt(x, z);
     const wet = pd ? 1 - ss(pd.u, 0.96, 1.24) : 0;
-    fields[i * 4] = deadAt(x, y, z); fields[i * 4 + 1] = pillowAt(x, y, z); fields[i * 4 + 2] = 1; fields[i * 4 + 3] = wet * 0.65;
+    const hz = hummockZone(x, z);
+    const hollowAO = hz > 0.001 ? (1 - ss(y - land(x, z), -0.06, 0.16)) * hz * 0.46 : 0;
+    const pil = pillowAt(x, y, z);
+    fields[i * 4] = deadAt(x, y, z) * (1 - 0.62 * hz);
+    fields[i * 4 + 1] = pil + (1 - pil) * 0.45 * hz;
+    fields[i * 4 + 2] = 1;
+    fields[i * 4 + 3] = Math.min(1, wet * 0.65 + hollowAO);
     const m = mossAt(x, y, z);
     moss[i] = m;
     // species, from fields: glittering wood-moss is the carpet; pincushion domes in their own patches,
@@ -88,10 +94,10 @@ function chunkGeometry(cx: number, cz: number, step: number) {
     const oct = step >= 0.024 ? 2 : 3;
     const f = (s: number, kk: number) => fbm3(x * kk, y * kk, z * kk, oct, s);
     w[0] = 1.0;
-    w[1] = 1.4 * ss(f(31, 1.4), 0.05, 0.3);
+    w[1] = (1.4 + 0.55 * hz) * ss(f(31, 1.4), 0.05 - 0.06 * hz, 0.3);
     w[2] = 0; // reindeer lichen: on stones and dry logs, not in a damp carpet
     w[3] = 0; // pincushion: only on boulder crowns; in big ground patches its bare shells read as flat facets
-    w[4] = 0.6 * ss(f(34, 2.0), 0.15, 0.35);
+    w[4] = 0.6 * (1 - 0.45 * hz) * ss(f(34, 2.0), 0.15, 0.35);
     let sum = 0;
     for (let c = 0; c < SPECIES; c++) { w[c] = w[c] ** 3; sum += w[c]; }
     for (let c = 0; c < SPECIES; c++) species[i * SPECIES + c] = w[c] / sum;

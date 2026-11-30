@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32, noise3 } from './noise';
 import { mossLighting } from './shaders';
-import { groundHeight, mossAt, trunkInCell, puddleAt, clearing, TREE_CELL } from './world';
+import { groundHeight, mossAt, trunkInCell, puddleAt, clearing, hummockZone, TREE_CELL } from './world';
 import { COARSE } from './perf';
 
 const coarse = COARSE;
@@ -56,8 +56,9 @@ function birchNear(x: number, z: number) {
 const mossTop = (x: number, z: number) => { const g = groundHeight(x, z); return g + 0.032 * mossAt(x, g, z); };
 
 /** A leaf card: across -0.5..0.5 (x), along 0..1 (z), flat; the vertex shader curls it. */
-function leafGeometry() {
-  const g = new THREE.PlaneGeometry(1, 1, 4, 6);
+function leafGeometry(lod: 0 | 1 | 2 = 0) {
+  const segs: readonly [number, number] = lod === 0 ? [4, 6] : lod === 1 ? [2, 3] : [2, 1];
+  const g = new THREE.PlaneGeometry(1, 1, segs[0], segs[1]);
   g.rotateX(-Math.PI / 2);
   g.translate(0, 0, 0.5);
   return g;
@@ -68,9 +69,10 @@ function leafGeometry() {
  * vertex shader stretches it to the plant's height) and three leaflets out at a third of a turn each, a little
  * folded along the midrib and drooping at the tips. uv: (across -0.5..0.5, along 0..1); part 0 stem, 1 leaflet.
  */
-function sorrelGeometry() {
+function sorrelGeometry(lod: 0 | 1 | 2 = 0) {
   const pos: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
-  for (let s = 0; s < 2; s++) {
+  const stemCards = lod === 2 ? 1 : 2;
+  for (let s = 0; s < stemCards; s++) {
     const a = s * Math.PI / 2, cx = Math.cos(a) * 0.04, cz = Math.sin(a) * 0.04;
     const b = pos.length / 3;
     pos.push(-cx, -1, -cz, cx, -1, cz, -cx, 0, -cz, cx, 0, cz);
@@ -78,7 +80,7 @@ function sorrelGeometry() {
     part.push(0, 0, 0, 0);
     idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
   }
-  const NA = 3, NL = 4;
+  const NA = 3, NL = lod === 0 ? 4 : lod === 1 ? 2 : 1;
   for (let k = 0; k < 3; k++) {
     const a = k * Math.PI * 2 / 3;
     const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
@@ -108,8 +110,9 @@ function sorrelGeometry() {
 }
 
 /** A slender grass blade, 1 unit tall along +y, slight V-fold across x (-0.5..0.5); vertex shader arches and sways it. */
-function grassGeometry() {
-  const NA = 3, NL = 5;
+function grassGeometry(lod: 0 | 1 | 2 = 0) {
+  const NA = lod === 0 ? 3 : 2;
+  const NL = lod === 0 ? 5 : lod === 1 ? 3 : 2;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
   for (let j = 0; j <= NL; j++) {
     const t = j / NL;
@@ -136,9 +139,10 @@ function grassGeometry() {
  * A small woodland wildflower: thin crossed stem down to -1 (stretched by iData.x like sorrel, part = 0)
  * and a softly cupped blossom disc at the origin (part = 1, uv -0.5..0.5; petals cut in the fragment shader).
  */
-function flowerGeometry() {
+function flowerGeometry(lod: 0 | 1 | 2 = 0) {
   const pos: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
-  for (let s = 0; s < 2; s++) {
+  const stemCards = lod === 2 ? 1 : 2;
+  for (let s = 0; s < stemCards; s++) {
     const a = s * Math.PI / 2, cx = Math.cos(a) * 0.032, cz = Math.sin(a) * 0.032;
     const b = pos.length / 3;
     pos.push(-cx, -1, -cz, cx, -1, cz, -cx, 0, -cz, cx, 0, cz);
@@ -146,13 +150,13 @@ function flowerGeometry() {
     part.push(0, 0, 0, 0);
     idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
   }
-  const N = 4;
+  const N = lod === 0 ? 4 : lod === 1 ? 2 : 1;
   const b = pos.length / 3;
   // nod the blossom head gently forward (~34°) on its upright stem so petals face a low worm's eye
   const nod = 0.6, cn = Math.cos(nod), sn = Math.sin(nod);
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
     const x = i / N - 0.5, z = j / N - 0.5;
-    const y0 = (x * x + z * z) * 0.68 - 0.03;
+    const y0 = lod === 2 ? 0.05 : (x * x + z * z) * 0.68 - 0.03;
     pos.push(x, y0 * cn - z * sn, y0 * sn + z * cn);
     uv.push(x, z);
     part.push(1);
@@ -171,11 +175,16 @@ function flowerGeometry() {
 }
 
 /** A pixie cup, one unit tall: a thin stalk flaring into a goblet, open (the inside drawn too). uv.y: up 0..1. */
-function cupGeometry() {
+function cupGeometry(lod: 0 | 1 | 2 = 0) {
   const pts: THREE.Vector2[] = [];
-  const prof: [number, number][] = [[0.07, 0], [0.065, 0.3], [0.08, 0.5], [0.16, 0.7], [0.3, 0.88], [0.36, 0.97], [0.34, 1.0], [0.28, 0.96], [0.12, 0.86]];
+  const prof: [number, number][] = lod === 0
+    ? [[0.07, 0], [0.065, 0.3], [0.08, 0.5], [0.16, 0.7], [0.3, 0.88], [0.36, 0.97], [0.34, 1.0], [0.28, 0.96], [0.12, 0.86]]
+    : lod === 1
+      ? [[0.07, 0], [0.075, 0.48], [0.18, 0.72], [0.35, 0.96], [0.34, 1.0], [0.14, 0.86]]
+      : [[0.07, 0], [0.08, 0.52], [0.35, 0.98], [0.14, 0.86]];
+  const radial = lod === 0 ? 12 : lod === 1 ? 8 : 5;
   for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y));
-  const g = new THREE.LatheGeometry(pts, 10);
+  const g = new THREE.LatheGeometry(pts, radial);
   return g;
 }
 
@@ -205,12 +214,13 @@ export function buildPreviewFloorKind(
 ) {
   const r = mulberry32(opts.seed ?? 19);
   const variant = opts.variant ?? 0;
-  const lumpDetail = ([12, 6, 3] as const)[THREE.MathUtils.clamp(opts.lod ?? 0, 0, 2)];
-  const geo = kind === 'LEAF' ? leafGeometry()
-    : kind === 'SORREL' ? sorrelGeometry()
-    : kind === 'GRASS' ? grassGeometry()
-    : kind === 'FLOWER' ? flowerGeometry()
-    : kind === 'CUP' ? cupGeometry()
+  const lod = THREE.MathUtils.clamp(opts.lod ?? 0, 0, 2) as 0 | 1 | 2;
+  const lumpDetail = ([12, 6, 3] as const)[lod];
+  const geo = kind === 'LEAF' ? leafGeometry(lod)
+    : kind === 'SORREL' ? sorrelGeometry(lod)
+    : kind === 'GRASS' ? grassGeometry(lod)
+    : kind === 'FLOWER' ? flowerGeometry(lod)
+    : kind === 'CUP' ? cupGeometry(lod)
     : kind === 'CUSHION' ? lumpGeometry(41, 0.22, true, lumpDetail)
     : lumpGeometry(43, 0.18, true, lumpDetail);
   const mats: number[] = [];
@@ -343,10 +353,13 @@ export class Floor {
   changed = false;
 
   constructor(setup: (m: THREE.ShaderMaterial) => void) {
+    const lods = [0, 1, 2] as const;
     const geos: Record<Kind, THREE.BufferGeometry[]> = {
-      LEAF: [leafGeometry()], SORREL: [sorrelGeometry()],
-      GRASS: [grassGeometry()], FLOWER: [flowerGeometry()],
-      CUP: [cupGeometry()],
+      LEAF: lods.map((l) => leafGeometry(l)),
+      SORREL: lods.map((l) => sorrelGeometry(l)),
+      GRASS: lods.map((l) => grassGeometry(l)),
+      FLOWER: lods.map((l) => flowerGeometry(l)),
+      CUP: lods.map((l) => cupGeometry(l)),
       CUSHION: LUMP_DETAIL.map((d) => lumpGeometry(41, 0.22, true, d)),
       STONE: LUMP_DETAIL.map((d) => lumpGeometry(43, 0.18, true, d)),
     };
@@ -394,6 +407,7 @@ export class Floor {
     const put = (kind: Kind, d: number[]) => { out[kind].m.push(...mat.compose(p, q, s).elements); out[kind].d.push(...d); };
     const cx = (ix + 0.5) * CELL, cz = (iz + 0.5) * CELL;
     const open = clearing(cx, cz);
+    const hz = hummockZone(cx, cz);
     // leaves: a few anywhere, many under a birch; some wedged on edge in the moss, where they show.
     // On a puddle, a fallen leaf floats flat on the surface or lies dark on the bed.
     const nl = Math.floor(2 + r() * 3 + 26 * birchNear(cx, cz) * (0.6 + 0.4 * r()));
@@ -432,14 +446,14 @@ export class Floor {
       if (kept > 0) cellSpots.push({ id: `sorrel:${ix},${iz}`, x: gx, y: mossTop(gx, gz) + 0.09, z: gz, name: 'Wood sorrel', latin: 'Oxalis acetosella', r: 0.14 });
     }
     // woodland grass: loose tufts of slender, wispy hair-grass & fine sedge rising above the moss (10–28 cm)
-    const tufts = r() < 0.58 + 0.22 * open ? 1 + (r() < 0.5 ? 1 : 0) : 0;
+    const tufts = r() < 0.58 + 0.22 * open + 0.24 * hz ? 1 + (r() < 0.5 + 0.25 * hz ? 1 : 0) : 0;
     for (let tf = 0; tf < tufts; tf++) {
       const gx = (ix + 0.15 + 0.7 * r()) * CELL, gz = (iz + 0.15 + 0.7 * r()) * CELL;
       const gPd = puddleAt(gx, gz);
       if (gPd && gPd.u < 1.03) continue;
-      // taller, lusher tufts near damp puddle rims and bright clearings
-      const lush = gPd && gPd.u < 1.38 ? 1.25 : 1 + 0.18 * open;
-      const tone = r(); // shared tint per tuft: deep woodland olive .. straw gold .. autumn russet
+      // taller, lusher tufts near damp puddle rims, bright clearings, and mossy hummock groves
+      const lush = gPd && gPd.u < 1.38 ? 1.25 : 1 + 0.18 * open + 0.14 * hz;
+      const tone = r() * (1 - 0.42 * hz); // fresher green-chartreuse hair-grass on mossy hummocks
       const n = 14 + Math.floor(r() * 14);
       for (let i = 0; i < n; i++) {
         const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.15;

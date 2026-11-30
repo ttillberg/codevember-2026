@@ -28,6 +28,7 @@ import { reference } from './reference';
 import { lookboard } from './lookboard';
 import { vegboard } from './vegboard';
 import { Oaks } from './oak';
+import { Pines } from './pine';
 import { Fungarium, type Species } from './fungarium';
 import { Pouch } from './pouch';
 import { Sound } from './sound';
@@ -283,6 +284,9 @@ scene.add(foliage.root);
 // old oaks in the clearings (a Blender model, loaded on its own)
 const oaks = new Oaks(share);
 scene.add(oaks.root);
+// sculptural curving Nordic Scots Pines (unified procedural trunk + dark twigs + domed cushions)
+const pines = new Pines(share);
+scene.add(pines.root);
 shellMat.uniforms.uCanopyMap.value = foliage.canopyMap;
 shellMat.uniforms.uCanopyBox.value = foliage.canopyBox;
 // wood ants on trails from a nest in the moss up the trunks
@@ -1150,6 +1154,7 @@ while (world.update(me.x, me.z, 0, -1, 64) > 0);
 for (let i = 0; i < 200 && props.update(me.x, me.z); i++);
 for (let i = 0; i < 200 && ferns.update(me.x, me.z); i++);
 trees.update(me.x, me.z);
+pines.update(trees.trunks, me.x, me.z);
 for (let i = 0; i < 300 && floorBits.update(me.x, me.z); i++);
 puddles.update(me.x, me.z);
 for (let i = 0; i < 40 && boulders.update(me.x, me.z); i++);
@@ -1164,7 +1169,7 @@ const sunScreen = new THREE.Vector3();
 const camDir = new THREE.Vector3();
 let focus = 1;
 // dev: tuning handles in the console
-if (import.meta.env.DEV) Object.assign(window, { renderShadow, foliage, oaks, boulders, floorBits, puddles, squirrels, sound, forest, trees, ants, ferns, props, fungi, fungarium, spores, throwAt, shellMat, lensMat, atmosMat, camera, aoPass, lens, atmos, beautyRT, scene, renderer, composer, world, me, look });
+if (import.meta.env.DEV) Object.assign(window, { renderShadow, foliage, oaks, pines, boulders, floorBits, puddles, squirrels, sound, forest, trees, ants, ferns, props, fungi, fungarium, spores, throwAt, shellMat, lensMat, atmosMat, camera, aoPass, lens, atmos, beautyRT, scene, renderer, composer, world, me, look });
 // loading (as day 12's ink drawing): the splash, a card in the middle, over the forest drawn as a golden wire mesh
 // (everything in its plain geometry, the moss's shells one sheet). Once the models are in and the picture's
 // shaders compiled, and the card has been up two seconds and a half, the card goes and the picture fades in over
@@ -1213,8 +1218,9 @@ function drawWire() {
 if (params.has('debug')) lookboard({ lens: lensMat, atmos: atmosMat, focus: focusHold, sun: { deg: THREE.MathUtils.radToDeg(SUN_UP), set: setSunHeight }, canopy: { canvas: foliage.canopyCanvas, box: foliage.canopyBox, camera, light: lightDir } });
 // the vegetation panel: each kind taken away to see what it does
 if (params.has('debug')) vegboard([
-  { name: 'pine, spruce trunks', objects: trees.levels },
-  { name: 'pine, spruce boughs', objects: [foliage.boughs, foliage.model] },
+  { name: 'spruce trunks', objects: trees.levels },
+  { name: 'spruce boughs', objects: [foliage.boughs, foliage.model] },
+  { name: 'scots pines', objects: [pines.root] },
   { name: 'birch trunks', objects: trees.birches },
   { name: 'birch leaves', objects: [foliage.leaves] },
   { name: 'oaks', objects: [oaks.root] },
@@ -1392,6 +1398,7 @@ renderer.setAnimationLoop(() => {
     tfn = performance.now() - tf0;
   }
   trees.update(me.x, me.z);
+pines.update(trees.trunks, me.x, me.z);
   oaks.update(me.x, me.z);
   foliage.update(trees.trunks, camera.position);
   let tfl = 0;

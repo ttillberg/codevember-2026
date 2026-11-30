@@ -6,9 +6,10 @@ import * as THREE from 'three';
 import { mulberry32 } from './noise';
 import { mossLighting } from './shaders';
 import { buildDew } from './dew';
-import { loadModel, instancedModel, modelWeights, modelVertexShader, MODELS, MODEL_KINDS, isModelKind, type ModelKind } from './models';
+import { loadModelLods, instancedModel, modelWeights, modelVertexShader, MODELS, MODEL_KINDS, isModelKind, type ModelKind } from './models';
 
 export type FungusKind = 'funnel' | 'finger' | 'chanterelle' | 'puffball' | 'agaric' | 'porcini' | 'slippery' | 'morel' | 'waxcap';
+export type FungiLod = -1 | 0 | 1 | 2;
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -22,15 +23,17 @@ interface Buf { pos: number[]; part: number[]; uvf: number[]; tint: number[]; id
 const newBuf = (): Buf => ({ pos: [], part: [], uvf: [], tint: [], idx: [], drops: [] });
 /** A bead of water that comes out while it grows (after `at`, 0..1 of its growth) and stays. */
 function bead(b: Buf, x: number, y: number, z: number, r: number, g: number, at: number) {
+  if (CUR_LOD !== 0) return;
   const k = THREE.MathUtils.smoothstep(g, at, at + 0.15) * (1 - THREE.MathUtils.smoothstep(ROT, 0, 0.3)); // dry up first
   if (k > 0.02) b.drops.push(x, y, z, r * (0.4 + 0.6 * k));
 }
 const frac = (x: number) => x - Math.floor(x);
 
-// Withering: how far the cluster being built has gone (0 fresh .. 1 gone), set by Fungi.rebuild around a build.
-// The build functions read it: colours go dark brown, caps droop and roll in, stems keel over, fingers sag,
-// puffballs go slack, and it all sinks into the moss.
+// Withering & LOD: set by Fungi.rebuild around a build.
+// The build functions read ROT and CUR_LOD (0 close, 1 mid, 2 far).
 let ROT = 0;
+let CUR_LOD: 0 | 1 | 2 = 0;
+const FUNGI_LOD = [2.2, 5.2] as const; // full close detail < 2.2 m, mid < 5.2 m, far beyond
 const WITHER = 16; // seconds from the first browning to gone
 function rotTint(t: number[]) {
   const k = Math.pow(ROT, 0.7) * 0.85;
@@ -49,7 +52,7 @@ interface Finger {
   tint: [number, number, number];
 }
 
-const FR = 8; // around a finger
+const fingerRadial = () => (CUR_LOD === 0 ? 8 : CUR_LOD === 1 ? 5 : 4); // around a finger
 
 /** Points along a finger at growth g: a path that leans, curls and wanders, its tip circling while it grows. */
 function fingerPath(f: Finger, g: number, time: number, from: THREE.Vector3, dir0: { az: number; el: number }, len: number, segs: number) {
@@ -90,12 +93,14 @@ function tube(b: Buf, pts: THREE.Vector3[], rad: (s: number) => number, cap: boo
     const s = i / (n - 1);
     rings.push({ c: pts[i], n: N.clone(), b: B.clone(), r: rad(s), s });
   }
+  const FR = fingerRadial();
+  const capRings = CUR_LOD === 0 ? 3 : CUR_LOD === 1 ? 2 : 1;
   if (cap) {
-    // a blunt, rounded end: three more rings closing in, the last a point
+    // a blunt, rounded end: closing rings, the last a point
     const last = rings[n - 1];
     T.subVectors(pts[n - 1], pts[n - 2]).normalize();
-    for (let k = 1; k <= 3; k++) {
-      const a = (k / 3) * Math.PI * 0.5;
+    for (let k = 1; k <= capRings; k++) {
+      const a = (k / capRings) * Math.PI * 0.5;
       rings.push({ c: tmp.copy(last.c).addScaledVector(T, Math.sin(a) * last.r).clone(), n: last.n, b: last.b, r: Math.cos(a) * last.r + 1e-5, s: 1 });
     }
   }
@@ -142,22 +147,24 @@ function buildFingerCluster(b: Buf, fingers: Finger[], age: number, time: number
       const q = pts[pts.length - 4], a = f.phase * 5.1;
       bead(b, q.x + Math.cos(a) * r * 1.3, q.y, q.z + Math.sin(a) * r * 1.3, r * 0.9, g, 0.35 + 0.3 * frac(f.phase * 2.3));
     };
+    const forkSegs = CUR_LOD === 0 ? 8 : CUR_LOD === 1 ? 5 : 3;
+    const singleSegs = CUR_LOD === 0 ? 14 : CUR_LOD === 1 ? 8 : 4;
     if (f.fork > 0 && gl > f.fork) {
       // split: the trunk up to the fork, then two arms going on from there, thinner, apart
       const trunkLen = f.L * f.fork;
-      const trunk = fingerPath(f, 1, time, f.base, { az: f.az, el: el0 }, trunkLen, 8);
+      const trunk = fingerPath(f, 1, time, f.base, { az: f.az, el: el0 }, trunkLen, forkSegs);
       tube(b, trunk, rad(trunkLen), false, f.tint, 0, f.fork, 0);
       const armG = (gl - f.fork) / (1 - f.fork);
       const armLen = Math.max(0.002, f.L * (1 - f.fork) * armG);
       const tip = trunk[trunk.length - 1];
       for (const side of [-1, 1]) {
         const arm: Finger = { ...f, r: f.r * 0.72, phase: f.phase + side * 2.1 };
-        const pts = fingerPath(arm, g, time, tip, { az: f.az + side * 0.55, el: el0 - f.bend * f.fork * f.fork - 0.15 }, armLen, 8);
+        const pts = fingerPath(arm, g, time, tip, { az: f.az + side * 0.55, el: el0 - f.bend * f.fork * f.fork - 0.15 }, armLen, forkSegs);
         tube(b, pts, (s) => arm.r * (1 - 0.5 * f.fork) * (1 - 0.45 * s * armG) * (1 + 0.35 * (1 - g) * THREE.MathUtils.smoothstep(s, 0.7, 1)), true, f.tint, f.fork, f.fork + (1 - f.fork) * armG, 1 - g);
         if (side > 0) drop(pts, arm.r * 0.6);
       }
     } else {
-      const pts = fingerPath(f, g, time, f.base, { az: f.az, el: el0 }, len, 14);
+      const pts = fingerPath(f, g, time, f.base, { az: f.az, el: el0 }, len, singleSegs);
       tube(b, pts, rad(len), true, f.tint, 0, gl, 1 - g);
       drop(pts, f.r * 0.6);
     }
@@ -177,7 +184,7 @@ interface Funnel {
   underTint: [number, number, number]; // the ridges under the cap
   solid: boolean; // a chanterelle: solid stem, fleshy cap with a shallow dip, no hollow
 }
-const FS = 40; // around a funnel
+const funnelRadial = () => (CUR_LOD === 0 ? 40 : CUR_LOD === 1 ? 18 : 9); // around a funnel
 
 /** Where a funnel's centre is at height y, for a stem of height H: its lean and its sinuous sway. */
 function funnelAxis(f: Funnel, y: number, H: number) {
@@ -252,15 +259,18 @@ function funnelProfile(f: Funnel, g: number, rot = 0) {
   const P: number[][] = [];
   // a chanterelle's ridges run a long way down the stem
   const top = H - (f.solid ? 0.5 : 0.2) * H * open;
+  const stemN = CUR_LOD === 0 ? 10 : CUR_LOD === 1 ? 6 : 3;
+  const underN = CUR_LOD === 0 ? 8 : CUR_LOD === 1 ? 5 : 3;
+  const topN = CUR_LOD === 0 ? 9 : CUR_LOD === 1 ? 5 : 3;
   // stem, from just inside the moss; a chanterelle's tapers down to its foot
-  for (let i = 0; i <= 10; i++) {
-    const u = i / 10;
+  for (let i = 0; i <= stemN; i++) {
+    const u = i / stemN;
     const r = f.solid ? rs * (0.62 + 0.38 * Math.pow(u, 0.8)) : rs * (1.15 - 0.2 * u);
     P.push([r, -0.006 + (top + 0.006) * u, 0, u * 0.6]);
   }
   // the flare's underside, with its false gills, out to the rim
-  for (let i = 1; i <= 8; i++) {
-    const t = i / 8;
+  for (let i = 1; i <= underN; i++) {
+    const t = i / underN;
     P.push([rs + (R - rs) * Math.pow(t, 1.4), top + (H - top + rimLift) * Math.pow(t, 0.7) - curl * R * 0.5 * t * t, 1, 0.6 + 0.2 * t]);
   }
   // over the rim: rolled in when young; a chanterelle's is thick and fleshy
@@ -269,15 +279,15 @@ function funnelProfile(f: Funnel, g: number, rot = 0) {
   P.push([R + th * 0.3, rimY + th, 2, 0.8]);
   if (f.solid) {
     // the top of a chanterelle's cap: from the rim in and gently down to a shallow dip in the middle
-    for (let i = 1; i <= 9; i++) {
-      const t = i / 9;
+    for (let i = 1; i <= topN; i++) {
+      const t = i / topN;
       P.push([R * (1 - t), rimY + th - (rimY + th - (H + th - D)) * Math.pow(t, 0.6) + dome * Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t))), 2, 0.8 + 0.08 * t]);
     }
     return { P, H, R, open };
   }
   // the inside of the funnel, down into the hollow stem
-  for (let i = 0; i <= 8; i++) {
-    const t = i / 8;
+  for (let i = 0; i <= underN; i++) {
+    const t = i / underN;
     // shut, this is the domed top of the button; the dome sinks as it opens into a funnel
     const r = R - (R - rs * 0.45 * open) * Math.pow(t, 0.8);
     P.push([r, rimY + th - (rimY + th - (H - D)) * Math.pow(t, 1.3) + dome * Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t))), 2, 0.8 + 0.2 * t]);
@@ -290,6 +300,7 @@ function funnelProfile(f: Funnel, g: number, rot = 0) {
 function buildFunnel(b: Buf, f: Funnel, age: number, time: number) {
   const g = clamp01((age - f.delay) / f.dur);
   if (g <= 0) return;
+  const FS = funnelRadial();
   const gg = clamp01(g + 0.02 * Math.sin(g * 15 + f.phase));
   const { P, H, R, open } = funnelProfile(f, gg, ROT);
   // withering, it keels over its own way and sinks
@@ -349,12 +360,13 @@ interface Puff {
   age: number; // how ripe, 0 white and firm .. 1 brown with an open pore
   squash: number; // 1 just pressed, puffing, easing back to 0
 }
-const PS = 36; // around a puffball
+const puffRadial = () => (CUR_LOD === 0 ? 36 : CUR_LOD === 1 ? 16 : 8); // around a puffball
 
 /** A pear: a short stem widening into a round head, from a small white button. Part 4. */
 function buildPuffball(b: Buf, p: Puff, age: number) {
   const g = clamp01((age - p.delay) / p.dur);
   if (g <= 0) return;
+  const PS = puffRadial();
   // a white knob pushes up out of the moss, swells into a ball, and last the foot lifts it on a short stem
   const gg = clamp01(g + 0.02 * Math.sin(g * 13 + p.phase));
   const pin = ease(clamp01(gg / 0.2)), swell = ease(clamp01((gg - 0.1) / 0.6)), lift = ease(clamp01((gg - 0.45) / 0.55));
@@ -366,7 +378,7 @@ function buildPuffball(b: Buf, p: Puff, age: number) {
   const sink = (1 - pin) * R * 1.6 + (1 - lift) * R * 0.7 + ROT * ROT * R * 0.8; // under the moss, the foot too until it lifts
   // a round head on a stout foot that narrows down into the moss, with a little point on top
   const prof: number[][] = [];
-  const N = 26;
+  const N = CUR_LOD === 0 ? 26 : CUR_LOD === 1 ? 13 : 6;
   const Rv = R * 0.8, hc = H - Rv; // the head's centre, the head a little flattened
   for (let i = 0; i <= N; i++) {
     const t = i / N;
@@ -414,7 +426,7 @@ interface Agaric {
   delay: number; dur: number; phase: number;
   red: [number, number, number];
 }
-const AS = 40; // around a fly agaric
+const capRadial = () => (CUR_LOD === 0 ? 40 : CUR_LOD === 1 ? 18 : 9); // around capped fungi / morels
 
 /** One ring of a lathe at radius r and height y, around the axis (ax, az), into the buffer. */
 function ring(b: Buf, n: number, cx: number, cy: number, cz: number, r: number, part: number, along: number, t: number[]) {
@@ -466,21 +478,26 @@ function buildAgaric(b: Buf, m: Agaric, age: number) {
   const tS = Math.min(1, Math.asin(Math.min(1, rs / Rc)) / th); // where the underside meets the stem
   const stemTop = capY(tS) - thick;
   // stem and bulb, the cap's underside out to the rim, over the rim and across the top to the centre
+  const AS = capRadial();
+  const stemN = CUR_LOD === 0 ? 12 : CUR_LOD === 1 ? 6 : 3;
+  const underN = CUR_LOD === 0 ? 8 : CUR_LOD === 1 ? 4 : 2;
+  const capN = CUR_LOD === 0 ? 12 : CUR_LOD === 1 ? 6 : 3;
+  const skirtN = CUR_LOD === 0 ? 4 : CUR_LOD === 1 ? 2 : 1;
   const P: [number, number, number, number, number[]][] = [];
   const bulbH = rs * 2.2;
-  for (let i = 0; i <= 12; i++) {
-    const u = i / 12, y = -0.006 + (stemTop + 0.006) * u;
+  for (let i = 0; i <= stemN; i++) {
+    const u = i / stemN, y = -0.006 + (stemTop + 0.006) * u;
     const bulb = Math.exp(-Math.max(0, y) / bulbH);
     // the bulb, with ragged rings of the veil round it
     const rag = 1 + 0.07 * bulb * Math.max(0, Math.sin(y / bulbH * 9 + m.phase));
     P.push([rs * (1.0 - 0.08 * u + 0.75 * bulb) * rag, y, 0, u * 0.6, white]);
   }
-  for (let i = 1; i <= 8; i++) {
-    const t = tS + (1 - tS) * (i / 8);
-    P.push([capR(t), capY(t) - thick * (1 - 0.7 * t), 1, 0.6 + 0.2 * (i / 8), gill]);
+  for (let i = 1; i <= underN; i++) {
+    const t = tS + (1 - tS) * (i / underN);
+    P.push([capR(t), capY(t) - thick * (1 - 0.7 * t), 1, 0.6 + 0.2 * (i / underN), gill]);
   }
-  for (let i = 0; i <= 12; i++) {
-    const t = 1 - i / 12;
+  for (let i = 0; i <= capN; i++) {
+    const t = 1 - i / capN;
     P.push([capR(t) + (i === 0 ? thick * 0.15 : 0), capY(t), 5 + 0.9 * veil, t, red]);
   }
   const start = b.pos.length / 3;
@@ -497,14 +514,14 @@ function buildAgaric(b: Buf, m: Agaric, age: number) {
     const hangR = rs * 1.9, hangY = yr - H * 0.1;
     const ex = rimR + (hangR - rimR) * tear, ey = rimY + (hangY - rimY) * tear;
     const s0 = b.pos.length / 3;
-    for (let i = 0; i <= 4; i++) {
-      const u = i / 4;
+    for (let i = 0; i <= skirtN; i++) {
+      const u = i / skirtN;
       const r = rs * 1.02 + (ex - rs * 1.02) * u;
       const y = yr + (ey - yr) * u - Math.sin(u * Math.PI) * H * 0.03 * tear; // it sags
       const [cx, cy, cz] = at(y);
       ring(b, AS, cx, cy, cz, r, 0, 0.62, white);
     }
-    stitch(b, s0, 5, AS);
+    stitch(b, s0, skirtN + 1, AS);
   }
   // a bead or two on the cap
   for (let j = 0; j < 2; j++) {
@@ -577,30 +594,36 @@ function buildCapped(b: Buf, m: Capped, age: number) {
   const tS = Math.min(1, Math.asin(Math.min(1, rs / Rc)) / th);
   const dec = (st.decurrent ?? 0) * H * open; // gills running down the stem: the stem ends that much lower
   const stemTop = capY(tS) - thick - dec;
+  const AS = capRadial();
+  const stemN = CUR_LOD === 0 ? 14 : CUR_LOD === 1 ? 7 : 3;
+  const underN = CUR_LOD === 0 ? 9 : CUR_LOD === 1 ? 5 : 2;
+  const capN = CUR_LOD === 0 ? 14 : CUR_LOD === 1 ? 7 : 4;
+  const ringN = CUR_LOD === 0 ? 3 : CUR_LOD === 1 ? 2 : 1;
   const P: [number, number, number, number, number[]][] = [];
-  for (let i = 0; i <= 14; i++) {
-    const u = i / 14, y = -0.006 + (stemTop + 0.006) * u;
+  for (let i = 0; i <= stemN; i++) {
+    const u = i / stemN, y = -0.006 + (stemTop + 0.006) * u;
     const swell = st.bulb * Math.exp(-Math.pow((u - st.bulbAt) / 0.38, 2)) * (0.6 + 0.4 * (1 - open));
     P.push([rs * (1 + swell) * (1 - 0.1 * u), y, st.stemPart, u * 0.6, stemC]);
   }
   if (st.decurrent) {
     // gills: from down on the stem, flaring out under the cap to just inside the rim
     const y1 = capY(1) - thick * 0.45;
-    for (let i = 1; i <= 9; i++) {
-      const u = i / 9, e = 1 - (1 - u) * (1 - u);
+    for (let i = 1; i <= underN; i++) {
+      const u = i / underN, e = 1 - (1 - u) * (1 - u);
       P.push([rs + (capR(1) * 0.97 - rs) * Math.pow(u, 0.8), stemTop + (y1 - stemTop) * e, st.underPart, 0.6 + 0.2 * u, underC]);
     }
   } else {
     // under the cap: the pore layer, thick and nearly flat, from the stem out to just inside the rim
-    for (let i = 1; i <= 8; i++) {
-      const t = tS + (1 - tS) * (i / 8);
+    const poreN = CUR_LOD === 0 ? 8 : CUR_LOD === 1 ? 4 : 2;
+    for (let i = 1; i <= poreN; i++) {
+      const t = tS + (1 - tS) * (i / poreN);
       const flat = capY(1) - thick * 0.85;
-      P.push([capR(t) * (0.98 - 0.05 * (i / 8)), Math.min(capY(t) - thick, flat + (capY(tS) - thick - flat) * (1 - i / 8)), st.underPart, 0.6 + 0.2 * (i / 8), underC]);
+      P.push([capR(t) * (0.98 - 0.05 * (i / poreN)), Math.min(capY(t) - thick, flat + (capY(tS) - thick - flat) * (1 - i / poreN)), st.underPart, 0.6 + 0.2 * (i / poreN), underC]);
     }
   }
   // over the rim, rounded, and across the top to the middle
-  for (let i = 0; i <= 14; i++) {
-    const t = 1 - i / 14;
+  for (let i = 0; i <= capN; i++) {
+    const t = 1 - i / capN;
     const roll = i === 0 ? thick * 0.25 : i === 1 ? thick * 0.1 : 0;
     P.push([capR(t) + roll, capY(t) - (i === 0 ? thick * 0.45 : 0), st.capPart, t, capC]);
   }
@@ -619,14 +642,14 @@ function buildCapped(b: Buf, m: Capped, age: number) {
     const ex = rimR + (hangR - rimR) * tear, ey = rimY + (hangY - rimY) * tear;
     const ringC = rotTint(st.ring);
     const s0 = b.pos.length / 3;
-    for (let i = 0; i <= 3; i++) {
-      const u = i / 3;
+    for (let i = 0; i <= ringN; i++) {
+      const u = i / ringN;
       const r = rs * 1.03 + (ex - rs * 1.03) * u;
       const y = yr + (ey - yr) * u - Math.sin(u * Math.PI) * H * 0.02 * tear;
       const [cx, cy, cz] = at(y);
       ring(b, AS, cx, cy, cz, r, 0, 0.5, ringC);
     }
-    stitch(b, s0, 4, AS);
+    stitch(b, s0, ringN + 1, AS);
   }
   // a bead or two on the cap
   for (let j = 0; j < 2; j++) {
@@ -669,16 +692,19 @@ function buildMorel(b: Buf, m: Morel, age: number) {
     return [m.base.x + m.lean[0] * yy + fx * keel, m.base.y + y - sink - keel * 0.4 * fall, m.base.z + m.lean[1] * yy + fz * keel];
   };
   const capC = rotTint(m.cap), stemC = rotTint(m.stem);
+  const AS = capRadial();
+  const stemN = CUR_LOD === 0 ? 10 : CUR_LOD === 1 ? 5 : 3;
+  const capN = CUR_LOD === 0 ? 16 : CUR_LOD === 1 ? 8 : 4;
   const P: [number, number, number, number, number[]][] = [];
   // the stem: wider and furrowed at the foot, the groove at the top where the cap sits on it
-  for (let i = 0; i <= 10; i++) {
-    const u = i / 10, y = -0.006 + (stemH + 0.006) * u;
+  for (let i = 0; i <= stemN; i++) {
+    const u = i / stemN, y = -0.006 + (stemH + 0.006) * u;
     P.push([rs * (1 + 0.45 * Math.exp(-u / 0.22)) * (1 - 0.06 * u), y, 0, u * 0.5, stemC]);
   }
   P.push([rs * 0.95, stemH + capH * 0.02, 0, 0.5, stemC]);
   // the cap: from its foot, a hair out over the stem, up the cone to a blunt point
-  for (let i = 0; i <= 16; i++) {
-    const t = i / 16;
+  for (let i = 0; i <= capN; i++) {
+    const t = i / capN;
     const r = R * Math.pow(1 - t, 0.62) * (1 + 0.04 * Math.sin(t * 9 + m.phase)) * (i === 0 ? 0.97 : 1);
     P.push([Math.max(r, 0.0004), stemH + capH * (i === 0 ? 0.0 : t), 8, t, capC]);
   }
@@ -747,7 +773,13 @@ export interface Cluster {
   radius: number; // roughly how far it reaches out, for the autofocus
   wither?: number; // age at which it starts to wither (thrown ones; found ones stay)
   rot: number; // how far it has withered, 0..1
+  lod: 0 | 1 | 2; // current mesh/model LOD tier (0 close, 1 mid, 2 far)
   built?: number; // when it was last rebuilt, on the update's clock
+}
+
+interface ModelSlot {
+  levels: { mesh: THREE.InstancedMesh; data: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; dummy: THREE.Mesh; n: number }[];
+  material: THREE.ShaderMaterial;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -761,35 +793,39 @@ export class Fungi {
   list: Cluster[] = [];
   changed = false;
   readonly material: THREE.ShaderMaterial;
-  // the kinds that are models, once loaded: an instanced mesh each, each fungus its blend of the growth
-  private models = new Map<ModelKind, { mesh: THREE.InstancedMesh; data: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; dummy: THREE.Mesh; n: number }>();
+  lodOverride: FungiLod = -1;
+  // the kinds that are models, once loaded: 3 LOD instanced meshes sharing one material
+  private models = new Map<ModelKind, ModelSlot>();
   private modelsDirty = false;
 
   /** `dew`: the moss's dew material, to draw the beads of water on fresh growth (none without it). */
   constructor(setup: (m: THREE.ShaderMaterial) => void, private dew?: THREE.Material) {
     this.material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
     setup(this.material);
-    for (const k of MODEL_KINDS) loadModel(k).then((geo) => { if (geo) this.useModel(k, geo, setup); });
+    for (const k of MODEL_KINDS) loadModelLods(k).then((geos) => { if (geos) this.useModel(k, geos, setup); });
   }
 
-  private useModel(kind: ModelKind, src: THREE.BufferGeometry, setup: (m: THREE.ShaderMaterial) => void) {
+  private useModel(kind: ModelKind, geos: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry], setup: (m: THREE.ShaderMaterial) => void) {
     const N = 1024;
     const material = new THREE.ShaderMaterial({ vertexShader: modelVertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
     setup(material);
-    const geo = instancedModel(src, N);
-    const mesh = new THREE.InstancedMesh(geo, material, N);
-    mesh.frustumCulled = false;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const dummy = new THREE.Mesh(geo);
-    dummy.morphTargetInfluences = [0, 0, 0, 0, 0, 0];
-    mesh.setMorphAt(0, dummy); // the texture is made for all N here, before the count drops to the ones drawn
-    mesh.count = 0;
-    this.group.add(mesh);
-    this.models.set(kind, {
-      mesh, dummy, n: 0,
-      data: geo.getAttribute('iData') as THREE.InstancedBufferAttribute,
-      tint: geo.getAttribute('iTint') as THREE.InstancedBufferAttribute,
+    const levels = geos.map((src) => {
+      const geo = instancedModel(src, N);
+      const mesh = new THREE.InstancedMesh(geo, material, N);
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const dummy = new THREE.Mesh(geo);
+      dummy.morphTargetInfluences = [0, 0, 0, 0, 0, 0];
+      mesh.setMorphAt(0, dummy); // the texture is made for all N here, before the count drops to the ones drawn
+      mesh.count = 0;
+      this.group.add(mesh);
+      return {
+        mesh, dummy, n: 0,
+        data: geo.getAttribute('iData') as THREE.InstancedBufferAttribute,
+        tint: geo.getAttribute('iTint') as THREE.InstancedBufferAttribute,
+      };
     });
+    this.models.set(kind, { levels, material });
     // the ones already standing: their rings go, the model takes over
     for (const c of this.list) if (c.kind === kind) this.rebuild(c, 0);
     this.modelsDirty = true;
@@ -800,24 +836,26 @@ export class Fungi {
   private modelled(c: Cluster) { return isModelKind(c.kind) && this.models.has(c.kind); }
 
   /**
-   * Every modelled fungus in sight, packed into its kind's instanced mesh: where it stands, how it leans and how
-   * big, its blend of the stages and its colour. Only when one is growing, withering, comes or goes.
+   * Every modelled fungus in sight, packed into its kind's LOD instanced mesh: where it stands, how it leans
+   * and how big, its blend of the stages and its colour. Only when one is growing, withering, changes LOD, comes or goes.
    */
   private packModels() {
     const m4 = PACK.m4, q = PACK.q, qt = PACK.qt, p = PACK.p, sc = PACK.s;
-    for (const slot of this.models.values()) slot.n = 0;
+    for (const slot of this.models.values()) for (const lv of slot.levels) lv.n = 0;
     for (const c of this.list) {
       if (!isModelKind(c.kind) || !c.mesh.visible) continue;
       const slot = this.models.get(c.kind);
       if (!slot) continue;
-      const { mesh, data, tint, dummy } = slot;
+      const lvIdx = this.lodOverride >= 0 ? this.lodOverride : c.lod;
+      const lv = slot.levels[lvIdx];
+      const { mesh, data, tint, dummy } = lv;
       const w = dummy.morphTargetInfluences!;
       const M = MODELS[c.kind];
       const items: (Agaric | Capped)[] = c.kind === 'agaric' ? c.agarics : c.capped;
       for (const m of items) {
         const g0 = clamp01((c.age - m.delay) / m.dur);
-        if (g0 <= 0 || slot.n >= mesh.instanceMatrix.count) continue;
-        const n = slot.n++;
+        if (g0 <= 0 || lv.n >= mesh.instanceMatrix.count) continue;
+        const n = lv.n++;
         // growth comes in pulses
         const g = clamp01(g0 + 0.02 * Math.sin(g0 * 11 + m.phase));
         // its own cap when grown: round, open, or turned up (a third or so each)
@@ -847,12 +885,14 @@ export class Fungi {
         }
       }
     }
-    for (const { mesh, data, tint, n } of this.models.values()) {
-      mesh.count = n;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
-      data.needsUpdate = true;
-      tint.needsUpdate = true;
+    for (const slot of this.models.values()) {
+      for (const { mesh, data, tint, n } of slot.levels) {
+        mesh.count = n;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
+        data.needsUpdate = true;
+        tint.needsUpdate = true;
+      }
     }
   }
 
@@ -1081,7 +1121,8 @@ export class Fungi {
     mesh.position.set(x, y, z);
     mesh.frustumCulled = false;
     this.group.add(mesh);
-    const c: Cluster = { kind, x, y, z, mesh, fingers, funnels, puffs, agarics, capped, morels, age: opts.grown ? end : 0, end, grown: false, key: opts.key, height, radius, rot: 0, wither: opts.wither === undefined ? undefined : end + opts.wither };
+    const initLod: 0 | 1 | 2 = this.lodOverride === -1 ? 0 : this.lodOverride;
+    const c: Cluster = { kind, x, y, z, mesh, fingers, funnels, puffs, agarics, capped, morels, age: opts.grown ? end : 0, end, grown: false, key: opts.key, height, radius, rot: 0, lod: initLod, wither: opts.wither === undefined ? undefined : end + opts.wither };
     this.list.push(c);
     this.rebuild(c, 0);
     if (opts.grown) c.grown = true;
@@ -1102,6 +1143,7 @@ export class Fungi {
   private rebuild(c: Cluster, time: number) {
     const b = newBuf();
     ROT = c.rot;
+    CUR_LOD = this.lodOverride === -1 ? c.lod : this.lodOverride;
     if (this.modelled(c)) this.modelsDirty = true; // nothing to build: the model, packed with the rest
     else if (c.kind === 'finger') buildFingerCluster(b, c.fingers, c.age, time);
     else if (c.kind === 'puffball') for (const p of c.puffs) buildPuffball(b, p, c.age);
@@ -1110,6 +1152,7 @@ export class Fungi {
     else if (c.morels.length) for (const m of c.morels) buildMorel(b, m, c.age);
     else for (const f of c.funnels) buildFunnel(b, f, c.age, time);
     ROT = 0;
+    CUR_LOD = 0;
     const g = new THREE.BufferGeometry();
     if (b.idx.length) {
       g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
@@ -1128,14 +1171,22 @@ export class Fungi {
   }
 
   /**
-   * Every frame: age, grow and wither them. With (px, pz), the ones further than SEE are hidden and not rebuilt
-   * while they grow (they are caught up when they come back into view): hundreds can stand about.
+   * Every frame: age, grow and wither them, and switch LODs by distance. With (px, pz), the ones further than
+   * SEE are hidden and not rebuilt while they grow (they are caught up when they come back into view).
    */
   update(dt: number, time: number, px?: number, pz?: number) {
     for (const c of [...this.list]) {
+      let lodChanged = false;
       if (px !== undefined && pz !== undefined) {
-        const seen = Math.hypot(c.x - px, c.z - pz) < (this.modelled(c) ? SEE_MODEL : SEE) + c.radius;
+        const dist = Math.hypot(c.x - px, c.z - pz);
+        const seen = dist < (this.modelled(c) ? SEE_MODEL : SEE) + c.radius;
         if (seen !== c.mesh.visible) { c.mesh.visible = seen; if (seen) c.built = undefined; if (isModelKind(c.kind)) this.modelsDirty = true; }
+        const wantLod: 0 | 1 | 2 = this.lodOverride === -1 ? (dist < FUNGI_LOD[0] ? 0 : dist < FUNGI_LOD[1] ? 1 : 2) : this.lodOverride;
+        if (wantLod !== c.lod) {
+          c.lod = wantLod;
+          lodChanged = true;
+          if (isModelKind(c.kind)) this.modelsDirty = true;
+        }
       }
       // a pressed puffball springs back
       let squashing = false;
@@ -1152,12 +1203,12 @@ export class Fungi {
         }
         continue;
       }
-      if (c.grown && c.rot <= 0 && !squashing) continue;
+      if (c.grown && c.rot <= 0 && !squashing && !lodChanged) continue;
       // growing and withering are slow: rebuilt a few dozen times a second, not every frame (each build is a
       // lathe and its beads; on a phone, every frame of it stuttered), the last step always
       const done = !c.grown && c.age >= c.end;
       if (!c.mesh.visible && !done) continue; // out of sight: built again when it comes back
-      if (!squashing && !done && c.built !== undefined && time - c.built < BUILD_EVERY) continue;
+      if (!lodChanged && !squashing && !done && c.built !== undefined && time - c.built < BUILD_EVERY) continue;
       this.rebuild(c, time);
       c.built = time;
       if (done) {
@@ -1166,6 +1217,17 @@ export class Fungi {
       }
     }
     if (this.modelsDirty) { this.packModels(); this.modelsDirty = false; }
+  }
+
+  /** Switch a single cluster's LOD live (no-op if unchanged); used by Preview Editor's LOD Step slider. */
+  setClusterLod(c: Cluster, lod: 0 | 1 | 2, time = 0) {
+    if (c.lod === lod) return;
+    c.lod = lod;
+    if (this.modelled(c)) {
+      this.packModels();
+    } else {
+      this.rebuild(c, time);
+    }
   }
 
   /** Set growth (0..1) and withering rot (0..1) directly on a cluster and rebuild immediately (for preview inspection). */
@@ -1183,10 +1245,12 @@ export class Fungi {
     for (const c of [...this.list]) this.remove(c);
     this.material.dispose();
     for (const slot of this.models.values()) {
-      this.group.remove(slot.mesh);
-      slot.mesh.geometry.dispose();
-      (slot.mesh.material as THREE.Material).dispose();
-      slot.mesh.dispose();
+      for (const lv of slot.levels) {
+        this.group.remove(lv.mesh);
+        lv.mesh.geometry.dispose();
+        lv.mesh.dispose();
+      }
+      slot.material.dispose();
     }
     this.models.clear();
   }

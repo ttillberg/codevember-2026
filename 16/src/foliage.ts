@@ -18,7 +18,6 @@ const coarse = COARSE;
 const MAX_BOUGH = coarse ? 5500 : 28000, MAX_MID = coarse ? 900 : 4500;
 const MAX_LEAF = coarse ? 1500 : 6000, MAX_BIRCH_MID = coarse ? 450 : 1800, MAX_BIRCH_NEAR = coarse ? 1 : 280;
 const HEIGHT = 30; // trees.ts
-const CROWN_TOP = 28; // a spruce's boughs go nearly to the top of its trunk (trees.ts HEIGHT, 30): no bare pole above
 
 export type FoliageLod = -1 | 0 | 1 | 2; // -1 auto, 0 close (3D needles), 1 mid (3D branched), 2 far (cards)
 
@@ -743,10 +742,12 @@ export class Foliage {
   private bMidData: THREE.InstancedBufferAttribute;
   private bModelData: THREE.InstancedBufferAttribute;
   private placed: Trunk[] | null = null;
-  // every conifer bough & birch branch placed: matrices + data, sorted into LOD 0 / 1 / 2 as you move
+  // every spruce & birch limb placed: matrices + data, sorted into LOD 0 / 1 / 2 as you move
   private allM: Float32Array;
   private allD: Float32Array;
   private allN = 0;
+  // lightweight canopy-shade discs for procedural Scots Pines rendered in pine.ts: [x, y, z, r]
+  private pineSpots: number[] = [];
   private allLM: Float32Array;
   private allLD: Float32Array;
   private allLN = 0;
@@ -775,7 +776,11 @@ export class Foliage {
   constructor(
     setup: (m: THREE.ShaderMaterial) => void,
     private light: THREE.Vector3,
-    caps?: { bough?: number; mid?: number; leaf?: number; birchMid?: number; birchNear?: number; near?: number; fadeFar?: number },
+    caps?: {
+      bough?: number; mid?: number; near?: number;
+      leaf?: number; birchMid?: number; birchNear?: number;
+      fadeFar?: number;
+    },
   ) {
     this.maxBough = caps?.bough ?? MAX_BOUGH;
     this.maxMid = caps?.mid ?? MAX_MID;
@@ -956,6 +961,16 @@ export class Foliage {
     // On phones draw every 2nd bough at 2x alpha and skip software Canvas2D blur (GPU mipmaps blur it for free)
     const step = coarse ? 2 : 1;
     for (let i = 0; i < this.allN; i += step) spot(this.allM, i * 16, 0.5, 0, 0.4, 0.11 * step);
+    for (let i = 0; i < this.pineSpots.length; i += 4) {
+      const x = this.pineSpots[i], y = this.pineSpots[i + 1], z = this.pineSpots[i + 2], rad = this.pineSpots[i + 3];
+      const yp = 10 + (y - 10) * 0.3;
+      const px = (x - yp * sx - x0) * k, pz = (z - yp * sz - z0) * k, r = Math.max(0.8, rad * k);
+      if (px < -r || pz < -r || px > N + r || pz > N + r) continue;
+      ctx.globalAlpha = 0.24;
+      ctx.beginPath();
+      ctx.arc(px, pz, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     for (let i = 0; i < this.allLN; i += step) spot(this.allLM, i * 16, 0.65, 0.25, 0.48, 0.055 * step); // birch: airy, light lets through
     // soften: a blurred copy over itself (desktop only — software ctx.filter blur stalls iOS Safari)
     ctx.globalAlpha = 1;
@@ -982,6 +997,7 @@ export class Foliage {
     this.placed = trunks;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
     let nb = 0, nl = 0;
+    this.pineSpots.length = 0;
     // nearest trunks first so if MAX_BOUGH or MAX_LEAF ever fills on far trees, near/mid crowns stay complete
     const ordered = trunks.slice().sort((a, b) => Math.hypot(a.x - cam.x, a.z - cam.z) - Math.hypot(b.x - cam.x, b.z - cam.z));
     for (const t of ordered) {
@@ -1079,27 +1095,21 @@ export class Foliage {
           nb++;
         }
       } else if (!t.birch) {
-        // a pine, after the reference: branches from eight to twelve metres up, but few and open, two or three a
-        // whorl a metre or more apart, turned up toward the light; the lowest grey and bare, the needles thicker
-        // toward the top (dense whorls to the ground made it a spruce)
-        const low = 8 + r() * 4;
-        for (let h = low; h < CROWN_TOP && nb < this.maxBough; h += 0.9 + 0.8 * r()) {
-          const n = 2 + Math.floor(r() * 2), a0 = r() * Math.PI * 2;
-          const u = (h - low) / (CROWN_TOP - low);
-          const reach = (0.6 + 2.4 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + u * 0.9)), 0.7)) * (0.8 + 0.4 * r()) * (0.6 + t.r);
-          for (let k = 0; k < n && nb < this.maxBough; k++) {
-            const az = a0 + (k / n) * Math.PI * 2 + (r() - 0.5) * 1.0;
-            const rad = trunkRadius(t, az, h) * 0.9;
-            p.set(t.x + Math.cos(az) * rad, foot + h, t.z + Math.sin(az) * rad);
-            // out along az, tipped up: a pine's branches climb
-            q.setFromEuler(e.set(0, -az, 0.15 + 0.3 * r(), 'YXZ'));
-            const L = reach * (0.75 + 0.5 * r());
-            s.set(L, L, L * (0.8 + 0.3 * r()));
-            m.compose(p, q, s).toArray(this.allM, nb * 16);
-            // negative iData.z flags Scots Pine (no spruce hanging curtains or hanging spruce cones)
-            this.allD.set([0.1 + 0.2 * r(), 0.3 * r(), -(0.01 + 0.99 * r()), Math.max(0, 1 - u * 3) * (0.5 + 0.5 * r())], nb * 4);
-            nb++;
-          }
+        // Tall woodland Scots Pines are rendered by pine.ts; stamp 5 soft dappled canopy spots for the high lacy crown.
+        const sy = THREE.MathUtils.clamp(t.h * 2.02, 0.84, 1.24);
+        const sr = THREE.MathUtils.clamp((t.r / 0.22) * 0.94, 0.78, 1.24);
+        const c = Math.cos(t.turn), sn = Math.sin(t.turn);
+        const lobes: [number, number, number, number][] = [
+          [0.4, 14.8, 0.0, 2.0],
+          [1.9, 13.4, 0.5, 1.8],
+          [-1.5, 13.0, 1.2, 1.7],
+          [1.0, 12.6, -1.6, 1.7],
+          [-0.8, 14.2, -1.3, 1.6],
+        ];
+        for (const [lx, ly, lz, lr] of lobes) {
+          const wx = t.x + (lx * c - lz * sn) * sr;
+          const wz = t.z + (lx * sn + lz * c) * sr;
+          this.pineSpots.push(wx, foot + ly * sy, wz, lr * sr);
         }
       } else {
         // Silver Birch (Betula pendula): graceful open ascending white-to-dark forked limbs sweeping steeply

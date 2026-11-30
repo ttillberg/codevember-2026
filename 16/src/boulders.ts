@@ -9,12 +9,12 @@
 import * as THREE from 'three';
 import { buildRock, deadAt, pillowAt, domeAt, type Surface } from './rock';
 import { fbm3, mulberry32 } from './noise';
-import { groundHeight, dressSurface, shellsForShadow, trunkInCell, puddleAt, clearing, SPECIES, TREE_CELL, type WorldHooks } from './world';
+import { groundHeight, dressSurface, shellsForShadow, trunkInCell, puddleAt, clearing, hummockZone, SPECIES, TREE_CELL, type WorldHooks } from './world';
 import { oakInCell, OAK_CELL } from './oak';
 import { COARSE } from './perf';
 
 const coarse = COARSE;
-const CELL = 7;
+const CELL = 5.5;
 const RANGE = coarse ? 10 : 15;
 const DROP = RANGE + 3;
 const FROND_NEAR = coarse ? 0 : 5.5; // fronds on the ones this near (phones rely on moss shells)
@@ -106,13 +106,14 @@ export class Boulders {
     this.templates = [11, 23, 37, 51].map((s) => buildRock(s, coarse ? 2 : 3, 1));
   }
 
-  /** One boulder in a grid cell, or none: away from the start and from trunks, more of them in the open. */
+  /** One boulder in a grid cell, or none: away from the start and from trunks, richer mossy mounds in hummock groves. */
   private spot(ix: number, iz: number) {
     const r = mulberry32((Math.imul(ix, 0x6b43a9b5) ^ Math.imul(iz, 0x2545f491) ^ 0xb01d) >>> 0);
     const x = (ix + 0.2 + 0.6 * r()) * CELL, z = (iz + 0.2 + 0.6 * r()) * CELL;
-    if (r() > 0.35 + 0.3 * clearing(x, z)) return null;
-    // boulders, not stones: a metre and a half to three across, now and then a big one of four or more
-    const size = 0.55 + 0.6 * r() * r() + (r() < 0.15 ? 0.6 : 0);
+    const hz = hummockZone(x, z);
+    if (r() > 0.24 + 0.24 * clearing(x, z) + 0.56 * hz) return null;
+    // boulders, not stones: broader pillowy moss-draped mounds inside hummock groves
+    const size = 0.58 + 0.58 * r() * r() + (r() < 0.15 + 0.22 * hz ? 0.55 : 0) + 0.18 * hz;
     if (Math.hypot(x, z) < 3 + size) return null;
     const tix = Math.floor(x / TREE_CELL), tiz = Math.floor(z / TREE_CELL);
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -136,10 +137,14 @@ export class Boulders {
     const T = this.templates[Math.floor(r() * this.templates.length)];
     const src = T.geometry;
     const n = src.attributes.position.count;
-    const yaw = r() * Math.PI * 2, sy = 0.75 + 0.35 * r(), sk = 0.9 + 0.2 * r();
+    const hz = hummockZone(s.x, s.z);
+    const yaw = r() * Math.PI * 2;
+    // In mossy hummock groves, boulders sit lower, broader and more pillowy — draped almost completely in velvet moss
+    const sy = THREE.MathUtils.lerp(0.75 + 0.35 * r(), 0.56 + 0.22 * r(), hz);
+    const sk = 0.9 + 0.22 * r() + 0.08 * hz;
     const c = Math.cos(yaw), sn = Math.sin(yaw);
-    // set in the ground: its flat bottom (at -0.62) a fifth of its height under the moss
-    const y0 = groundHeight(s.x, s.z) + 0.62 * s.size * sy - 0.22 * s.size * sy;
+    // set in the ground: sunk deeper in hummock groves so the mossy crown emerges naturally from the moss pillows
+    const y0 = groundHeight(s.x, s.z) + 0.62 * s.size * sy - (0.22 + 0.11 * hz) * s.size * sy;
     const P = src.attributes.position.array as Float32Array, N = src.attributes.normal.array as Float32Array;
     const MN = src.attributes.mossNormal.array as Float32Array, cav = src.attributes.cavity.array as Float32Array;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), mnor = new Float32Array(n * 3);
@@ -160,20 +165,24 @@ export class Boulders {
       rot(N, nor, i); rot(MN, mnor, i);
       const ny = nor[i * 3 + 1];
       surf[i * 3] = 2; surf[i * 3 + 1] = x + 0.4 * y; surf[i * 3 + 2] = z - 0.4 * y;
-      fields[i * 4] = deadAt(x, y, z); fields[i * 4 + 1] = pillowAt(x, y, z); fields[i * 4 + 2] = domeAt(x, y, z); fields[i * 4 + 3] = cav[i];
-      // moss over the top and down the sides, thinning to bare stone on the steep and under sides, in patches
+      const pil = pillowAt(x, y, z);
+      fields[i * 4] = deadAt(x, y, z) * (1 - 0.65 * hz);
+      fields[i * 4 + 1] = pil + (1 - pil) * 0.42 * hz;
+      fields[i * 4 + 2] = domeAt(x, y, z);
+      fields[i * 4 + 3] = cav[i];
+      // moss over the top and down the sides; in hummock groves it drapes far down, leaving only a dark granite cheek low down
       const patch = fbm3(x * 2.4, y * 2.4, z * 2.4, coarse ? 2 : 3, s.seed % 97) * 0.5 + 0.5;
-      const m = ss(ny, -0.25, 0.45) * ss(patch, 0.18, 0.42);
+      const m = ss(ny, -0.25 - 0.18 * hz, 0.45 - 0.28 * hz) * ss(patch, 0.18 - 0.12 * hz, 0.42 - 0.22 * hz);
       moss[i] = m;
-      frondW[i] = ss(m, 0.55, 0.85) * ss(ny, 0.05, 0.45);
+      frondW[i] = ss(m, 0.55 - 0.12 * hz, 0.85 - 0.08 * hz) * ss(ny, 0.05 - 0.12 * hz, 0.45 - 0.15 * hz);
       if (m > 0.3) mossArea += T.area[i] * s.size * s.size;
-      // species: the wood moss's carpet, pincushion domes on the crown, a little reindeer lichen and haircap
+      // species: lush feather + sunlit haircap moss blanket in hummock groves, pincushion domes on standard boulders
       const f = (k: number, seed: number) => fbm3(x * k, y * k, z * k, coarse ? 1 : 2, seed);
-      w[0] = 1.0;
-      w[1] = 0.8 * ss(f(1.6, 61), 0.05, 0.3);
-      w[2] = 0.5 * ss(f(2.2, 62), 0.15, 0.35) * ss(ny, 0.3, 0.8);
-      w[3] = 1.5 * ss(ny, 0.55, 0.9) * ss(f(1.8, 63), -0.1, 0.25);
-      w[4] = 0.4 * ss(f(2.0, 64), 0.2, 0.35);
+      w[0] = 1.0 + 0.25 * hz;
+      w[1] = (0.8 + 0.75 * hz) * ss(f(1.6, 61), 0.05 - 0.08 * hz, 0.3);
+      w[2] = 0.5 * (1 - 0.7 * hz) * ss(f(2.2, 62), 0.15, 0.35) * ss(ny, 0.3, 0.8);
+      w[3] = 1.5 * (1 - 0.55 * hz) * ss(ny, 0.55, 0.9) * ss(f(1.8, 63), -0.1, 0.25);
+      w[4] = 0.4 * (1 - 0.5 * hz) * ss(f(2.0, 64), 0.2, 0.35);
       let sum = 0;
       for (let k = 0; k < SPECIES; k++) { w[k] = w[k] ** 3; sum += w[k]; }
       for (let k = 0; k < SPECIES; k++) species[i * SPECIES + k] = w[k] / sum;
@@ -190,7 +199,7 @@ export class Boulders {
     geo.setAttribute('speciesW2', new THREE.InterleavedBufferAttribute(ib, 1, 4));
     geo.setIndex(src.index);
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(s.x, y0, s.z), s.size * 1.5 + 0.2);
-    const count = fronds ? Math.min(30000, Math.round(mossArea * FROND_DENSITY)) : 0;
+    const count = fronds ? Math.min(34000, Math.round(mossArea * FROND_DENSITY * (1 + 0.35 * hz))) : 0;
     const d = dressSurface(this.hooks, geo, moss, species, n, count, s.seed, frondW);
     this.root.add(d.group);
     return { key, x: s.x, z: s.z, r: s.size * 1.25, seed: s.seed, group: d.group, disposables: d.disposables, fronds };

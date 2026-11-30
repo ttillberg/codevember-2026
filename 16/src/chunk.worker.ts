@@ -2,7 +2,7 @@
 // instanced moss frond buffers, and dew drops on a background CPU core and transfers the raw
 // typed arrays zero-copy back to the main thread so walking never stalls the render loop.
 import { fbm3, mulberry32, noise3 } from './noise';
-import { CHUNK, SPECIES, baseHeight, clamp, deadField, groundHeight, mossAt, pillowField, puddleAt, ss } from './terrain';
+import { CHUNK, SPECIES, baseHeight, clamp, deadField, groundHeight, hummockZone, land, mossAt, pillowField, puddleAt, ss } from './terrain';
 
 export interface ChunkJob {
   key: string;
@@ -86,16 +86,19 @@ function buildChunkBuffers(job: ChunkJob): ChunkResult {
     surf[i * 3 + 1] = x; surf[i * 3 + 2] = z;
     const pd = puddleAt(x, z);
     const wet = pd ? 1 - ss(pd.u, 0.96, 1.24) : 0;
-    fields[i * 4] = deadField(x, y, z);
-    fields[i * 4 + 1] = pillowField(x, y, z);
+    const hz = hummockZone(x, z);
+    const hollowAO = hz > 0.001 ? (1 - ss(y - land(x, z), -0.06, 0.16)) * hz * 0.46 : 0;
+    const pil = pillowField(x, y, z);
+    fields[i * 4] = deadField(x, y, z) * (1 - 0.62 * hz);
+    fields[i * 4 + 1] = pil + (1 - pil) * 0.45 * hz;
     fields[i * 4 + 2] = 1;
-    fields[i * 4 + 3] = wet * 0.65;
+    fields[i * 4 + 3] = Math.min(1, wet * 0.65 + hollowAO);
     moss[i] = mossAt(x, y, z);
     w[0] = 1.0;
-    w[1] = 1.4 * ss(fbm3(x * 1.4, y * 1.4, z * 1.4, oct, 31), 0.05, 0.3);
+    w[1] = (1.4 + 0.55 * hz) * ss(fbm3(x * 1.4, y * 1.4, z * 1.4, oct, 31), 0.05 - 0.06 * hz, 0.3);
     w[2] = 0;
     w[3] = 0;
-    w[4] = 0.6 * ss(fbm3(x * 2.0, y * 2.0, z * 2.0, oct, 34), 0.15, 0.35);
+    w[4] = 0.6 * (1 - 0.45 * hz) * ss(fbm3(x * 2.0, y * 2.0, z * 2.0, oct, 34), 0.15, 0.35);
     let sum = 0;
     for (let c = 0; c < SPECIES; c++) { w[c] = w[c] ** 3; sum += w[c]; }
     for (let c = 0; c < SPECIES; c++) species[i * SPECIES + c] = w[c] / sum;
@@ -171,9 +174,9 @@ function buildChunkBuffers(job: ChunkJob): ChunkResult {
       iTan[i * 3] = tx; iTan[i * 3 + 1] = ty; iTan[i * 3 + 2] = tz;
       iSeed[i * 4] = rand(); iSeed[i * 4 + 1] = rand(); iSeed[i * 4 + 2] = rand(); iSeed[i * 4 + 3] = rand();
       iVert[i] = bw >= u && bw >= v ? ia : u >= v ? ib : ic;
-      iDead[i] = deadField(px, py, pz);
+      iDead[i] = deadField(px, py, pz) * (1 - 0.62 * hummockZone(px, pz));
       iDome[i] = 1;
-      iCavity[i] = 0;
+      iCavity[i] = fields[iVert[i] * 4 + 3];
       iStraw[i] = 0;
       const pickN = coarse ? noise3(px * 4.5, py * 4.5, pz * 4.5, 83) : fbm3(px * 4.5, py * 4.5, pz * 4.5, 3, 83);
       iPick[i] = clamp(pickN * 0.9 + 0.5 + (rand() - 0.5) * 0.12, 0, 1);

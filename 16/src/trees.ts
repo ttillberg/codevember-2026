@@ -177,6 +177,8 @@ export class Trees {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const counts = [0, 0, 0], bcounts = [0, 0, 0];
     for (const t of this.trunks) {
+      // Scots Pines (!t.birch && !t.spruce) are rendered as full organic curving/forking procedural trees in pine.ts
+      if (!t.birch && !t.spruce) continue;
       const d = Math.hypot(t.x - px, t.z - pz) - t.r;
       const lod = d < LOD_DIST[0] ? 0 : d < LOD_DIST[1] ? 1 : 2;
       const lvl = (t.birch ? this.birches : this.levels)[lod];

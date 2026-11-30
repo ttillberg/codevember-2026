@@ -28,21 +28,63 @@ export function clearing(x: number, z: number) {
   return ss(n, 0.12, 0.3);
 }
 
+/**
+ * Mossy hummock-boulder groves: recurring patches (~35% of the spruce woodland) where the floor breaks
+ * into billowy glacial-moraine moss mounds, shaded hollows, and velvet-blanketed boulders (kept clear
+ * of open clearings and the immediate spawn spot, with one hero grove just ahead-right of the start).
+ */
+export function hummockZone(x: number, z: number) {
+  const awayFromStart = ss(Math.hypot(x, z), 2.2, 4.8);
+  if (awayFromStart <= 0) return 0;
+  const n = fbm3(x * 0.044, 8.0, z * 0.044, 2, 71) + 0.32 * fbm3(x * 0.12, 9.0, z * 0.12, 2, 72);
+  const natural = ss(n, 0.04, 0.28);
+  // Hero mossy hummock grove just ahead-right of spawn (~6..15 m out) so it is visible along the woodland floor
+  const hero = 1 - ss(Math.hypot(x - 4.8, z + 9.2), 4.5, 9.8);
+  const raw = Math.max(natural, hero);
+  return raw * awayFromStart * (1 - clearing(x, z) * 0.85);
+}
+
+/** Broad billowy moraine mounds (2..3.5 m wide) with rounded crowns and narrow tucked hollows. */
+function hummockSwell(x: number, z: number, hz: number) {
+  if (hz <= 0.001) return 0;
+  // Warp coordinates gently so mounds read as organic glacial pillows rather than a regular grid
+  const wx = x + fbm3(x * 0.22, 11, z * 0.22, 2, 73) * 1.1;
+  const wz = z + fbm3(x * 0.22 + 17, 12, z * 0.22 - 9, 2, 74) * 1.1;
+  const n = fbm3(wx * 0.36, 13, wz * 0.36, 2, 75);
+  // Broad rounded domes separated by narrower sunken troughs
+  const dome = Math.pow(ss(n, -0.22, 0.44), 1.28);
+  return hz * (dome * 0.44 - 0.11);
+}
+
+/** Finer pillowy moss hummocks & root-knolls (0.6..1.6 m wide) layered over the broad swells in near chunks. */
+export function hummockPillows(x: number, z: number) {
+  const hz = hummockZone(x, z);
+  if (hz <= 0.001) return 0;
+  const wx = x + fbm3(x * 0.48, 14, z * 0.48, 2, 76) * 0.45;
+  const wz = z + fbm3(x * 0.48 - 11, 15, z * 0.48 + 7, 2, 77) * 0.45;
+  const med = Math.pow(ss(fbm3(wx * 0.92, 16, wz * 0.92, 2, 78), -0.18, 0.45), 1.35);
+  const small = Math.pow(ss(fbm3(x * 1.85, 17, z * 1.85, 2, 79), -0.1, 0.48), 1.25);
+  return hz * (med * 0.23 + small * 0.095 - 0.075);
+}
+
 // spruce: among the tall ones, a lower younger spruce, its crown dense to near the ground; h its height to the
 // tall ones' 30 m (the unit trunk scaled up and down, trees.ts)
 export interface Trunk { x: number; z: number; r: number; turn: number; key: string; birch: boolean; spruce: boolean; h: number }
 
 export function trunkInCell(ix: number, iz: number): Trunk | null {
   const r = mulberry32((Math.imul(ix, 0x5bd1e995) ^ Math.imul(iz, 0x1b873593) ^ 0x7ee5) >>> 0);
-  if (r() > 0.7) return null;
+  const keepRoll = r();
   const x = (ix + 0.15 + 0.7 * r()) * TREE_CELL, z = (iz + 0.15 + 0.7 * r()) * TREE_CELL;
+  const hz = hummockZone(x, z);
+  if (keepRoll > 0.7 + 0.16 * hz) return null;
   const r0 = 0.3 + 0.32 * r(), turn = r() * Math.PI * 2;
-  const birch = r() < 0.36;
+  // Mossy hummock zones favour tall slender spruce/conifer groves over silver birch
+  const birch = r() < 0.36 * (1 - 0.7 * hz);
   const open = clearing(x, z);
   if (open > 0.3 && r() < open * (birch ? 0.7 : 1.0)) return null;
-  const spruce = !birch && r() < 0.4 && Math.hypot(x, z) > 6;
-  const h = spruce ? 0.5 + 0.2 * r() : birch ? 0.64 + 0.18 * r() : 1;
-  return { x, z, r: birch ? r0 * 0.42 : spruce ? r0 * 0.6 : r0, turn, key: `${ix},${iz}`, birch, spruce, h };
+  const spruce = !birch && r() < (0.4 + 0.28 * hz) && Math.hypot(x, z) > 6;
+  const h = spruce ? 0.5 + 0.24 * r() : birch ? 0.64 + 0.18 * r() : 0.42 + 0.16 * r();
+  return { x, z, r: birch ? r0 * 0.42 : spruce ? r0 * 0.58 : r0 * 0.56 * (1 - 0.12 * hz), turn, key: `${ix},${iz}`, birch, spruce, h };
 }
 
 const trunkCache = new Map<number, Trunk | null>();
@@ -86,11 +128,15 @@ export function land(x: number, z: number) {
   const knolls = fbm3(x * 0.068, 6, z * 0.068, 2, 22) * 1.45
     + ss(fbm3(x * 0.095, 7, z * 0.095, 2, 23), 0.0, 0.45) * 1.35;
   const swells = fbm3(x * 0.26, 3, z * 0.26, 2, 13) * 0.36;
-  return slope + ridges + knolls + swells;
+  const hz = hummockZone(x, z);
+  return slope + ridges + knolls + swells + hummockSwell(x, z, hz);
 }
 
 export function rawBaseHeight(x: number, z: number) {
-  return fbm3(x * 0.55, 0, z * 0.55, 3, 11) * 0.16 + fbm3(x * 2.2, 1, z * 2.2, 3, 12) * 0.055 + land(x, z);
+  return fbm3(x * 0.55, 0, z * 0.55, 3, 11) * 0.16
+    + fbm3(x * 2.2, 1, z * 2.2, 3, 12) * 0.055
+    + hummockPillows(x, z)
+    + land(x, z);
 }
 
 export interface Puddle {
@@ -197,15 +243,17 @@ export function groundHeight(x: number, z: number) {
   return baseHeight(x, z) + mound(x, z);
 }
 
-/** Moss age at a point (0 = bare humus): a carpet with holes, thicker on the hummocks, bare inside puddles. */
+/** Moss age at a point (0 = bare humus): a carpet with holes, thick & uninterrupted in hummock groves, bare inside puddles. */
 export function mossAt(x: number, y: number, z: number) {
   const pd = puddleAt(x, z);
   const dry = pd ? ss(pd.u, 0.98, 1.24) : 1;
   if (dry < 0.04) return 0;
-  const holes = fbm3(x * 1.3, 0, z * 1.3, 3, 21) + 1.25 * (y - land(x, z) - 0.02);
+  const hz = hummockZone(x, z);
+  const holes = fbm3(x * 1.3, 0, z * 1.3, 3, 21) + 1.25 * (y - land(x, z) - 0.02) + 0.58 * hz;
   const cover = ss(holes, -0.5, -0.36) * dry;
   if (cover < 0.04) return 0;
-  return cover * (0.78 + 0.22 * (fbm3(x * 4, y * 4, z * 4, 2, 24) * 0.5 + 0.5));
+  const baseThick = 0.78 + 0.14 * hz;
+  return Math.min(1, cover * (baseThick + (1 - baseThick) * (fbm3(x * 4, y * 4, z * 4, 2, 24) * 0.5 + 0.5)));
 }
 
 export function pillowField(x: number, y: number, z: number) {

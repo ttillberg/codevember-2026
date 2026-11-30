@@ -188,15 +188,18 @@ export class Annotations {
       push(`fern:${f.x.toFixed(1)},${f.z.toFixed(1)}`, f.x, g + 0.28, f.z, 0.24, 'Bracken fern', 'Pteridium aquilinum', 'fern', 1.35, 5.5);
     }
 
-    // 5. Live wood ants (closest 3 crawling in front of you)
-    const antArr = this.src.ants.mesh.instanceMatrix.array as Float32Array;
-    const antN = Math.min(this.src.ants.mesh.count, 120);
+    // 5. Live wood ants (closest 3 crawling in front of you across near/mid LODs)
     let antAdded = 0;
-    for (let i = 0; i < antN && antAdded < 3; i++) {
-      const ax = antArr[i * 16 + 12], ay = antArr[i * 16 + 13], az = antArr[i * 16 + 14];
-      if (Math.hypot(ax - cx, az - cz) > 1.35) continue;
-      push(`ant:${i}`, ax, ay + 0.006, az, 0.022, 'Wood ant', 'Formica rufa', 'ant', 1.9, 1.4);
-      antAdded++;
+    for (let lv = 0; lv < this.src.ants.levels.length && antAdded < 3; lv++) {
+      const antMesh = this.src.ants.levels[lv];
+      const antArr = antMesh.instanceMatrix.array as Float32Array;
+      const antN = Math.min(antMesh.count, 120);
+      for (let i = 0; i < antN && antAdded < 3; i++) {
+        const ax = antArr[i * 16 + 12], ay = antArr[i * 16 + 13], az = antArr[i * 16 + 14];
+        if (Math.hypot(ax - cx, az - cz) > 1.35) continue;
+        push(`ant:${lv}:${i}`, ax, ay + 0.006, az, 0.022, 'Wood ant', 'Formica rufa', 'ant', 1.9, 1.4);
+        antAdded++;
+      }
     }
 
     // 6. Trees (birch, spruce, pine) — slide anchor height up the trunk & canopy when looking upward
