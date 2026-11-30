@@ -3,7 +3,7 @@
 // much of each target it wears. So every bee has its own pose, and a pose is still only a mix of targets.
 // What a bee does is small and local: it walks, wandering, round the others; it stops and looks about, or cleans
 // its face; it puts its head down into a cell; now and then it fans. Its legs turn by how far it has gone, not by
-// the clock, so the feet hold the ground. A quarter of them is always in the air, out on a round of their own and then
+// the clock, so the feet hold the ground. Half of them is always in the air, out on a round of their own and then
 // down on a new place.
 // Each bee has a place on its ball and a way it faces, its up the way out of the ball, so there are curved edges, every
 // direction, and depth. The outer ball's cells have no floors (some are filled), so the inner, with its own bees,
@@ -51,6 +51,7 @@ const NEAR = 1.3; // cm: closer than this to another (middle to middle), a bee g
 const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2; // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
 const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
+const FLY = Number(new URLSearchParams(location.search).get('fly') ?? 3); // how quick a bee in the air is, against how it was first made (?fly=1)
 const BALL = new THREE.Color(new URLSearchParams(location.search).get('ball') ?? '#c9781f'); // the ball's colour: the bees' amber (?ball=%23111 for black) // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
 const CROWD = 2.4; // cm: within this the others are a crowd, and a bee leans out of it
 const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
@@ -58,7 +59,7 @@ const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
 // of one by its number after the name: body2
 const HIDE = new Set((new URLSearchParams(location.search).get('hide') ?? '').split(','));
 if (!new URLSearchParams(location.search).has('cells')) HIDE.add('cells'); // (no comb for now: ?cells brings it back)
-const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.25); // the share of all bees that is always in the air (they leave the outer ball) (?away=0: none)
+const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.5); // the share of all bees that is always in the air (they leave the outer ball) (?away=0: none)
 const CELLS_PER_BEE = 2.75; // a bee is so many cells long (across their flats)
 const CELL_DEPTH = 1.1; // cm
 const CELL_WALL = 0.09; // cm: thick and rough, the rim a bee walks on
@@ -540,12 +541,13 @@ export function makeHive(
   }
 
   // ---- in the air
-  // A quarter of the bees is always away: one leaves as another lands. A bee out rounds the ball on a great
+  // Half of the bees is always away: one leaves as another lands. A bee out rounds the ball on a great
   // circle of its own (a point on it, moving, which it chases: loops, and no two alike), for a while, then picks a
   // place on the ball, goes to just above it, and comes down. Over the ball it is pushed out, so that it goes round.
   const flyers = bees.filter((b) => b.layer === 0);
   let airborne = 0;
   const fa = new THREE.Vector3(), fb = new THREE.Vector3(), fup = new THREE.Vector3();
+  const fc = new THREE.Vector3(), fd = new THREE.Vector3(), fax = new THREE.Vector3(); // (the way home round the ball)
   const orbitAt = (b: (typeof bees)[number], at: number, out: THREE.Vector3) => {
     const a = b.om * at + b.ph0;
     return out.copy(b.ou).multiplyScalar(Math.cos(a)).addScaledVector(b.ow, Math.sin(a)).multiplyScalar(b.orad);
@@ -553,19 +555,20 @@ export function makeHive(
   function launch(b: (typeof bees)[number], fromGround: boolean) {
     b.air = 1;
     airborne++;
-    b.away = t + 7 + 8 * rand();
+    b.away = t + 12 + 12 * rand(); // (a long way out: longer out)
     fa.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize(); // the axis of its round
     b.ou.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
     b.ou.addScaledVector(fa, -b.ou.dot(fa)).normalize();
     b.ow.crossVectors(fa, b.ou);
-    b.om = (0.25 + 0.25 * rand()) * (rand() < 0.5 ? -1 : 1);
-    b.orad = R * (1.7 + 0.8 * rand());
+    b.om = (0.12 + 0.12 * rand()) * FLY * (rand() < 0.5 ? -1 : 1); // (slower round the further out, or it could not keep up)
+    // most of them nearer the ball (a half to one radius out from it), the rest far out (two to four and a half radii)
+    b.orad = R * (rand() < 0.7 ? 1.5 + 0.5 * rand() : 3.1 + 2.4 * rand());
     b.ph0 = rand() * 6.283 - b.om * t;
-    b.fsp = Math.min(14, Math.max(6 + 3 * rand(), 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
+    b.fsp = Math.min(14 * FLY, Math.max((6 + 3 * rand()) * FLY, 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
     if (fromGround) {
       fb.copy(b.P).normalize();
       b.F.copy(b.P).addScaledVector(fb, 0.3);
-      b.V.copy(fb).multiplyScalar(3).addScaledVector(b.f, 2);
+      b.V.copy(fb).multiplyScalar(3 * FLY).addScaledVector(b.f, 2 * FLY);
     } else {
       orbitAt(b, t, b.F);
       b.V.copy(orbitAt(b, t + 0.1, fa)).sub(b.F).normalize().multiplyScalar(b.fsp);
@@ -610,7 +613,7 @@ export function makeHive(
   function fly(b: (typeof bees)[number], dt: number, ease: (k: number) => number) {
     if (b.air === 1 && t > b.away) {
       b.air = 2;
-      b.app = true;
+      b.app = false; // (no hovering over its place: it comes in round the ball)
       // a place that is free: nobody there (the grid of the bees on the ground is of this frame)
       for (let tries = 0; tries < 10; tries++) {
         b.back.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(R);
@@ -619,24 +622,40 @@ export function makeHive(
     }
     const r = b.F.length();
     if (b.air === 1) orbitAt(b, t + 0.5, fa); // (a little ahead of the point it follows)
-    else if (b.app) {
-      fa.copy(b.back).multiplyScalar((R + 2.2) / R); // above its place first, then down
-      if (fa.distanceTo(b.F) < 1.2) b.app = false;
-    } else fa.copy(b.back).multiplyScalar(1.02);
+    else {
+      // Home, as a bird comes in and not as a helicopter: round the ball towards its place, following a point some
+      // way ahead of it along the ball, lower the nearer the place is, gliding down onto it at the last.
+      // It comes down no steeper than a glide (GLIDE: height lost to ground covered); too high for how near its place
+      // is, it goes on round the ball the way it is flying, coming down, until it is low enough to come in.
+      fc.copy(b.F).normalize();
+      fd.copy(b.back).normalize();
+      const ang = Math.acos(clamp(fc.dot(fd), -1, 1)), height = r - R, GLIDE = 0.45;
+      if (ang > 0.06 || height > 0.8) {
+        const step = 0.45, ground = step * R; // the point it follows: this far ahead, round the ball
+        if (ang * R >= height / GLIDE) fax.crossVectors(fc, fd); // low enough: for its place
+        else fax.crossVectors(fc, fb.copy(b.V).addScaledVector(fc, -b.V.dot(fc))); // too high: on round, the way it goes
+        if (fax.lengthSq() < 1e-8) fax.crossVectors(fc, fd);
+        if (fax.lengthSq() < 1e-8) fax.set(fc.y, -fc.x, 0.3);
+        fax.normalize();
+        const high = Math.max(0.25, height - GLIDE * ground);
+        fa.copy(fc).applyAxisAngle(fax, ang * R >= height / GLIDE ? Math.min(ang, step) : step).multiplyScalar(R + high);
+      } else fa.copy(b.back).multiplyScalar(1.02);
+    }
     fb.subVectors(fa, b.F);
     const dist = fb.length();
     // coming home it slows; on its round it goes as fast as the point does once near it (or it overshoots and loops)
-    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5);
+    // (coming home it slows to a walk's pace at its place, however fast it came)
+    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 * FLY : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5 * FLY);
     fb.multiplyScalar(speed / Math.max(dist, 1e-3));
-    if ((b.air === 1 || b.app) && r < R * 1.25) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.25 - r / R) * 5);
+    if ((b.air === 1 || b.app) && r < R * 1.06) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.06 - r / R) * 5);
     // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
     const cam = view.camera;
     if (b.air === 1 && cam) {
-      fa.subVectors(b.F, cam.position);
+      fa.subVectors(b.F, camLocal);
       const d = fa.length();
       if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * 0.5);
     }
-    b.V.addScaledVector(fb.sub(b.V), ease(3));
+    b.V.addScaledVector(fb.sub(b.V), ease(5)); // (quicker to turn, as quick as it flies)
     b.F.addScaledVector(b.V, dt);
     if (b.F.length() < R * 1.0) b.F.setLength(R);
     // its heading: along the ground, where it is going. Kept as it was when it goes straight down or up (there is no
@@ -875,7 +894,7 @@ export function makeHive(
       // its level, by how large it is: a few per cent of give each way, or a bee at a boundary would flicker
       if (view.force >= 1) b.lv = Math.min(3, view.force);
       else if (cam) {
-        const d = b.wp.distanceTo(cam.position);
+        const d = b.wp.distanceTo(camLocal);
         // (a bee of the inner ball is seen through the cells, a bare lot of them nearer than the outer ones look: it is
         // taken for twice the size, or the ones in the holes have no coat and show their painted ground as blotches)
         const spent = (view.height / (2 * tanHalf * Math.max(d, 0.05))) * view.quality / 4 * (b.layer > 0 ? 2 : 1);
@@ -921,7 +940,16 @@ export function makeHive(
       }
     }
   }
+  // The ball turns (the page turns the group): the bees live in its frame, so the camera is brought into it
+  const camLocal = new THREE.Vector3(), toLocal = new THREE.Matrix4();
+  function localCamera() {
+    if (!view.camera) return;
+    group.updateMatrixWorld();
+    toLocal.copy(group.matrixWorld).invert();
+    camLocal.copy(view.camera.position).applyMatrix4(toLocal);
+  }
   function step(dt: number) {
+    localCamera();
     simulate(dt);
     dispatch();
   }
@@ -1001,12 +1029,15 @@ export function makeHive(
   for (let i = 0; i < 400; i++) simulate(1 / 30, i === 399); // (only the last step is posed: a pose writes, never reads)
   dispatch();
   return {
-    group, step, refresh: dispatch, view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0 || bees[i].mode > 0, layers: LAYERS, radius: R,
+    group, step, refresh: () => (localCamera(), dispatch()), view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0 || bees[i].mode > 0, layers: LAYERS, radius: R,
     where: (i, out) => out.copy(bees[i].wp),
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
     scare(origin, direction) {
+      localCamera();
+      origin = origin.clone().applyMatrix4(toLocal);
+      direction = direction.clone().transformDirection(toLocal);
       let best: (typeof bees)[number] | undefined, along = Infinity;
       for (const b of bees) {
         if (b.air || b.mode || b.layer > 0) continue; // (only the outer ball's bees can fly)

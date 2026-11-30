@@ -185,7 +185,7 @@ pnpm -C 28 dev                                                             # htt
 - The light is in the middle (`inside`): the comb is lit from behind, all round, and the wax glows where it goes
   through it (subsurface scattering by hand: more the more the eye looks along the light, thin wax and the walls
   nearer the lamp more). On the outer ball three in ten cells are filled, honey mostly, a few capped; the rest are tubes.
-- A quarter of all the bees is always in the air (`?away=0.25`, 0 for none; the readout says how many), the rest on the one ball (`?balls=2` for a second inside it):
+- Half of the bees is always in the air (`?away=0.5`, 0 for none; the readout says how many), the rest on the one ball (`?balls=2` for a second inside it):
   one lands as another leaves. Out, a bee chases a point that goes round the ball on a great circle of its own, for
   7 to 15 s; it then picks a place on the ball, goes to just above it and comes down. Wings open and beating, legs
   trailing, nose up. A flying bee has the heading a walking one has (along the ground, a vector in the tangent plane,

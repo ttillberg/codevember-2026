@@ -13,8 +13,8 @@ import { makeBuzz } from './buzz';
 
 const query = new URLSearchParams(location.search);
 // The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
-const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 2000;
-// ?turn=N: how fast the ball turns, as a turntable (OrbitControls' autoRotate, 6 degrees a second at 1; 0.5 is a turn in two minutes; 0 for none)
+const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 1000;
+// ?turn=N: how fast the ball turns about its axis, the camera still (6 degrees a second at 1; 0.5 is a turn in two minutes; 0 for none)
 const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, for looking at, holds still)
 // What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
 const tune = {
@@ -22,7 +22,7 @@ const tune = {
   ssao: Number(query.get('ssao') ?? (crowd ? 1.8 : 0)), // dark in creases
   look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
   focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
-  dim: crowd === 1 || (crowd > 0 && !query.has('dark')) ? 0 : 1, // how dark what is far from the hive goes (one bee, or a white room: not at all)
+  dim: crowd > 1 && query.has('dark') ? 1 : 0, // how dark what is far from the hive goes (only in the warm dark room)
   debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
 };
 const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 1)) || 1)); // ?balls=2: two balls, one inside the other (one is the default)
@@ -1104,21 +1104,22 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     hive = makeHive(Object.entries(part).map(([name, mesh]) => ({
       name, geometry: mesh.geometry, material: mesh === wing.mesh ? wing.far! : (mesh.material as THREE.Material), names,
       sparse: mesh === body ? cheapBody : mesh === eyes ? cheapEye : undefined,
-    })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : undefined)); // (one bee: on the ball a crowd of 2000 has)
+    })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : query.has('hive') ? undefined : 10)); // (one bee: on the ball a crowd of 2000 has; the default crowd: a ball of 10 cm, half of them in the air)
     scene.add(hive.group);
     // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
     // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
     // degrees a crowd opens through that is 1.3 radii (a wide lens close), with 30 four (that is scale 1).
     camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 45, FOV[0], FOV[1]);
     camera.updateProjectionMatrix();
-    const away = THREE.MathUtils.clamp(hive.radius / Math.sin(Math.min(1.5, THREE.MathUtils.degToRad(camera.fov / 2) * 1.12)), hive.radius * 1.15, hive.radius * 6);
+    // (far enough that the ball is some three quarters of the picture's height, the bees in the air round it)
+    const away = THREE.MathUtils.clamp(hive.radius / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.72), hive.radius * 1.15, hive.radius * 6);
     controls.target.set(0, 0, 0);
     camera.position.set(0.3, 0.5, 4.2).normalize().multiplyScalar(away);
     home = camera.position.distanceTo(controls.target);
     controls.maxDistance = home / SCALES[SCALES.length - 1] + 1;
     controls.minDistance = hive.radius + 0.9; // (no nearer than a bee's height and a little over the bees' backs)
     if (query.has('scale')) seen(Number(query.get('scale')) || 1);
-    camera.far = controls.maxDistance * 1.5;
+    camera.far = Math.max(controls.maxDistance * 1.5, home + hive.radius * 7); // (and past the bees out on their rounds)
     camera.updateProjectionMatrix();
     await refsReady;
     if (bench && query.has('debug')) hiveBench(); // (the whole panel is for ?debug)
@@ -1576,7 +1577,7 @@ function chooseHeroes() {
   const near: [number, number][] = [];
   for (let i = 0; i < hive.count; i++) {
     if (hive.lofi(i)) continue; // (the inner ball's bees stay the sparsest)
-    hive.where(i, heroPoint);
+    hive.where(i, heroPoint).applyMatrix4(hive.group.matrixWorld); // (the ball turns: where it is in the world)
     const d = camera.position.distanceTo(heroPoint);
     if (canvas.height / (size * d) >= need * (heroes.has(i) ? 0.9 : 1)) near.push([heroes.has(i) ? d * 0.85 : d, i]); // (a hero keeps its place against one a little nearer: at the cap two would trade every few frames)
   }
@@ -1602,7 +1603,7 @@ function placeHeroes() {
   if (!hive || !heroBase) return;
   for (const [i, h] of heroes) {
     hive.matrix(i, heroMatrix);
-    h.group.matrix.copy(heroMatrix);
+    h.group.matrix.multiplyMatrices(hive.group.matrixWorld, heroMatrix); // (on the turning ball)
     h.group.matrixWorldNeedsUpdate = true;
     poseHero(h, hive.row(i));
   }
@@ -1617,8 +1618,9 @@ under.position.set(0, -6, 4);
 under.visible = false;
 scene.add(under);
 let lightGoal = query.get('light') === '0' ? 0 : 1;
-// A white room (?dark for the dark one): the paper white, no vignette, and nothing goes darker for being far from the hive
-const WHITE = crowd > 0 && !query.has('dark');
+// The room: white (the default), ?black, or ?dark for the warm dark room with what is far from the hive dimmed
+const ROOM = !crowd ? 'paper' : query.has('black') ? 'black' : query.has('dark') ? 'dark' : 'white';
+const WHITE = ROOM === 'white';
 if (WHITE) document.body.classList.add('white');
 const warm = { sun: new THREE.Color(0xffb870), fill: new THREE.Color(0xffa050), room: new THREE.Color(0x0e0703) };
 const cold = { sun: new THREE.Color(0x6f8cc8), fill: new THREE.Color(0x3c5a9a), room: new THREE.Color(0x05070c) };
@@ -1635,6 +1637,7 @@ function lighting(dt: number) {
   glow.value = THREE.MathUtils.lerp(0.15, 0.8, l);
   grade.value.set(THREE.MathUtils.lerp(0.45, 0.85, l), THREE.MathUtils.lerp(0.5, 0.62, l), THREE.MathUtils.lerp(0, 0.2, l)); // how much colour, how bright, how amber
   if (WHITE) paper.value.set(0xffffff);
+  else if (ROOM === 'black') paper.value.set(0x000000);
   else paper.value.copy(cold.room).lerp(warm.room, l);
   renderer.setClearColor(paper.value);
 }
@@ -1749,9 +1752,9 @@ function frame(t: number) {
     placeHeroes();
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
-  controls.autoRotate = !!hive && !paused && TURN !== 0;
-  controls.autoRotateSpeed = TURN;
-  controls.update(controls.autoRotate ? dt : undefined);
+  // the ball turns, not the camera (at 1, six degrees a second, as OrbitControls' turntable was)
+  if (hive && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt;
+  controls.update();
   if (hive) cost(t);
   else detail();
   anatomy();
