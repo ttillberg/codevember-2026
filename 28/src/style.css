@@ -56,8 +56,11 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench.shut .fold + .fold { margin-top: 4px; }
 .bench.shut > :not(.fold, .lod, .size, .quality) { display: none; }
 .bench .quality { margin-bottom: 6px; }
+.bench details.post { margin-bottom: 6px; }
+.bench details.post summary { padding: 2px 0 6px; }
 .bench .quality button { padding: 4px 8px; }
 .bench label.size { grid-template-columns: 40px 1fr 46px; min-width: 220px; margin-bottom: 4px; }
+.bench label.lens { grid-template-columns: 40px 1fr 70px; min-width: 244px; }
 .bench .lod { font-size: 10px; line-height: 1.5; opacity: 0.6; margin-bottom: 8px; max-width: 240px; }
 .bench.shut .lod { margin: 4px 2px 0; }
 

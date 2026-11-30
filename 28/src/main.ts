@@ -6,11 +6,29 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { makeHive, type Hive } from './hive';
+import { makeHive, lightOn, type Hive } from './hive';
+import { makePost } from './post';
 
 const query = new URLSearchParams(location.search);
-// ?hive or ?hive=N: not the one bee on its bench but so many on a floor (hive.ts)
-const crowd = query.has('hive') ? Number(query.get('hive')) || 200 : 0;
+// The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
+const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 2000;
+// ?turn=N: how fast the ball turns, as a turntable (OrbitControls' autoRotate, 6 degrees a second at 1; 0.5 is a turn in two minutes; 0 for none)
+const TURN = Number(query.get('turn') ?? 0.5);
+// What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
+const tune = {
+  dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
+  ssao: Number(query.get('ssao') ?? (crowd ? 1 : 0)), // dark in creases
+  look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
+  focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
+  dim: 1, // how dark what is far from the hive goes
+  debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
+};
+// ?layers=N: on so many sheets of glass, one above another, each as crowded as a floor (1: on one floor)
+// (and ?glass for the first way, sheets of glass one above another, on white: ten of them)
+const glass = query.has('glass');
+const comb = query.has('comb'); // (the default: a ball)
+const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 2)) || 1)); // ?balls=1: one ball, not two, one inside the other
+const layers = Math.max(1, Math.floor(Number(query.get('layers') ?? (glass ? 10 : 1))) || 1);
 let hive: Hive | undefined;
 // ?pause, the space bar, or the bench's button: everything holds still, and can still be looked round
 let paused = query.has('pause');
@@ -58,7 +76,7 @@ controls.minDistance = 1.2;
 controls.maxDistance = 100; // far enough to see the coat thin out (the level of detail)
 // How large the bee is seen, 1 as the page opens: the camera stands so many times further off. ?scale=0.25, or
 // the bench's slider, which goes in these steps so two sizes are easily held against each other.
-const HOME = camera.position.distanceTo(controls.target);
+let HOME = camera.position.distanceTo(controls.target);
 const SCALES = [1, 0.75, 0.5, 0.35, 0.25, 0.15, 0.1, 0.05];
 let home = HOME; // the distance that is scale 1: as the page opens, or where a reference's photographer stood
 function seen(scale: number) {
@@ -179,6 +197,8 @@ const GRADE = `
   vec3 beeGrade(vec3 c) {
     return mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, uGrade.x) * uGrade.y * mix(vec3(1.0), vec3(1.1, 0.84, 0.5), uGrade.z);
   }
+  // how much the hair lights itself (light let in among it): all of it with the light on, a third with it off
+  float beeSelf() { return 0.35 + 0.65 * clamp(uGlow / 0.8, 0.0, 1.0); }
   // light through hair at the edge of the coat
   vec3 beeRim(vec3 c, vec3 n, vec3 toEye) {
     float edge = 1.0 - abs(dot(normalize(n), normalize(toEye)));
@@ -443,6 +463,7 @@ const BODY_LOD = [240, 90, 28]; // pixels to a cm under which the next sparser i
 const BODY_NAME = ['whole', 'low', 'tiny', 'speck'];
 const levels: Record<string, THREE.BufferGeometry>[] = [{}, {}, {}, {}];
 const part: Record<string, THREE.Mesh> = {};
+const heroSource: Record<string, THREE.Mesh> = {}; // the whole bee's meshes, for the heroes of a crowd
 let held = query.has('level') ? Number(query.get('level')) : -1;
 let level = -1;
 /** the level a bee of so many (spent) pixels to a cm wants, of those there are */
@@ -454,6 +475,7 @@ function levelFor(eff: number) {
   return want;
 }
 /** put that level's geometry under these meshes (a part a level has not got is not drawn) */
+/** put that level's geometry under these meshes (a part a level has not got is not drawn) */
 function wear(meshes: Record<string, THREE.Mesh>, want: number) {
   for (const name of Object.keys(meshes)) {
     const g = levels[want][name === 'coat' ? 'body' : name];
@@ -463,7 +485,7 @@ function wear(meshes: Record<string, THREE.Mesh>, want: number) {
 }
 const shellU = { uShells: { value: 8 }, uLong: { value: 0.2 }, uCell: { value: 0.012 }, uShow: { value: 0 } }; // uLong: cm, the longest
 let shells: THREE.InstancedMesh | undefined;
-const HIVE_SHELLS = 3; // to a bee in the crowd
+const HIVE_SHELLS = Math.max(1, Math.min(10, Math.floor(Number(query.get('shells'))) || 3)); // to a bee in the crowd (?shells=N)
 const wing: { mesh?: THREE.Mesh; near?: THREE.Material; far?: THREE.Material } = {};
 const wide = { hair: { value: 1 }, tuft: { value: 1 } };
 const bare = { value: 0 }; // how much of the coat over the ground is gone: the ground then takes its colour
@@ -601,15 +623,21 @@ function shellMaterial(skin: THREE.Mesh) {
           float reach = vUp / mix(mix(0.45, 0.82, even), 1.0, r2);  // 0 at this hair's root, 1 at its tip
           if (r3 > uShow || reach > 1.0) discard;
           float across = length(fract(c) - 0.5 - (vec3(r1, r2, r4) - 0.5) * 0.4);
-          float thick = 0.5 * (1.0 - 0.8 * reach * reach);
+          // Seen edge on, a shell shows only the cross-section of each hair: a dot, and the shells are further apart
+          // than the dots are wide, so it is dots in rows. The hair is made as much thicker as the surface is turned
+          // from us, and the dots run into one another: strands.
+          float seen = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
+          float thick = 0.5 * (1.0 - 0.8 * reach * reach) * (1.0 + 1.6 * seen * seen);
           diffuseColor.a = 0.5 + (thick - across) * 2.0;
           vec3 tone = vTone * vec3(0.93 + 0.19 * r1, 0.74 + 0.38 * r1, 0.5 + 0.5 * r1);
-          if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65);
-          float k = smoothstep(0.0, 0.5, reach), pale = vCoat.y * reach * reach;
+          // (the pale hairs and the pale tips are what shows at the edge of a body as a string of pearls: less of
+          // them where the surface is turned from us)
+          if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65 * (1.0 - 0.8 * seen));
+          float k = smoothstep(0.0, 0.5, reach), pale = vCoat.y * reach * reach * (1.0 - 0.7 * seen);
           diffuseColor.rgb = mix(tone * vec3(0.2, 0.11, 0.045), tone * (1.0 + vec3(0.15, 0.25, 0.5) * pale) + 0.04 * pale, k);
           diffuseColor.rgb = beeGrade(diffuseColor.rgb) * mix(vAo, 1.0, 0.5 * reach);   // a tip sees more light than its root
         }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 * beeSelf() + beeRim(diffuseColor.rgb, normal, vViewPosition);')
       .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
   };
   return mat;
@@ -764,7 +792,7 @@ function hairOn(skin: THREE.Mesh) {
       .replace('#include <common>', `#include <common>${GRADE}`)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = beeGrade(diffuseColor.rgb);')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 * beeSelf() + beeRim(diffuseColor.rgb, normal, vViewPosition);')
       .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
   };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
@@ -807,13 +835,17 @@ function hairOn(skin: THREE.Mesh) {
 /** the sparser bees, for when this one is seen small: geometry only, the plush lot first in each for the shells */
 async function sparser() {
   await Promise.all(FILES.map(async (file, i) => {
-    if (i <= first) return;
+    const hero = crowd && i === 0; // a crowd is the low bee: the whole one is for the heroes
+    if (i <= first && !hero) return;
     const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${file}`);
     gltf.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) levels[i][(mesh.material as THREE.Material).name] = mesh.geometry;
+      if (!mesh.isMesh) return;
+      const name = (mesh.material as THREE.Material).name;
+      levels[i][name] = mesh.geometry;
+      if (hero) heroSource[name] = mesh;
     });
-    plushFirst(levels[i].body);
+    if (!hero) plushFirst(levels[i].body);
   }));
   drawn.px = 0;
 }
@@ -842,11 +874,12 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
       const mix = paint('bee-wing-m.png');
       mesh.material = new THREE.MeshPhysicalMaterial({
         map: paint('bee-wing.png', true), normalMap: paint('bee-wing-n.png'), side: THREE.DoubleSide,
-        transmission: 1, transmissionMap: mix, roughness: 1, roughnessMap: mix, thickness: 0, ior: 1.3,
+        transmission: 1, transmissionMap: mix, roughness: 0.55, roughnessMap: mix, thickness: 0, ior: 1.3,
         iridescence: 0.7, iridescenceMap: mix, iridescenceIOR: 1.35, iridescenceThicknessRange: [100, 1300], iridescenceThicknessMap: mix,
       });
       // and from far (the level of detail) the same picture as plain see-through film: clear where the third
-      // picture says, the veins solid
+      // picture says, the veins solid. Very clear: folded, four blades lie over each other and each is drawn back
+      // and front, and what is clear enough for one is a white lid for eight.
       const film = new THREE.MeshStandardMaterial({
         map: (mesh.material as THREE.MeshPhysicalMaterial).map, side: THREE.DoubleSide, roughness: 0.6, transparent: true, depthWrite: false,
       });
@@ -854,7 +887,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
         shader.uniforms.uMix = { value: mix };
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\nuniform sampler2D uMix;')
-          .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= mix(1.0, 0.42, texture2D(uMix, vMapUv).r);');
+          .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= mix(1.0, 0.13, texture2D(uMix, vMapUv).r);');
       };
       wing.mesh = mesh;
       wing.near = mesh.material as THREE.Material;
@@ -965,7 +998,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               beeDust = max(beeDust, lit * 0.8);
             }`)
           // light gets in among hair from all round: the ground glows as the hairs over it do
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition)) * beeGlow;')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.14 * beeSelf() + beeRim(diffuseColor.rgb, normal, vViewPosition)) * beeGlow;')
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             {
               vec3 spot = -vViewPosition, dpx = dFdx(spot), dpy = dFdy(spot);
@@ -993,25 +1026,56 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     const coat = body && !query.has('nofur') ? { geometry: body.geometry, material: shellMaterial(body), layers: HIVE_SHELLS } : undefined;
     shellU.uShells.value = HIVE_SHELLS;
     shellU.uShow.value = 1;
-    bare.value = coat ? 0.5 : 1;
+    bare.value = coat ? 0.75 : 1; // (most of the crowd has no shells over its ground: the ground is its coat)
     hive = makeHive(Object.entries(part).map(([name, mesh]) => ({
       name, geometry: mesh.geometry, material: mesh === wing.mesh ? wing.far! : (mesh.material as THREE.Material), names,
-    })), crowd, coat);
+    })), crowd, coat, glass || comb ? layers : balls, glass ? 'glass' : comb ? 'comb' : 'ball', Number(query.get('radius')) || undefined);
     scene.add(hive.group);
-    // seen from straight above (a hair off it, so the camera knows which way is up), and that is its scale 1
-    const span = Math.sqrt(crowd) * 1.1;
-    camera.position.set(0, span * 1.66, span * 0.002);
-    controls.target.set(0, 0, 0);
+    if (hive.kind === 'ball') {
+      // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
+      // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
+      // degrees a crowd opens through that is 1.3 radii (a wide lens close), with 30 four (that is scale 1).
+      camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 90, FOV[0], FOV[1]);
+      camera.updateProjectionMatrix();
+      const away = THREE.MathUtils.clamp(hive.radius / Math.sin(Math.min(1.5, THREE.MathUtils.degToRad(camera.fov / 2) * 1.12)), hive.radius * 1.15, hive.radius * 6);
+      controls.target.set(0, 0, 0);
+      camera.position.set(0.3, 0.5, 4.2).normalize().multiplyScalar(away);
+    } else if (hive.kind === 'comb') {
+      if (hive.layers === 1) {
+        // one face: from a little to the side and ahead of it, bees on it climbing every way (that is scale 1)
+        controls.target.set(hive.faceAt[0], 0, 0);
+        camera.position.set(hive.faceAt[0] + 10.7, 1.5, 9);
+      } else {
+        // standing at the end of the middle slot, looking down it: its faces recede on both sides (that is scale 1)
+        controls.target.set(hive.gapX, 0, 0);
+        camera.position.set(hive.gapX, 0.1, hive.half.z + 4.5);
+      }
+    } else {
+      // seen from straight above, over the middle of the stack (a hair off it, so the camera knows which way is up),
+      // and that is its scale 1. The same height over the highest layer however many there are: a tall stack must
+      // not reach up to the camera
+      controls.target.set(0, hive.mid, 0);
+      camera.position.set(0, hive.top + hive.radius * 1.87, hive.radius * 0.003);
+    }
     home = camera.position.distanceTo(controls.target);
     controls.maxDistance = home / SCALES[SCALES.length - 1] + 1;
+    if (hive.kind === 'ball') controls.minDistance = hive.radius * 1.12; // (no nearer than a bee's height and a bit over the bees' backs: x1.16 of the start at 90 degrees)
+    if (hive.kind !== 'ball' && query.has('fov')) setLens(Number(query.get('fov')) || camera.fov); // (a ball's is placed by its lens)
     if (query.has('scale')) seen(Number(query.get('scale')) || 1);
-    renderer.setClearColor(0xffffff); // on white, no floor, no shadows: as a photograph on a light table
-    paper.value.set(0xffffff);
+    if (hive.kind === 'glass') {
+      renderer.setClearColor(0xffffff); // on white, no floor, no shadows: as a photograph on a light table
+      paper.value.set(0xffffff);
+    }
     camera.far = controls.maxDistance * 1.5;
     camera.updateProjectionMatrix();
-    if (bench) hiveBench();
+    await refsReady;
+    if (bench && query.has('debug')) hiveBench(); // (the whole panel is for ?debug)
     level = first;
-    sparser();
+    sparser().then(() => {
+      // the sparser bodies, to the crowd that has the low one: each bee wears its own
+      for (const lv of [2, 3]) hive!.setGeometry(lv, levels[lv] as Record<string, THREE.BufferGeometry | undefined>);
+      buildHeroes();
+    });
     return;
   }
   if (body && !query.has('nofur')) {
@@ -1046,7 +1110,7 @@ function build(all: string[]) {
   shut(stored('bee-bench') === 'shut');
   readout = document.createElement('div');
   readout.className = 'lod';
-  el.append(scaleSlider(), qualityButtons(), readout);
+  el.append(scaleSlider(), lensSlider(), qualityButtons(), readout);
   drawn.px = 0;
   const poses = document.createElement('div');
   poses.className = 'poses';
@@ -1058,21 +1122,11 @@ function build(all: string[]) {
   }
   const many = document.createElement('button');
   many.textContent = 'hive →';
-  many.onclick = () => (location.search = '?hive');
+  many.onclick = () => (location.search = '');
   poses.append(many, pauseButton());
   el.append(poses);
-  if (refNames.length) {
-    const row = document.createElement('div');
-    row.className = 'poses refs';
-    for (const name of refNames) {
-      const b = document.createElement('button');
-      b.textContent = `ref ${name}`;
-      b.dataset.ref = name;
-      b.onclick = () => showRef(shown === name ? '' : name);
-      row.append(b);
-    }
-    el.append(row);
-  }
+  const refRow = refButtons(false);
+  if (refRow) el.append(refRow);
   const groups: [string, (n: string) => boolean][] = [
     ['Wings', (n) => n.startsWith('wing')],
     ['Legs', (n) => /^(leg|pollen)/.test(n)],
@@ -1105,6 +1159,101 @@ function build(all: string[]) {
 }
 
 /** how large it is seen, in steps (and it follows the camera when something else moves it: scaleFollows) */
+/** The lens. The field of view, in degrees, the way a camera is spoken of: wide (a big angle, near, edges bent, depth
+ * exaggerated) or long (a small one, far, flat, things in a row of a size). By default the camera is moved as the
+ * lens changes (a dolly zoom), so that what it looks at stays as large and only the perspective changes: how far
+ * it is from the camera, and how far everything else, is what is then the difference. `?fov=` opens at one, and
+ * `?nodolly` leaves the camera where it is, so that the lens zooms. */
+const FOV = [8, 90];
+const dolly = !query.has('nodolly');
+let lensSlide: HTMLInputElement | undefined, lensSays: HTMLElement | undefined;
+function lens35(fov: number) {
+  return Math.round(12 / Math.tan(THREE.MathUtils.degToRad(fov / 2))); // mm of a 35 mm camera with this field of view tall
+}
+function setLens(wanted: number) {
+  const fov = THREE.MathUtils.clamp(Math.round(wanted), FOV[0], FOV[1]);
+  if (fov === camera.fov) return;
+  if (dolly) {
+    const k = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
+    home *= k;
+    HOME *= k;
+    controls.minDistance *= k;
+    controls.maxDistance *= k;
+    camera.far = Math.max(camera.far, controls.maxDistance * 1.5);
+  }
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  drawn.px = 0; // (what is drawn is by how large it is: the next frame says again)
+  if (lensSlide && lensSays) {
+    lensSlide.value = String(fov);
+    lensSays.textContent = `${fov}° · ${lens35(fov)} mm`;
+  }
+}
+if (!crowd && query.has('fov')) setLens(Number(query.get('fov')) || camera.fov); // (a crowd's camera is placed after)
+function lensSlider() {
+  const row = document.createElement('label');
+  row.className = 'size lens';
+  const slide = document.createElement('input'), says = document.createElement('span');
+  slide.type = 'range';
+  slide.min = String(FOV[0]);
+  slide.max = String(FOV[1]);
+  slide.step = '1';
+  slide.value = String(camera.fov);
+  says.textContent = `${Math.round(camera.fov)}° · ${lens35(camera.fov)} mm`;
+  slide.oninput = () => setLens(Number(slide.value));
+  lensSlide = slide;
+  lensSays = says;
+  row.append('lens', slide, says);
+  return row;
+}
+
+/** the post chain, live: a folded section of sliders and the debug views */
+function postSettings() {
+  const box = document.createElement('details');
+  box.className = 'size post';
+  const title = document.createElement('summary');
+  title.textContent = 'post';
+  box.append(title);
+  const row = (name: string, key: 'dof' | 'ssao' | 'look' | 'focus' | 'dim', min: number, max: number, step: number) => {
+    const label = document.createElement('label');
+    label.className = 'size lens';
+    const slide = document.createElement('input'), says = document.createElement('span');
+    slide.type = 'range';
+    slide.min = String(min);
+    slide.max = String(max);
+    slide.step = String(step);
+    slide.value = String(tune[key]);
+    const show = () => (says.textContent = Number(slide.value).toFixed(step < 1 ? 2 : 0));
+    slide.oninput = () => {
+      tune[key] = Number(slide.value);
+      show();
+    };
+    show();
+    label.append(name, slide, says);
+    box.append(label);
+  };
+  row('dof', 'dof', 0, 4, 0.05);
+  row('ssao', 'ssao', 0, 3, 0.05);
+  row('grade', 'look', 0, 1, 0.05);
+  row('focus', 'focus', -10, 10, 0.1);
+  row('dark', 'dim', 0, 1, 0.05);
+  const views = document.createElement('div');
+  views.className = 'poses';
+  ['picture', 'blur', 'depth'].forEach((name, i) => {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.classList.toggle('on', i === tune.debug);
+    b.onclick = () => {
+      tune.debug = i;
+      views.querySelectorAll('button').forEach((o, j) => o.classList.toggle('on', j === i));
+    };
+    views.append(b);
+  });
+  box.append(views);
+  return box;
+}
+
 function scaleSlider() {
   const size = document.createElement('label');
   size.className = 'size';
@@ -1118,6 +1267,22 @@ function scaleSlider() {
   scaleSays = says;
   size.append('scale', slide, says);
   return size;
+}
+
+/** a button a photograph in process/ref: the bee's (named 1, 2, top, ...) or the hive's (named hive-...) */
+function refButtons(forHive: boolean) {
+  const mine = refNames.filter((n) => n.startsWith('hive') === forHive);
+  if (!mine.length) return undefined;
+  const row = document.createElement('div');
+  row.className = 'poses refs';
+  for (const name of mine) {
+    const b = document.createElement('button');
+    b.textContent = `ref ${name.replace(/^hive-/, '')}`;
+    b.dataset.ref = name;
+    b.onclick = () => showRef(shown === name ? '' : name);
+    row.append(b);
+  }
+  return row;
 }
 
 /** how much is spent on a bee: 1x, 2x, 4x */
@@ -1146,12 +1311,13 @@ function hiveBench() {
   const back = document.createElement('button');
   back.className = 'fold';
   back.textContent = '← one bee';
-  back.onclick = () => (location.search = '');
+  back.onclick = () => (location.search = '?detail');
   readout = document.createElement('div');
   readout.className = 'lod';
   const hold = pauseButton();
   hold.className = 'fold';
-  el.append(back, hold, scaleSlider(), qualityButtons(), readout);
+  const refs = refButtons(true);
+  el.append(back, hold, ...(hive?.kind !== 'glass' ? [lightButton()] : []), scaleSlider(), lensSlider(), qualityButtons(), ...(post ? [postSettings()] : []), ...(refs ? [refs] : []), readout);
   document.body.append(el);
 }
 
@@ -1222,7 +1388,7 @@ function showRef(name: string) {
   }
   // Where the camera now stands is scale 1 for this reference: the slider goes from here, and the photograph
   // shrinks and grows with the bee (refZoom), so the two are always the same size to hold against each other.
-  home = view ? camera.position.distanceTo(controls.target) : HOME;
+  if (!crowd) home = view ? camera.position.distanceTo(controls.target) : HOME;
 }
 
 /** the slider and its number say how large the bee is seen, whoever moved the camera: the slider itself (in its
@@ -1309,70 +1475,151 @@ canvas.addEventListener('pointermove', (e) => nameAt(e.clientX, e.clientY));
 canvas.addEventListener('pointerdown', (e) => nameAt(e.clientX, e.clientY));
 canvas.addEventListener('pointerleave', () => nameAt(-1e4, -1e4));
 
-// ---- the fluff -------------------------------------------------------------------------------------------------------------
-// Fur is soft at its edge, and neither shells nor strands are. So the picture is drawn into a buffer first, and
-// one pass over all of it (however many bees) lets fur spread onto whatever is beside it, and nothing else
-// spread. The buffer's fourth number says what a pixel is: 0 nothing (the paper), 1 something, 2 fur. Being
-// multisampled it is also how much of the pixel is covered, so the paper can be left out of the tone mapping and
-// stay exactly its white. ?fluff=0 draws straight to the window, ?fluff=2 spreads twice as far.
+// ---- the heroes ------------------------------------------------------------------------------------------------------------
+// The crowd is instanced, and wears one level of body and a few shells of coat, which close up is dots. The
+// nearest bees, as many as the quality allows (so many a size), are taken out of the crowd (their instance is
+// scaled to nothing) and drawn as the one bee is: the whole body, and its strands and tufts. A hero is a group of
+// the whole bee's three meshes and its hairs, put where the bee is and given its pose each frame; there are as many
+// as are needed, and one that is not any more goes back in the pool.
+type Hero = { group: THREE.Group; meshes: THREE.Mesh[]; hair: { mesh: THREE.Mesh; names: string[] }[] };
+let heroBase: { body: THREE.Mesh; wing: THREE.Mesh; eye: THREE.Mesh; names: string[][] } | undefined;
+const heroPool: Hero[] = [];
+const heroes = new Map<number, Hero>();
+let heroTick = 0;
+
+function buildHeroes() {
+  const { body, wing: blades, eye } = heroSource;
+  if (!hive || !body || !blades || !eye || query.has('nofur')) return;
+  body.material = part.body.material;
+  blades.material = wing.far!;
+  eye.material = part.eye.material;
+  const start = hairs.length;
+  hairOn(body); // the strands and tufts are children of the body, one mesh a set of targets
+  heroBase = { body, wing: blades, eye, names: hairs.slice(start).map((h) => h.names) };
+}
+
+function newHero(): Hero {
+  const base = heroBase!, group = new THREE.Group();
+  const body = base.body.clone(), blades = base.wing.clone(), eye = base.eye.clone();
+  group.add(body, blades, eye);
+  group.matrixAutoUpdate = false;
+  scene.add(group);
+  return { group, meshes: [body, blades, eye], hair: body.children.map((c, j) => ({ mesh: c as THREE.Mesh, names: base.names[j] })) };
+}
+
+function poseHero(h: Hero, row: Float32Array) {
+  const at: Record<string, number> = {};
+  names.forEach((n, i) => (at[n] = i + 1));
+  for (const mesh of h.meshes) for (const [n, j] of Object.entries(mesh.morphTargetDictionary!)) mesh.morphTargetInfluences![j] = row[at[n]];
+  for (const { mesh, names: ns } of h.hair) ns.forEach((n, j) => (mesh.morphTargetInfluences![j] = row[at[n]]));
+}
+
+const heroPoint = new THREE.Vector3(), heroMatrix = new THREE.Matrix4();
+function chooseHeroes() {
+  if (!hive || !heroBase) return;
+  // as many as the quality says; a bee is one when it is at least 600 / quality pixels to a cm (a little less, to keep it)
+  const cap = quality === 4 ? 20 : quality === 2 ? 10 : 3, need = 600 / quality;
+  const size = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const near: [number, number][] = [];
+  for (let i = 0; i < hive.count; i++) {
+    if (hive.lofi(i)) continue; // (the inner ball's bees stay the sparsest)
+    hive.where(i, heroPoint);
+    const d = camera.position.distanceTo(heroPoint);
+    if (canvas.height / (size * d) >= need * (heroes.has(i) ? 0.9 : 1)) near.push([d, i]);
+  }
+  near.sort((a, b) => a[0] - b[0]);
+  const want = new Set(near.slice(0, cap).map((n) => n[1]));
+  let changed = false;
+  for (const [i, h] of heroes) {
+    if (want.has(i)) continue;
+    hive.hide(i, false);
+    h.group.visible = false;
+    heroPool.push(h);
+    heroes.delete(i);
+    changed = true;
+  }
+  for (const i of want) {
+    if (heroes.has(i)) continue;
+    const h = heroPool.pop() ?? newHero();
+    h.group.visible = true;
+    heroes.set(i, h);
+    hive.hide(i, true);
+    changed = true;
+  }
+}
+
+function placeHeroes() {
+  if (!hive || !heroBase) return;
+  if (heroTick++ % 6 === 0) chooseHeroes();
+  for (const [i, h] of heroes) {
+    hive.matrix(i, heroMatrix);
+    h.group.matrix.copy(heroMatrix);
+    h.group.matrixWorldNeedsUpdate = true;
+    poseHero(h, hive.row(i));
+  }
+}
+
+// ---- the room ----------------------------------------------------------------------------------------------------------------
+// A hive's comb is lit from beneath in a dark room: a warm lamp under it (and the comb's own cells glowing, see
+// hive.ts), the room near black and brown. Light off (the bench's button, ?light=0) it is dim and cold: blue
+// grey where the room's glow was, the bees only a rim of cold light and a glint. The light eases on and off.
+const under = new THREE.DirectionalLight(0xffb347, 0);
+under.position.set(0, -6, 4);
+under.visible = false;
+scene.add(under);
+let lightGoal = query.get('light') === '0' ? 0 : 1;
+const warm = { sun: new THREE.Color(0xffb870), fill: new THREE.Color(0xffa050), room: new THREE.Color(0x0e0703) };
+const cold = { sun: new THREE.Color(0x6f8cc8), fill: new THREE.Color(0x3c5a9a), room: new THREE.Color(0x05070c) };
+function lighting(dt: number) {
+  under.visible = true;
+  lightOn.value += (lightGoal - lightOn.value) * (1 - Math.exp(-dt * 4));
+  const l = lightOn.value;
+  under.intensity = 3.2 * l;
+  sun.color.copy(cold.sun).lerp(warm.sun, l);
+  sun.intensity = THREE.MathUtils.lerp(0.6, 0.3, l);
+  fill.color.copy(cold.fill).lerp(warm.fill, l);
+  fill.intensity = THREE.MathUtils.lerp(0.45, 0.12, l);
+  scene.environmentIntensity = THREE.MathUtils.lerp(0.2, 0.1, l);
+  glow.value = THREE.MathUtils.lerp(0.15, 0.8, l);
+  grade.value.set(THREE.MathUtils.lerp(0.45, 0.85, l), THREE.MathUtils.lerp(0.5, 0.62, l), THREE.MathUtils.lerp(0, 0.2, l)); // how much colour, how bright, how amber
+  paper.value.copy(cold.room).lerp(warm.room, l);
+  renderer.setClearColor(paper.value);
+}
+function lightButton() {
+  const b = document.createElement('button');
+  b.className = 'fold';
+  const say = () => (b.textContent = lightGoal ? 'light: on' : 'light: off');
+  say();
+  b.onclick = () => {
+    lightGoal = lightGoal ? 0 : 1;
+    say();
+  };
+  return b;
+}
+
+// ---- the picture after the scene ---------------------------------------------------------------------------------------------
+// One chain of passes over what was drawn (post.ts): fur let to spread at its edge, the occlusion in creases (SSAO),
+// depth of field, a little bloom and a colour grade. In a crowd, in its dark room, all of them: the photographs it
+// is held against are macro, and shallow, and graded. The one bee on its paper keeps only the fur: the paper is the
+// page's and may not be graded. ?fluff=0 draws straight to the window; ?dof=, ?ssao= and ?look= are how much (0 off,
+// 1 as it is in a crowd) of the others, for either.
 const FLUFF = Number(query.get('fluff') ?? 1);
-const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-const paper = { value: new THREE.Color(0xe8e3d6) };
-const spread = { value: 3 }; // pixels
-const lens = new THREE.Mesh(
-  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)),
-  new THREE.ShaderMaterial({
-    uniforms: { tFrame: { value: buffer.texture }, uPixel: { value: new THREE.Vector2() }, uPaper: paper, uSpread: spread },
-    depthTest: false,
-    depthWrite: false,
-    vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: `
-      uniform sampler2D tFrame;
-      uniform vec2 uPixel;
-      uniform vec3 uPaper;
-      uniform float uSpread;
-      varying vec2 vUv;
-      // a pixel as it is shown: what is there tone mapped, the paper behind it not
-      vec3 shown(vec4 s) {
-        float there = min(s.a, 1.0);
-        vec3 c = s.rgb / max(there, 0.001);
-        #ifdef TONE_MAPPING
-          c = toneMapping(c);
-        #endif
-        return c * there + uPaper * (1.0 - there);
-      }
-      void main() {
-        vec4 here = texture2D(tFrame, vUv);
-        vec3 sum = shown(here);
-        // onto the paper it spreads freely, that is the soft edge; within the fur by half, or the coat is a smear;
-        // onto an eye or a leg beside it only a little
-        float take = max(0.2 + 0.3 * clamp(here.a - 1.0, 0.0, 1.0), 1.0 - min(here.a, 1.0));
-        float n = 1.0, turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
-        for (int i = 0; i < 14; i++) {
-          float r = sqrt((float(i) + 0.5) / 14.0), a = float(i) * 2.39996 + turn;
-          vec4 s = texture2D(tFrame, vUv + vec2(cos(a), sin(a)) * r * uSpread * uPixel);
-          float w = clamp(s.a - 1.0, 0.0, 1.0) * (1.0 - 0.6 * r) * take;
-          sum += shown(s) * w;
-          n += w;
-        }
-        gl_FragColor = linearToOutputTexel(vec4(sum / n, 1.0));
-      }`,
-  }),
-);
-lens.frustumCulled = false;
+const post = FLUFF > 0 ? makePost(renderer) : undefined;
+const paper = post?.paper ?? { value: new THREE.Color(0xe8e3d6) };
+const spread = post?.spread ?? { value: 3 };
 const drew = { tris: 0, calls: 0 };
 
 function draw() {
-  if (FLUFF > 0) {
-    renderer.setRenderTarget(buffer);
-    renderer.setClearAlpha(0);
+  if (post) {
+    // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
+    const focus = camera.position.distanceTo(controls.target) - (hive?.kind === 'ball' ? hive.radius + 0.8 : 0) + tune.focus;
+    const done = post.render(scene, camera, { focus, dof: tune.dof, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, dim: hive?.kind === 'ball' && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
+    drew.tris = done.tris;
+    drew.calls = done.calls;
+  } else {
     renderer.render(scene, camera);
-  } else renderer.render(scene, camera);
-  drew.tris = renderer.info.render.triangles;
-  drew.calls = renderer.info.render.calls;
-  if (FLUFF > 0) {
-    renderer.setRenderTarget(null);
-    renderer.render(lens, camera);
+    drew.tris = renderer.info.render.triangles;
+    drew.calls = renderer.info.render.calls;
   }
 }
 
@@ -1383,8 +1630,7 @@ function resize() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(w, h, false);
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  buffer.setSize(size.x, size.y);
-  (lens.material as THREE.ShaderMaterial).uniforms.uPixel.value.set(1 / size.x, 1 / size.y);
+  post?.resize(size.x, size.y);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -1396,16 +1642,14 @@ function cost(t: number) {
   const px = canvas.height / (2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   shellU.uCell.value = Math.max(0.011, LOD.shell.cell / px);
   spread.value = FLUFF * THREE.MathUtils.clamp(0.016 * px, 1.5, 5);
-  // and the whole crowd wears one level of body, by how large a bee in the middle of it is
-  const want = levelFor((px * quality) / 4);
-  if (want !== level && levels[want].body) {
-    level = want;
-    wear(hive!.meshes, level);
-    since = 0;
-  }
+  // Shells further apart than a few pixels are not fur but balloons round the body. So the coat is as long as its
+  // shells can cover at the spacing the one bee uses (LOD.shell.step pixels), for the bees near the camera (about
+  // one and a half times as large as the middle of the picture): short close up, up to its full length far off.
+  shellU.uLong.value = THREE.MathUtils.clamp((HIVE_SHELLS * LOD.shell.step) / (px * 1.5), 0.04, HAIR.length);
   frames++;
   if (t - since < 1000) return;
-  drawn.text = `${Math.round(px)} px/cm · ${hive!.count} bees · ${BODY_NAME[level]} body · ${Math.round((frames * 1000) / (t - since))} fps`;
+  const [low, tiny, speck, hair] = hive!.counts;
+  drawn.text = `${Math.round(px)} px/cm · ${hive!.count} bees${hive!.away() ? ` (${hive!.away()} away)` : ''}${hive!.kind === 'ball' ? (hive!.layers > 1 ? ' on two balls' : ' on a ball') : hive!.layers > 1 ? ` on ${hive!.layers} ${hive!.kind === 'comb' ? 'faces' : 'layers'}` : ''} · ${hair} hair, ${low} low, ${tiny} tiny, ${speck} speck · ${Math.round((frames * 1000) / (t - since))} fps`;
   frames = 0;
   since = t;
 }
@@ -1414,9 +1658,21 @@ let last = performance.now();
 function frame(t: number) {
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
-  if (hive) paused || hive.step(dt);
+  if (hive) {
+    // what each bee wears is by where the camera is, which has moved even if they have not
+    hive.view.camera = camera;
+    hive.view.height = canvas.height;
+    hive.view.quality = quality;
+    hive.view.force = held;
+    if (paused) hive.refresh();
+    else hive.step(dt);
+    if (hive.kind !== 'glass') lighting(dt);
+    placeHeroes();
+  }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
-  controls.update();
+  controls.autoRotate = hive?.kind === 'ball' && !paused && TURN !== 0;
+  controls.autoRotateSpeed = TURN;
+  controls.update(controls.autoRotate ? dt : undefined);
   if (hive) cost(t);
   else detail();
   anatomy();
@@ -1464,6 +1720,8 @@ if (import.meta.env.DEV) {
         for (let i = 0; i < n; i++) hive?.step(1 / 60);
         return (performance.now() - t0) / n;
       },
+      /** how many bees are heroes now (the nearest, with hair) */
+      heroes: () => heroes.size,
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {
         const count = (tuft: boolean) =>
