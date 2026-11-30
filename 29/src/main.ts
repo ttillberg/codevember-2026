@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, groundAt, onAxis, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, groundAt, lineOf, onAxis, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
@@ -8,6 +8,7 @@ import { createGait, type Stride } from './walk';
 import { createTimeline } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
+import { createSky } from './sky';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -43,6 +44,8 @@ const garden = paintGarden();
 const strokes = strokeMeshes(garden, vantage);
 const gardenScene = new THREE.Scene();
 gardenScene.add(strokes.group);
+// behind every stroke: the dark of the ground below the eye, white and light blue above it (sky.ts)
+gardenScene.add(createSky(strokes.uniforms.uNoise.value));
 // turn round in the garden: the canvas hangs in the white wall of his studio (room.ts)
 if (!studio) gardenScene.add(studioWall(strokes.uniforms.uNoise.value));
 const uniforms = strokes.uniforms;
@@ -130,19 +133,20 @@ function placeCamera() {
 // ---- the portal
 //
 // Across the room the canvas is a painting: the museum's photograph of it, in the room's light. Come
-// nearer and the photograph gives way to the garden painted from the same spot, still flat (it is drawn
-// from where he stood, whatever you do). Once it fills most of your view the eye it is drawn from slides
-// over to yours: the picture opens, and by the time you are at the frame it is a hole in the wall.
+// nearer and the photograph gives way to the garden painted from the same spot, and as soon as it is paint
+// the eye it is drawn from slides over to yours: the picture opens, and by the time you are at the frame it
+// is a hole in the wall.
 
-const IMMERSED = 0.8; // how much of the screen the canvas covers when it starts to follow your eye
+const IMMERSED = 0.8; // how much of the screen the canvas covers when the photograph has given way to the paint (about)
 const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever else
 const OPENING = 3; // seconds the picture takes to open round you, once you are in it
 /** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
 const portal = { fade: 0, open: 0, timed: 0, hold: 1 };
-// The picture stays his, flat, until you are nearly in it: it covers four fifths of the screen, and the frame
-// still shows at its sides (on a wide screen; above and below it on a phone). From there it opens round you,
-// in its own time if you stand, sooner if you walk on: the eye it is drawn from slides over to yours. It is
-// a hole in the wall a hand short of the canvas, however fast you came.
+// The photograph gives way to the paint as you come up to it, done a little before the canvas covers four
+// fifths of the screen. From there it opens round you, in its own time if you stand, sooner if you walk on:
+// the eye it is drawn from slides over to yours. (It used to stay his, flat, until you were nearly in it: the
+// switch to paint read as the moment it came alive, and then nothing moved.) It is a hole in the wall a hand
+// short of the canvas, however fast you came.
 // At a distance r it covers min(1, h/r) × min(1, w/r) of the screen, h and w the distances at which it just
 // fills the screen's height and its width.
 function approach(dt: number) {
@@ -156,12 +160,12 @@ function approach(dt: number) {
   const strokesAt = Math.max(2.7, inside + 0.2); // and the photograph has given way to the strokes before that
   portal.fade = 1 - THREE.MathUtils.smoothstep(reach, strokesAt, strokesAt + 1.6);
   const near = byRoom(eye.x) && d > 0;
-  const into = near && reach < inside;
+  const into = near && reach < strokesAt; // as soon as it is paint
   portal.timed = THREE.MathUtils.clamp(portal.timed + (into ? dt : -dt) / OPENING, 0, 1);
   // Walking on, it opens with the way still to go, so that it is open at the hole however fast you came.
   // (?wade: you are held back instead, as if wading in, and it opens in its own time.)
   // (d, not reach: the eye is above the middle of the canvas, never that near it)
-  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, inside * 0.95));
+  const floor = 1 - THREE.MathUtils.smoothstep(d, OPEN_AT, wade ? OPEN_AT + 0.2 : Math.max(OPEN_AT + 0.2, strokesAt * 0.95));
   portal.open = d > 0 ? Math.max(THREE.MathUtils.smoothstep(portal.timed, 0, 1), floor) : 1;
   // wading: you cannot get to the canvas before it has opened. What is left of the way, over what is left of
   // the time, is as fast as you may go.
@@ -253,7 +257,9 @@ function years() {
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
   const inRoom = through(pose) <= 0;
-  timeline?.update(here, inRoom);
+  // (the line goes by canvas, not by year: over the bridge to the willow, and at the first arch the arches)
+  const line = lineOf(pose.x, pose.z);
+  timeline?.update(line === null ? here : THREE.MathUtils.clamp(year + line, 0, 1), inRoom);
   preview?.update(inRoom ? 'gallery' : placeOf(pose.x, pose.z).at);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.

@@ -123,6 +123,21 @@ export function yearOfPlace(x: number, z: number) {
   const out = t > 6 ? 1 : ss(t, 0.5, 5) * (1 - ss(l, 2, 5)); // leaving the pond through the trees
   return pondYear(z) + (axisYear(t) - pondYear(z)) * out;
 }
+/**
+ * Where you are on the timeline (0 = 1899 … 1 = 1922), or null round the pond, where it is the year of the
+ * place. Its stations are canvases, not years: over the bridge you go from the water lilies to the weeping
+ * willow, at its far foot you are at the willow, and at the first arch at the rose arches, until the top of
+ * the allée, where the house comes.
+ */
+export function lineOf(x: number, z: number): number | null {
+  if (onDeck(x, z)) return Y(1905.5 + (1918.5 - 1905.5) * ss(x, -BRIDGE.half * 0.8, BRIDGE.half * 0.6));
+  const t = along(x, z), l = Math.abs(aside(x, z));
+  const out = t > 6 ? 1 : ss(t, 0.5, 5) * (1 - ss(l, 2, 5));
+  if (out < 0.4 && !(t > -0.5 && l < 3)) return null; // round the pond (and not at the bridge's far foot)
+  const [G0, G1] = AXIS.allee;
+  if (t < G1 - 3) return Y(1918.5 + (1921 - 1918.5) * ss(t, 6, G0 + 2));
+  return Y(1921 + ss(t, G1 - 3, 78.6));
+}
 /** On the deck of the bridge, between its rails: you get on and off it only at its ends. */
 const onDeck = (x: number, z: number) => Math.abs(z) < 0.38 && Math.abs(x) < BRIDGE.half + 0.15;
 /** How high the ground is under you: the deck over its arch, else the level of the banks. */
@@ -131,8 +146,9 @@ export function groundAt(x: number, z: number) {
 }
 /**
  * Where you can walk: round the pond and over the bridge, and on to the house. Through the canvas you are
- * on the strip of bank where he stood, the water at your feet. Not on the water, nor in the reeds along it:
- * down its left bank to the bridge, over it, and out at its north foot. The right bank and the far one are
+ * on the strip of bank where he stood, the water at your feet. Not on the open water of his picture: down
+ * its left bank, or wading through the left of the pond and its reeds, to the bridge, over it, and out at its
+ * north foot. The right bank and the far one are
  * shut (trees, reeds), so the bridge is the only way.
  */
 export function walkable(x: number, z: number) {
@@ -141,7 +157,9 @@ export function walkable(x: number, z: number) {
   if (x > -9.8 && x < 7 && z > -1.5 && z < 9.6) {
     // (round the pond, inside the trees: on the left out past the corner of the water, which widens toward him)
     if (z < -0.7) return false; // the far bank, behind the bridge
-    if (z < WATER.z1 && Math.abs(x) < Math.abs(bankX(Math.sign(x) || 1, z)) + 0.4) return false; // the water and its reeds
+    // the water and its reeds; on the left you may wade in, from the reeds out, and cut across to the bridge
+    // (the open water of his picture, between the reeds, is not for walking on)
+    if (z < WATER.z1 && Math.abs(x) < Math.abs(bankX(Math.sign(x) || 1, z)) + 0.4 && !(x < -edge(z) * 0.8)) return false;
     if (x > 0 && z > 1.7 && z < WATER.z1 + 0.3) return false; // the right bank: only by its north foot
     return true;
   }
@@ -1223,18 +1241,28 @@ function axis(b: Brush) {
   }
   // over the arches the roses meet: a roof of them the length of the allée, so that looking up there is
   // no sky (on the canvas there is none)
-  strip(G0, G1, 6.4, 0.13, 0.015, 1.6, (t) => {
+  // (close under it the marks are drawn small, near as they are, so it takes a thick coat; and its dark is
+  // the green of the leaves, not ground laid in big flat patches, which from under it were holes the other way)
+  strip(G0, G1, 6.4, 0.13, 0.015, 5, (t) => {
     const l = (r() - 0.5) * 6.4, y = RISE + CROWN + 0.1 + r() * 0.9 - (Math.abs(l) / 3.2) ** 2 * 0.8;
     const run: V3 = [E[0] + (r() - 0.5) * 0.6, (r() - 0.5) * 0.4, E[2] + (r() - 0.5) * 0.6];
-    if (r() < 0.1) return b.dab(at(t, l, y + 0.3), run, darkOf(t), darkOf(t), 0.25, 0.14, GROUND);
+    if (r() < 0.25) return b.dab(at(t, l, y + 0.15), run, mix(R.green, darkOf(t), r() * 0.6), R.teal, 0.13, 0.03, COLOUR, 0, 0.012);
     const [c, c2] = archColour(l, y);
     b.dab(at(t, l, y), run, c, c2, 0.13, 0.015, COLOUR, 0, 0.012);
   });
-  // trees in the grass either side
-  for (let t = G0 + 4; t < G1 - 4; t += 9) for (const side of [-1, 1]) {
-    const foot = at(t + (r() - 0.5) * 4, side * (8 + r() * 3.5), 0.1);
-    stem(foot, 2.2, 0.25);
-    head([foot[0], 3.6, foot[2]], 2, 1.7, side);
+  // trees in the grass either side, close enough that through the gaps between the arches and over them it
+  // is leaves, not the house at the end (it is not seen until the end of the allée)
+  for (let t = G0 + 2; t < G1 - 3; t += 5.5) for (const side of [-1, 1]) {
+    const foot = at(t + (r() - 0.5) * 3, side * (6.2 + r() * 3), 0.1);
+    const high = 4.6 + r() * 1.8;
+    stem(foot, high - 1.8, 0.3);
+    head([foot[0], high, foot[2]], 2.6 + r() * 0.9, 2.3 + r() * 0.6, side);
+  }
+  // and at the top of the allée two trees whose heads meet over the way: looking up the allée, the end of
+  // it is leaves; under them, the house opens up
+  for (const side of [-1, 1]) {
+    stem(at(G1 - 1.5, side * 3.4, 0.1), 4.6, 0.35);
+    head(at(G1 - 1.5, side * 1.7, 7.4), 3.3, 2.3, side);
   }
   b.group = GROUP.way;
   // the two yews he kept at the top of the allée, nearest the house (giverny.org: "to please Alice")
@@ -1316,10 +1344,12 @@ function axis(b: Brush) {
   });
   // and the yellow of the sky behind it: from down the allée it is the light at the end
   // (from his stand, looking up, it is all the top of the canvas: deep yellow and orange, pale only low down)
-  for (let i = 0, n = 110 * 50 * per(at(FRONT + 10, 5, 20), 1.2, 0.6, 3.6); i < n; i++) { // (patches every way cover less than level drags: more of them)
-    const l = -50 + r() * 110, y = 4 + 50 * r() ** 1.3;
+  // (only as wide and high as it is seen from his stand and round the house: from down the allée it was a
+  // yellow wall over the arches)
+  for (let i = 0, n = 70 * 30 * per(at(FRONT + 10, 5, 20), 1.2, 0.6, 3.6); i < n; i++) { // (patches every way cover less than level drags: more of them)
+    const l = -30 + r() * 70, y = 4 + 30 * r() ** 1.3;
     const k = fbm(l * 0.1, y * 0.15);
-    const col = Math.abs(l - 5) > 46 && r() < 0.5 ? H.violet : y > 14 ? mix(H.sky, H.orange, k * 0.7) : mix(H.sky, H.cream, k);
+    const col = Math.abs(l - 5) > 30 && r() < 0.5 ? H.violet : y > 14 ? mix(H.sky, H.orange, k * 0.7) : mix(H.sky, H.cream, k);
     // (laid every way, in patches, as the top of the canvas is: no long drags)
     b.dab(at(FRONT + 10 + y * 0.08, l, y), [r() - 0.5, r() - 0.5, (r() - 0.5) * 0.3], col, y > 14 ? H.orange : H.cream, 0.9, 0.75, GROUND);
   }

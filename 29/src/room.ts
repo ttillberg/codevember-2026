@@ -364,18 +364,34 @@ export function studioWall(noise: THREE.Texture) {
         vec3 plaster = vec3(0.87, 0.85, 0.8);
         // the light from the glass roof: lighter toward the top, warm, falling off to the floor
         vec3 c = plaster * (0.68 + 0.32 * smoothstep(-0.3, 6.8, y));
-        // the plaster: a faint mottle, a finer grain
-        float m = texture(uNoise, vec2(x, y) * 0.23).r * 0.6 + texture(uNoise, vec2(x, y) * 1.9).g * 0.4;
-        c *= 0.95 + 0.08 * m;
-        // a greyer dado below a rail, and the moulding along the top
+        // the plaster, close enough to touch: a broad mottle, then the sweeps of the trowel (long, each its own
+        // way), then a grain down to a millimetre, each octave turned so the noise never shows its tiling
+        vec2 w = vec2(x, y);
+        float m = texture(uNoise, w * 0.23).r * 0.6 + texture(uNoise, w * 0.61 + 0.37).g * 0.4;
+        mat2 t1 = mat2(0.94, 0.34, -0.34, 0.94), t2 = mat2(0.5, -0.87, 0.87, 0.5);
+        float sweep = texture(uNoise, (t1 * w) * vec2(0.9, 3.4) + 0.11).b - 0.5;
+        sweep += 0.6 * (texture(uNoise, (t2 * w) * vec2(1.6, 6.0) + 0.53).a - 0.5);
+        float grain = texture(uNoise, (t2 * w) * 7.3).r * 0.5 + texture(uNoise, (t1 * w) * 19.0 + 0.7).g * 0.3 + texture(uNoise, w * 53.0 + 0.2).b * 0.2;
+        // (the fine octaves fade out where they are finer than a pixel, so the far wall does not shimmer)
+        float px = max(fwidth(x), fwidth(y));
+        grain = mix(0.5, grain, 1.0 - smoothstep(0.004, 0.02, px));
+        c *= 0.94 + 0.09 * m + 0.05 * sweep + 0.07 * (grain - 0.5);
+        // a little warmer where the plaster is thicker, a little greyer in the hollows
+        c = mix(c, c * vec3(1.02, 1.0, 0.95), smoothstep(0.1, 0.4, sweep));
+        // a greyer dado below a rail; the rail itself catches the light on top and throws a line of shadow under
         if (y < 1.0) c *= 0.88;
-        c *= 1.0 - 0.25 * smoothstep(0.03, 0.0, abs(y - 1.0));
+        c *= 1.0 + 0.12 * smoothstep(0.025, 0.0, abs(y - 1.02)) - 0.25 * smoothstep(0.02, 0.0, abs(y - 0.97));
+        // a skirting along the floor, and the moulding along the top
+        if (y < 0.0) c *= 0.75;
         c *= 1.0 - 0.3 * smoothstep(0.12, 0.0, abs(y - 6.75));
-        // the wires, hanging down from the top to where the great canvases were hung
+        // the wires, hanging down from the top to where the great canvases were hung: thin, and drawn clean
         for (int i = 0; i < 4; i++) {
           float wx = float[4](-6.1, -3.3, 3.6, 6.4)[i];
-          float w = smoothstep(0.018, 0.0, abs(x - wx)) * step(2.3, y) * step(y, 6.7);
-          c = mix(c, vec3(0.32, 0.3, 0.28), w * 0.8);
+          float aa = fwidth(x) * 1.2;
+          float wire = (1.0 - smoothstep(0.004, 0.004 + aa, abs(x - wx))) * step(2.3, y) * step(y, 6.7);
+          c = mix(c, vec3(0.3, 0.28, 0.26), wire * 0.85);
+          // and the hook at its foot
+          c = mix(c, vec3(0.25, 0.23, 0.2), (1.0 - smoothstep(0.012, 0.012 + aa, length(vec2(x - wx, (y - 2.3) * 1.6)))) * 0.9);
         }
         // the shadow round the opening, where the stretcher stands off the wall
         float dx = abs(x - ${CANVAS_C.x.toFixed(3)}) - ${hw.toFixed(3)}, dy = abs(y - ${cy.toFixed(3)}) - ${hh.toFixed(3)};
