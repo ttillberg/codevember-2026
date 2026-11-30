@@ -307,10 +307,12 @@ class Brush {
     }
     if (this.n === this.cap) this.grow();
     const i = this.n++;
-    this.pos.set(p, i * 3);
-    this.tan.set(t, i * 3);
-    this.col.set(c, i * 3);
-    this.col2.set(c2, i * 3);
+    // (written one by one: a set() from a small array is slow, and this runs a million times)
+    const i3 = i * 3;
+    this.pos[i3] = p[0]; this.pos[i3 + 1] = p[1]; this.pos[i3 + 2] = p[2];
+    this.tan[i3] = t[0]; this.tan[i3 + 1] = t[1]; this.tan[i3 + 2] = t[2];
+    this.col[i3] = c[0]; this.col[i3 + 1] = c[1]; this.col[i3 + 2] = c[2];
+    this.col2[i3] = c2[0]; this.col2[i3 + 1] = c2[1]; this.col2[i3 + 2] = c2[2];
     // No two strokes the same size: most are small, a few are three times that. He changed brush and
     // changed how long he dragged it; a picture laid in one size of mark looks printed.
     const k = this.rand(), k2 = this.rand();
@@ -325,7 +327,11 @@ class Brush {
     this.size[i * 3] = this.gain * len * (1 + v * (0.6 + 2.3 * k * k * k - 1));
     this.size[i * 3 + 1] = this.gain * wid * (1 + v * (0.65 + 1.7 * (0.5 * k + 0.5 * k2) ** 2.5 - 1));
     this.size[i * 3 + 2] = this.year(p);
-    this.params.set([this.rand(), layer, flat, tip ? -(Math.abs(sway) + 1e-4) : sway], i * 4); // (a dab: the sway given negative)
+    const i4 = i * 4;
+    this.params[i4] = this.rand();
+    this.params[i4 + 1] = layer;
+    this.params[i4 + 2] = flat;
+    this.params[i4 + 3] = tip ? -(Math.abs(sway) + 1e-4) : sway; // (a dab: the sway given negative)
     // Late, the mark is not a straight drag: the wrist turns as it goes. A curved stroke is a curve in
     // space; the shader shows as much of its bend as faces the eye.
     let bend: V3 = [0, 0, 0];
@@ -343,7 +349,7 @@ class Brush {
       }
     }
     this.curlTo = null;
-    this.bend.set(bend, i * 3);
+    this.bend[i3] = bend[0]; this.bend[i3 + 1] = bend[1]; this.bend[i3 + 2] = bend[2];
     this.grp[i] = this.group;
     if (this.hole?.(p)) this.n--;
   }
@@ -353,7 +359,10 @@ class Brush {
   }
 }
 
-const dist = (p: V3) => Math.hypot(p[0] - VANTAGE.eye[0], p[1] - VANTAGE.eye[1], p[2] - VANTAGE.eye[2]);
+const dist = (p: V3) => {
+  const x = p[0] - VANTAGE.eye[0], y = p[1] - VANTAGE.eye[1], z = p[2] - VANTAGE.eye[2];
+  return Math.sqrt(x * x + y * y + z * z); // (not Math.hypot: it is slow, and this is called for every point tried)
+};
 /** How much smaller a thing 10 m away is drawn here: stroke counts per square metre follow it. */
 const scaleAt = (p: V3) => Math.min(3, Math.max(0.25, dist(p) / 10));
 
@@ -768,7 +777,14 @@ function foliage(b: Brush) {
     return [Math.sin(a) * rad, y, 4 - Math.cos(a) * rad];
   };
   // the crowns: the wall is not cut off level, it rises and falls in rounded heads, 7 to 12 m
-  const crown = (u: number) => 7 + 5 * fbm(u * 4.5 + 11, 2.3) + 1.2 * Math.sin(u * 23 + 1.3) * fbm(u * 9, 7);
+  const crownAt = (u: number) => 7 + 5 * fbm(u * 4.5 + 11, 2.3) + 1.2 * Math.sin(u * 23 + 1.3) * fbm(u * 9, 7);
+  // (looked up from a table: the loop below is 900 000 points, most of them left out, and the crown was
+  // four noises each, a quarter of the time it takes to paint the garden)
+  const CROWNS = 4096, crowns = Float32Array.from({ length: CROWNS + 1 }, (_, i) => crownAt((i / CROWNS) * 2 - 1));
+  const crown = (u: number) => {
+    const f = (u + 1) * 0.5 * CROWNS, i = Math.min(CROWNS - 1, Math.floor(f));
+    return crowns[i] + (crowns[i + 1] - crowns[i]) * (f - i);
+  };
   for (let i = 0; i < 900000; i++) {
     const u = r() * 2 - 1, y = r() * r() * crown(u);
     const p = wall(u, y);

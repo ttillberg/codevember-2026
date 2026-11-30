@@ -55,16 +55,18 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     alphaToCoverage: true, // the soft edge of a stroke, without blending and without sorting
   });
 
-  // which region each stroke is in
+  // which region each stroke is in (a number for a key: a string made and looked up per stroke was most of
+  // the time this takes)
   const n = s.count;
   const region = new Int32Array(n);
-  const ids = new Map<string, number>();
+  const ids = new Map<number, number>();
   for (let i = 0; i < n; i++) {
     const x = s.pos[i * 3], y = s.pos[i * 3 + 1], z = s.pos[i * 3 + 2];
-    const c = y > 16 ? FAR_CELL : Math.hypot(x, z - 4) < 22 ? CELL : MID_CELL;
-    const ground = s.params[i * 4 + 1] === GROUND_LAYER ? 'g' : 'p';
-    const bent = s.bend[i * 3] || s.bend[i * 3 + 1] || s.bend[i * 3 + 2] ? 'b' : '';
-    const key = `${ground}${bent}${c}:${Math.floor(x / c)},${Math.floor(y / c)},${Math.floor(z / c)}`;
+    const kind = y > 16 ? 2 : Math.hypot(x, z - 4) < 22 ? 0 : 1, c = [CELL, MID_CELL, FAR_CELL][kind];
+    const ground = s.params[i * 4 + 1] === GROUND_LAYER ? 1 : 0;
+    const bent = s.bend[i * 3] || s.bend[i * 3 + 1] || s.bend[i * 3 + 2] ? 1 : 0;
+    // (each cell index well inside ±512: the garden is a few hundred metres across)
+    const key = ((((ground * 2 + bent) * 3 + kind) * 1024 + Math.floor(x / c) + 512) * 1024 + Math.floor(y / c) + 512) * 1024 + Math.floor(z / c) + 512;
     let id = ids.get(key);
     if (id === undefined) ids.set(key, (id = ids.size));
     region[i] = id;
@@ -73,10 +75,18 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   // from the vantage point, with the step toward the eye that each layer gets (0.0004 in clip space)
   const depth = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const d = Math.max(0.05, Math.hypot(s.pos[i * 3] - vantage.x, s.pos[i * 3 + 1] - vantage.y, s.pos[i * 3 + 2] - vantage.z));
+    const x = s.pos[i * 3] - vantage.x, y = s.pos[i * 3 + 1] - vantage.y, z = s.pos[i * 3 + 2] - vantage.z;
+    const d = Math.max(0.05, Math.sqrt(x * x + y * y + z * z));
     depth[i] = -0.1 / d - 0.0004 * s.params[i * 4 + 1];
   }
-  const order = Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => region[a] - region[b] || depth[a] - depth[b]);
+  // (by region with a count, which keeps the order of the strokes within each; then each region by depth.
+  // The same order as one sort by both, in a fraction of the time)
+  const regions = ids.size, first = new Int32Array(regions + 1);
+  for (let i = 0; i < n; i++) first[region[i] + 1]++;
+  for (let r = 0; r < regions; r++) first[r + 1] += first[r];
+  const order = new Uint32Array(n), fill = first.slice(0, regions);
+  for (let i = 0; i < n; i++) order[fill[region[i]]++] = i;
+  for (let r = 0; r < regions; r++) order.subarray(first[r], first[r + 1]).sort((a, b) => depth[a] - depth[b]);
   const sorted = (src: Float32Array, k: number) => {
     const out = new Float32Array(n * k);
     for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) out[i * k + j] = src[order[i] * k + j];
