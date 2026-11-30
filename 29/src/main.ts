@@ -582,7 +582,7 @@ if (query.has('debug')) {
   void import('./debug').then(({ debugPanel }) => debugPanel({
     wet,
     smudge: smudger.uniforms,
-    paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace },
+    paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace, uLumpAmount: uniforms.uLumpAmount },
     get wetness() { return smudge; },
     set wetness(v: number) { smudge = v; },
     get year() { return year; },

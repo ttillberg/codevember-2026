@@ -14,6 +14,7 @@
 uniform sampler2D uNoise;   // 64 px of white noise, bilinear, repeating: all the randomness in a stroke
 uniform float uThreads;     // threads across the canvas
 uniform float uSmudge;      // how wet the paint under a stroke still was: 0 every mark apart, 1 all of it worked together
+uniform float uLumpAmount; // ?debug: how much of the paint has lumps on it, 0 none … 1 all of it
 uniform float uTrace;       // ?debug: 0 the paint, 1 each mark in a flat colour of its own, 2 only the line the brush ran, 3 a colour per thing
 
 in vec2 vUv;       // −1…1, x along the stroke
@@ -120,7 +121,8 @@ void main() {
   // same relief, with the grooves the bristles leave along the stroke cut deeper
   float relief = height + 0.45 * (bristle - 0.5) * (1.0 - ground) + 0.2 * (fine.r - 0.5);
   vec2 slope = vec2(dFdx(height), dFdy(height));
-  float lit = clamp(dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0);
+  // (from the upper left: the normal leans against the slope, so a rise toward the light is in shade)
+  float lit = clamp(-dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0);
   col *= 0.90 + 0.16 * paint;                                          // thin paint is darker, the ground shows through
   col += lit * mix(0.07, 0.16, max(impasto, vYear));
   col *= 1.0 + (weave - 0.42) * 0.16 * seen;
@@ -141,6 +143,8 @@ void main() {
   vec3 lw = vWorld * 0.16;
   float ln = (texture(uNoise, lw.xy).r + texture(uNoise, lw.zy + 0.37).g + texture(uNoise, lw.xz + 0.71).b) / 3.0;
   float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
-  float lumps = (smoothstep(0.5, 0.78, ln) * 0.8 + (ln2 - 0.5) * 0.35) * smoothstep(0.35, 0.95, vYear);
+  // (how many: where the field rises past a level, lower the more; their height is the smudge pass's)
+  float level = mix(0.86, 0.3, uLumpAmount);
+  float lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.35, 0.95, vYear);
   outGroup = vec4(vGroup, vDepth, relief, lumps);
 }

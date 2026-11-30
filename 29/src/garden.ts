@@ -665,7 +665,10 @@ function banks(b: Brush) {
       if (r() > 0.2 / (sc * sc)) continue;
       const k = fbm(x * 0.8 + 3, z * 0.8);
       const ground = r() < 0.25;
-      b.dab(p, [(r() - 0.5) * 0.6, 1, (r() - 0.5) * 0.3], ground ? under(k) : mix(P.grassDark, P.grassMid, k), P.olive, ground ? 0.3 : 0.16, ground ? 0.16 : 0.035, ground ? GROUND : COLOUR, 0, 0.005);
+      // (on the left, out of his picture and seen from above off the path, the dark under the grass lies
+      // down in it, and is more green than brown: standing up it was a field of red bars)
+      if (ground && side < 0) b.dab([p[0], p[1] - 0.05, p[2]], [r() - 0.5, 0, r() - 0.5], mix(under(k), P.grassDark, 0.6), P.olive, 0.3, 0.16, GROUND, 1);
+      else b.dab(p, [(r() - 0.5) * 0.6, 1, (r() - 0.5) * 0.3], ground ? under(k) : mix(P.grassDark, P.grassMid, k), P.olive, ground ? 0.3 : 0.16, ground ? 0.16 : 0.035, ground ? GROUND : COLOUR, 0, 0.005);
     }
     for (let i = 0; i < 46; i++) {
       const z = -0.8 + r() * 7.5;
@@ -694,6 +697,25 @@ function banks(b: Brush) {
     b.dab(p, [(r() - 0.5) * 0.6, 1, (r() - 0.5) * 0.3], ground ? under(k) : mix(P.grassDark, P.grassBright, k), P.straw, 0.2, ground ? 0.12 : 0.03, ground ? GROUND : COLOUR, 0, 0.004);
   }
   for (let x = -9; x < 9; x += 0.5) if (Math.abs(x) > 2.6) clump(b, [x + (r() - 0.5) * 0.4, 0, 7.1 + r() * 0.5], 0.4 + r() * 0.5, 0.4, 18, P.grassDark, P.grassMid);
+  // a mat of grass lying flat under it all, on the left bank and where he stood: looking down from the path,
+  // the upright tufts are seen end on and the ground showed between them. Out of his picture.
+  for (let i = 0; i < 30000; i++) {
+    let x: number, y: number, z: number;
+    if (r() < 0.55) {
+      z = -0.7 + r() * 7.9;
+      const x0 = Math.abs(bankX(-1, z));
+      if (x0 > 9.3) continue;
+      const out = r();
+      x = -(x0 + 0.15 + out * (9.5 - x0));
+      y = 0.1 + out * 0.5 + noise(x, z) * 0.15 - 0.04; // (under the tufts of the land behind the reeds)
+    } else {
+      x = (r() * 2 - 1) * 9;
+      z = 7.2 + r() * 3;
+      y = 0.12 + noise(x, z) * 0.1 - 0.03;
+    }
+    const k = fbm(x * 0.8 + 3, z * 0.8);
+    b.dab([x, y, z], [r() - 0.5, 0, r() - 0.5], mix(mix(P.grassDark, P.grassMid, k), P.olive, r() * 0.4), P.grassDark, 0.45, 0.25, GROUND, 1);
+  }
 }
 
 // ---- the path round the pond
@@ -870,7 +892,7 @@ const D: V3 = [DX, 0, DZ], E: V3 = [-DZ, 0, DX]; // along the axis, and across i
 
 /** The gap the path leaves in the trees and on the bank. */
 function gap(p: V3) {
-  if (p[1] < 1.4 && onPondPath(p[0], p[2]).d < PATH_HALF + 0.12) return true; // the path round the pond
+  if (p[1] < 1.4 && onPondPath(p[0], p[2]).d < PATH_HALF + 0.02) return true; // the path round the pond (its grassy edge carries on over the bank)
   const t = along(p[0], p[2]), l = Math.abs(aside(p[0], p[2]));
   if (p[1] < 2 && Math.hypot(p[0] - 4.5, p[2] - 1.0) < 1.35) return true; // the bank at the foot of the bridge
   return p[1] < 4.8 && t > -0.3 && t < 9 && l < (t < 2 ? 1.0 : 1.9);

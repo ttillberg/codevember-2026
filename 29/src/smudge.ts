@@ -74,9 +74,14 @@ void main() {
   vec2 marks = vec2(hx1 - hx0, hy1 - hy0) * 0.5;
   // and the lumps on top of it all, with theirs: they go over the edges between things, as the paint was
   // laid over them, so they count everywhere
-  vec2 lumps = vec2(gx1.w - gx0.w, gy1.w - gy0.w) * 0.5;
+  // (a neighbour with no paint, the ground between strokes, is level: its channels hold the clear colour)
+  float lx0 = gx0.x > 0.5 ? gx0.w : g0.w, lx1 = gx1.x > 0.5 ? gx1.w : g0.w;
+  float ly0 = gy0.x > 0.5 ? gy0.w : g0.w, ly1 = gy1.x > 0.5 ? gy1.w : g0.w;
+  vec2 lumps = vec2(lx1 - lx0, ly1 - ly0) * 0.5;
+  // the light from the upper left: a slope facing it is one rising away from it, so the sign is turned
+  // (the normal of a height field leans against its slope)
   const vec2 LIGHT = vec2(-0.55, 0.83);
-  float lit = clamp(dot(marks, LIGHT) * uBump + dot(lumps, LIGHT) * uLumps, -0.45, 0.45);
+  float lit = clamp(-(dot(marks, LIGHT) * uBump + dot(lumps, LIGHT) * uLumps), -0.45, 0.45);
   c *= 1.0 + lit;
   c += max(lit, 0.0) * 0.12;                                // a little sheen on the tops
   outColor = vec4(c, 1.0);

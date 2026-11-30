@@ -43,7 +43,7 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     glslVersion: THREE.GLSL3,
     vertexShader,
     fragmentShader,
-    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 2 }, uNear: { value: 0.08 }, uSize: { value: 1.16 }, uSway: { value: 1.43 }, uTrace: { value: 0 } }, // (the near cap, size and sway set by eye in ?debug)
+    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 2 }, uNear: { value: 0.08 }, uSize: { value: 1.16 }, uSway: { value: 1.43 }, uTrace: { value: 0 }, uLumpAmount: { value: 0.64 } }, // (0.64: the level the lumps had before, 0.5) // (the near cap, size and sway set by eye in ?debug)
     depthFunc: THREE.LessDepth, // of two strokes at one depth (the water is flat) the first drawn stays, the other is not shaded
     side: THREE.DoubleSide,
     alphaToCoverage: true, // the soft edge of a stroke, without blending and without sorting
