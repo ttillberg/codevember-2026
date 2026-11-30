@@ -1131,8 +1131,12 @@ function axis(b: Brush) {
     for (let i = 0; i < ropes; i++) {
       const a = r() * 6.283, sheaf = fbm(a * 2.2 + foot[2], foot[0]);
       if (sheaf < 0.42 && r() < 0.8) continue; // between two sheaves
-      const q = r() < 0.75 ? 0.62 + 0.38 * Math.sqrt(r()) : Math.sqrt(r()), rho = rad * q;
-      const top = foot[1] + high * (1 - 0.3 * q * q), end = foot[1] + 0.35 + r() * 1.8 * (1 - q * 0.6);
+      // (the crown is closed overhead, as on the canvas, where its top is out of the picture: the ropes start
+      // at the top of it, over the boughs, and inside it they are short, a roof of leaves that leaves the
+      // trunk to be seen)
+      const q = r() < 0.65 ? 0.62 + 0.38 * Math.sqrt(r()) : Math.sqrt(r()), rho = rad * q;
+      const top = foot[1] + high * (1.02 - 0.1 * q * q);
+      const end = q < 0.6 ? top - 1.2 - r() * 2.6 * (0.4 + q) : foot[1] + 0.35 + r() * 1.8 * (1 - q * 0.6);
       // lit on the side of the sun, and sheaf by sheaf
       const lit = 0.5 + 0.3 * Math.cos(a - sun) * q + (fbm(a * 1.3 + foot[0], q * 3) - 0.5) * 1.1 + (r() - 0.5) * 0.25;
       const k = r(), phase = r() * 6.283, wave = 0.1 + r() * 0.12;
@@ -1151,7 +1155,7 @@ function axis(b: Brush) {
   // the light is from the south-west, behind you and to the left as you go up
   const SUN = Math.atan2(-DZ - DX * 0.6, -DX + DZ * 0.6);
   b.group = GROUP.willow;
-  for (const [[t, l, rad], high] of WILLOWS.map((w, i) => [w, [9.5, 8.5][i]] as const)) willow(at(t, l, 0.12), high, rad, SUN);
+  for (const [[t, l, rad], high] of WILLOWS.map((w, i) => [w, [11, 9.8][i]] as const)) willow(at(t, l, 0.12), high, rad, SUN);
   b.group = GROUP.way;
 
   // ---- a mass round a point: the head of a tree, a yew, a rose bush
