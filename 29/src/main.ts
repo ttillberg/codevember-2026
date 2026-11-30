@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AXIS_YAW, groundAt, lineOf, onAxis, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
+import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM, studioWall } from './room';
@@ -68,7 +69,9 @@ gardenScene.add(createSky(strokes.uniforms.uNoise.value));
 if (!studio) gardenScene.add(studioWall(strokes.uniforms.uNoise.value));
 const uniforms = strokes.uniforms;
 
-const photo = new THREE.TextureLoader().load(new URL('../ref/japanese-footbridge-1899-nga.jpg', import.meta.url).href);
+// (the museum's photograph, 1200 px wide: it is a photograph only from across the room, at most a third of the
+// height of the screen before it turns to paint. ref/ keeps the full one, 1920 px, 1.5 MB, for the workbench)
+const photo = new THREE.TextureLoader().load(wallPhoto);
 photo.colorSpace = THREE.SRGBColorSpace;
 photo.anisotropy = renderer.capabilities.getMaxAnisotropy();
 const room = buildRoom(photo, uniforms.uNoise.value);
@@ -554,7 +557,8 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   const ref = document.createElement('img');
-  ref.src = new URL('../ref/japanese-footbridge-1899-nga.jpg', import.meta.url).href;
+  // (the full photograph, from ref/ as the dev server has it: as an import the build shipped 1.5 MB for the workbench)
+  ref.src = '/ref/japanese-footbridge-1899-nga.jpg';
   ref.style.cssText = 'position:fixed;top:0;left:0;height:100vh;object-fit:contain;pointer-events:none;display:none;z-index:1';
   document.body.append(ref);
   let mode = 0;
