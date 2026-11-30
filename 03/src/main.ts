@@ -1310,6 +1310,159 @@ const presetDock = document.getElementById('preset-dock') as HTMLElement;
 
 const ASSET_BASE = import.meta.env.BASE_URL ?? '/';
 const presetButtons = new Map<string, HTMLButtonElement>();
+
+// Responsive preset strip with left/right arrows (shows 3 on mobile, 5/7 on tablet, all 9 on desktop)
+const presetStrip = document.createElement('div');
+presetStrip.className = 'preset-strip';
+
+function createPresetArrowButton(dir: -1 | 1): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `preset-arrow ${dir < 0 ? 'preset-arrow-prev' : 'preset-arrow-next'}`;
+  btn.setAttribute('aria-label', dir < 0 ? 'Previous flavors' : 'Next flavors');
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svgNS, 'path');
+  path.setAttribute('d', dir < 0 ? 'M10 3.25L5.25 8L10 12.75' : 'M6 3.25L10.75 8L6 12.75');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.9');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  btn.appendChild(svg);
+  return btn;
+}
+
+const presetPrevBtn = createPresetArrowButton(-1);
+const presetNextBtn = createPresetArrowButton(1);
+const presetViewport = document.createElement('div');
+presetViewport.className = 'preset-viewport';
+const presetTrack = document.createElement('div');
+presetTrack.className = 'preset-track';
+presetViewport.appendChild(presetTrack);
+presetStrip.append(presetPrevBtn, presetViewport, presetNextBtn);
+presetDock.appendChild(presetStrip);
+
+let visiblePresetCount = POPSICLE_PRESETS.length;
+let presetCarouselOffset = 0;
+let suppressPresetClickUntil = 0;
+
+function computeVisiblePresetCount(vw: number): number {
+  if (vw <= 600) return 3;
+  if (vw <= 740) return 5;
+  if (vw <= 860) return 7;
+  return POPSICLE_PRESETS.length;
+}
+
+function getActivePresetIndex(): number {
+  for (let i = 0; i < POPSICLE_PRESETS.length; i++) {
+    if (recipesMatch(currentRecipe, POPSICLE_PRESETS[i].recipe)) return i;
+  }
+  return -1;
+}
+
+function renderPresetCarousel() {
+  const total = POPSICLE_PRESETS.length;
+  const maxOffset = Math.max(0, total - visiblePresetCount);
+  presetCarouselOffset = clamp(presetCarouselOffset, 0, maxOffset);
+  const paginated = visiblePresetCount < total;
+
+  presetStrip.classList.toggle('is-paginated', paginated);
+  presetStrip.style.setProperty('--preset-visible', String(visiblePresetCount));
+  presetStrip.style.setProperty('--preset-offset', String(presetCarouselOffset));
+
+  presetPrevBtn.disabled = !paginated || presetCarouselOffset <= 0;
+  presetNextBtn.disabled = !paginated || presetCarouselOffset >= maxOffset;
+
+  for (let i = 0; i < total; i++) {
+    const btn = presetButtons.get(POPSICLE_PRESETS[i].id);
+    if (!btn) continue;
+    const inView = !paginated || (i >= presetCarouselOffset && i < presetCarouselOffset + visiblePresetCount);
+    btn.classList.toggle('is-offscreen', !inView);
+  }
+}
+
+function ensurePresetIndexVisible(index: number) {
+  if (index < 0) return;
+  const total = POPSICLE_PRESETS.length;
+  if (visiblePresetCount >= total) {
+    presetCarouselOffset = 0;
+    renderPresetCarousel();
+    return;
+  }
+  if (index < presetCarouselOffset || index >= presetCarouselOffset + visiblePresetCount) {
+    const maxOffset = Math.max(0, total - visiblePresetCount);
+    // Align cleanly to page boundary on mobile/tablet so the first 3 stay [0,1,2] when index 0 is selected
+    presetCarouselOffset = clamp(
+      Math.floor(index / visiblePresetCount) * visiblePresetCount,
+      0,
+      maxOffset,
+    );
+  }
+  renderPresetCarousel();
+}
+
+function shiftPresetCarousel(dir: -1 | 1) {
+  const total = POPSICLE_PRESETS.length;
+  const maxOffset = Math.max(0, total - visiblePresetCount);
+  if (maxOffset <= 0) return;
+  presetCarouselOffset = clamp(presetCarouselOffset + dir * visiblePresetCount, 0, maxOffset);
+  renderPresetCarousel();
+  if (!dockHovered && activePopover === null) expandPresetDock(2200);
+}
+
+function syncResponsivePresetLayout() {
+  const nextVisible = computeVisiblePresetCount(window.innerWidth);
+  const changed = nextVisible !== visiblePresetCount;
+  visiblePresetCount = nextVisible;
+  if (changed) {
+    const activeIdx = getActivePresetIndex();
+    if (activeIdx >= 0) {
+      ensurePresetIndexVisible(activeIdx);
+    } else {
+      renderPresetCarousel();
+    }
+  } else {
+    renderPresetCarousel();
+  }
+}
+
+presetPrevBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  shiftPresetCarousel(-1);
+});
+presetNextBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  shiftPresetCarousel(1);
+});
+
+// Touch / pointer horizontal swipe on the preset strip when paginated
+let stripSwipe: { id: number; startX: number; startY: number; handled: boolean } | null = null;
+presetViewport.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || visiblePresetCount >= POPSICLE_PRESETS.length) return;
+  stripSwipe = { id: e.pointerId, startX: e.clientX, startY: e.clientY, handled: false };
+});
+presetViewport.addEventListener('pointermove', (e) => {
+  if (!stripSwipe || e.pointerId !== stripSwipe.id || stripSwipe.handled) return;
+  const dx = e.clientX - stripSwipe.startX;
+  const dy = e.clientY - stripSwipe.startY;
+  if (Math.abs(dx) >= 26 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    stripSwipe.handled = true;
+    suppressPresetClickUntil = performance.now() + 320;
+    shiftPresetCarousel(dx < 0 ? 1 : -1);
+  }
+});
+const clearStripSwipe = (e: PointerEvent) => {
+  if (stripSwipe && e.pointerId === stripSwipe.id) stripSwipe = null;
+};
+presetViewport.addEventListener('pointerup', clearStripSwipe);
+presetViewport.addEventListener('pointercancel', clearStripSwipe);
+
 for (let i = 0; i < POPSICLE_PRESETS.length; i++) {
   const preset = POPSICLE_PRESETS[i];
   const btn = document.createElement('button');
@@ -1329,6 +1482,10 @@ for (let i = 0; i < POPSICLE_PRESETS.length; i++) {
   img.decoding = 'async';
   btn.appendChild(img);
   btn.addEventListener('click', (e) => {
+    if (performance.now() < suppressPresetClickUntil) {
+      e.preventDefault();
+      return;
+    }
     // On touch/peeking state, tapping the active popsicle expands the full bar; tapping another switches immediately!
     if (presetDock.classList.contains('is-peeking') && recipesMatch(currentRecipe, preset.recipe)) {
       e.preventDefault();
@@ -1338,9 +1495,14 @@ for (let i = 0; i < POPSICLE_PRESETS.length; i++) {
     applyPreset(preset);
     if (!dockHovered && activePopover === null) expandPresetDock(1800);
   });
-  presetDock.appendChild(btn);
+  btn.addEventListener('focus', () => {
+    ensurePresetIndexVisible(i);
+  });
+  presetTrack.appendChild(btn);
   presetButtons.set(preset.id, btn);
 }
+
+syncResponsivePresetLayout();
 
 // Etched glass vertical separator dividing PRESETS | Recipe slots
 const presetSep = document.createElement('span');
@@ -1764,7 +1926,14 @@ function setActivePopover(next: PopoverKind | null) {
   }
 }
 
-window.addEventListener('resize', positionActivePopover, { passive: true });
+window.addEventListener(
+  'resize',
+  () => {
+    syncResponsivePresetLayout();
+    positionActivePopover();
+  },
+  { passive: true },
+);
 presetDock.addEventListener('scroll', positionActivePopover, { passive: true });
 
 function setCustomizeOpen(open: boolean) {
@@ -1777,8 +1946,10 @@ function updatePresetPeekShift() {
     presetDock.style.setProperty('--peek-shift', '0px');
     return;
   }
-  const btnCenter = activeBtn.offsetLeft + activeBtn.offsetWidth * 0.5;
-  const dockCenter = presetDock.clientWidth * 0.5;
+  const dockRect = presetDock.getBoundingClientRect();
+  const btnRect = activeBtn.getBoundingClientRect();
+  const btnCenter = btnRect.left - dockRect.left + btnRect.width * 0.5;
+  const dockCenter = dockRect.width * 0.5;
   presetDock.style.setProperty('--peek-shift', `${(dockCenter - btnCenter).toFixed(1)}px`);
 }
 
@@ -1911,15 +2082,22 @@ function applyPreset(preset: PopsiclePreset) {
 }
 
 function syncPresetUI() {
+  let activeIdx = -1;
   for (let i = 0; i < POPSICLE_PRESETS.length; i++) {
     const preset = POPSICLE_PRESETS[i];
     const btn = presetButtons.get(preset.id);
     if (!btn) continue;
     const active = recipesMatch(currentRecipe, preset.recipe);
+    if (active) activeIdx = i;
     btn.setAttribute('aria-pressed', String(active));
     btn.title = active
       ? `${preset.name} — click for new mix (${i + 1})`
       : `${preset.name} (${i + 1})`;
+  }
+  if (activeIdx >= 0) {
+    ensurePresetIndexVisible(activeIdx);
+  } else {
+    renderPresetCarousel();
   }
   updatePresetPeekShift();
 }
@@ -2047,6 +2225,22 @@ window.addEventListener('keydown', (e) => {
     buildPopsicle(currentSeed + 1, DEFAULT_INITIAL_MELT);
   } else if (e.key === 'c' || e.key === 'C') {
     setCustomizeOpen(activePopover === null);
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    const total = POPSICLE_PRESETS.length;
+    const curIdx = getActivePresetIndex();
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    const nextIdx =
+      curIdx >= 0
+        ? (curIdx + dir + total) % total
+        : dir > 0
+          ? 0
+          : total - 1;
+    const preset = POPSICLE_PRESETS[nextIdx];
+    if (preset) {
+      applyPreset(preset);
+      expandPresetDock(1800);
+    }
   } else if (e.key >= '1' && e.key <= '9') {
     const preset = POPSICLE_PRESETS[Number(e.key) - 1];
     if (preset) {
