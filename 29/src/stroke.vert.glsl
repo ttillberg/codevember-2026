@@ -34,6 +34,7 @@ out float vLayer;
 out vec2 vCanvas;         // where on his canvas this bit of paint is, −1…1
 out float vBent;          // 1 for a stroke laid along a curve
 out float vTip;           // 1 for a dab
+out float vWater;         // 1 for a mark of the water itself (not a pad, not a flower): laid flat
 out vec3 vWorld;          // where the paint is in the garden: for the lumps that lie on top of it all
 flat out float vGroup;
 out float vDepth;         // metres from the eye, along the view
@@ -218,5 +219,6 @@ void main() {
   vYear = t;
   vBent = bent;
   vTip = tip;
+  vWater = step(2.5, flatK);
   gl_Position = clip;
 }

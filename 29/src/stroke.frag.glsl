@@ -26,6 +26,7 @@ in float vLayer;
 in vec2 vCanvas;
 in float vBent;    // laid along a curve already (stroke.vert.glsl): no more bend here
 in float vTip;     // a dab, put on with the tip: round and thick, as a flower or a light
+in float vWater;   // a mark of the water: thin and flat, it stands up hardly at all
 in vec3 vWorld;
 flat in float vGroup;
 in float vDepth;
@@ -124,9 +125,10 @@ void main() {
   // the marks stand up more early, where they are small and many, than late, where the lumps take over:
   // the smudge pass's bump is for the house (0.4), this makes it 1.4 round the pond (both set by eye)
   relief *= mix(3.5, 1.0, smoothstep(0.5, 0.95, vYear));
+  relief *= 1.0 - 0.75 * vWater; // (the water is laid thin and flat: its marks were the most bumped of all)
   vec2 slope = vec2(dFdx(height), dFdy(height));
   // (from the upper left: the normal leans against the slope, so a rise toward the light is in shade)
-  float lit = clamp(-dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0);
+  float lit = clamp(-dot(slope, vec2(-0.55, 0.83)) * mix(4.0, 9.0, impasto), -1.0, 1.0) * (1.0 - 0.65 * vWater);
   col *= 0.90 + 0.16 * paint;                                          // thin paint is darker, the ground shows through
   col += lit * mix(0.07, 0.16, max(impasto, vYear));
   col *= 1.0 + (weave - 0.42) * 0.16 * seen;
