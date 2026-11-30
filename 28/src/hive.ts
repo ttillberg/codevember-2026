@@ -50,7 +50,8 @@ const NEAR = 1.3; // cm: closer than this to another (middle to middle), a bee g
 // later it comes up out of the same hole.
 const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2; // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
 const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
-const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34; // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
+const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
+const BALL = new THREE.Color(new URLSearchParams(location.search).get('ball') ?? '#c9781f'); // the ball's colour: the bees' amber (?ball=%23111 for black) // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
 const CROWD = 2.4; // cm: within this the others are a crowd, and a bee leans out of it
 const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
 // ?hide=cells,coat,body,wing,eye: leave a kind of thing out of the picture, to see what the frame costs (with ?gpu); a level
@@ -371,11 +372,11 @@ export function makeHive(
   // the outer ball is as crowded as one alone would be with its share of the bees
   const R = radius ? Math.max(radius, 2.5) : Math.sqrt((count * share[0] * BALL_ROOM) / (4 * Math.PI));
   const radiusOf = (k: number) => R * RATIO[k]; // (the radius of the ball a layer is)
-  // A dark, polished ball under the bees: what they stand on, now that there is no comb (their feet are at R). Its six holes
+  // A polished ball under the bees, amber like them (?ball=): what they stand on, now that there is no comb (their feet are at R). Its six holes
   // are tunnels, as in a bowling ball: a wall of the same dark, lit, and a floor at the bottom, deeper than a bee goes.
   const holeCos = Math.cos(HOLE_R / R);
   // and the name on it, big, printed in white where the camera first looks (see decal)
-  const shell = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.28, metalness: 0.0, emissive: 0xffffff, emissiveMap: decal('HIVE-28'), emissiveIntensity: 0.85 });
+  const shell = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0, emissive: 0xffffff, emissiveMap: decal('HIVE-28'), emissiveIntensity: 0.85 });
   shell.onBeforeCompile = (shader) => {
     shader.uniforms.uCos = { value: holeCos };
     shader.vertexShader = shader.vertexShader
@@ -395,7 +396,7 @@ export function makeHive(
   group.add(ground);
   const DEPTH = SINK + 0.5;
   // the wall catches the light at its lip and goes dark down the tunnel (the cylinder's v runs from its floor, 0, to its lip, 1)
-  const wall = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.4, side: THREE.DoubleSide });
+  const wall = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.4, side: THREE.DoubleSide });
   wall.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vLip;')

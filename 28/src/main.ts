@@ -18,8 +18,8 @@ const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 2000;
 const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, for looking at, holds still)
 // What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
 const tune = {
-  dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
-  ssao: Number(query.get('ssao') ?? (crowd ? 1 : 0)), // dark in creases
+  dof: Number(query.get('dof') ?? (crowd ? 4 : 0)), // blur away from the focus, 0 none
+  ssao: Number(query.get('ssao') ?? (crowd ? 1.8 : 0)), // dark in creases
   look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
   focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
   dim: crowd === 1 || (crowd > 0 && !query.has('dark')) ? 0 : 1, // how dark what is far from the hive goes (one bee, or a white room: not at all)
