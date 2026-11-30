@@ -40,7 +40,19 @@ const v3 = () => new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** One frond into the buffers: rachis from `base` arching out along `out`. */
-function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: number, rise: number, droop: number, stage: number, phase: number, rand: () => number) {
+function addFrond(
+  b: Buf,
+  lod: Lod,
+  base: THREE.Vector3,
+  out: THREE.Vector3,
+  L: number,
+  rise: number,
+  droop: number,
+  stage: number,
+  phase: number,
+  shadeSeed: number,
+  rand: () => number,
+) {
   const { pinnae: PINNAE, rows: ROWS, segs: RACHIS_SEGS } = lod;
   // the rachis: a cubic bezier, up out of the crown, arching over, the tip hooking down (a quadratic, it could only
   // bend once and read stiff)
@@ -59,10 +71,11 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
   };
   const side = new THREE.Vector3().crossVectors(out, UP).normalize();
   const P = v3(), T = v3(), N = v3();
-  const frondAttr = (t: number) => [stage, phase, t, rand()]; // autumn stage, sway phase, along the frond, seed
+  // Deterministic per-frond brightness tint so LOD 0, LOD 1, and LOD 2 keep identical colour & variation
+  const frondAttr = (t: number, tint = shadeSeed) => [stage, phase, t, tint];
   if (lod.card) {
-    // far: the whole frond one strip along the rachis, as wide as its pinnae reach, its sides drooping as they do;
-    // the pinnae are cut in its outline by the shader (part 2)
+    // far: the whole frond one strip along the rachis, matching the pinnae's exact sideways reach, forward sweep,
+    // and downward droop; the stipe stays intact below t = 0.22 and pinnae are cut in its outline by the shader
     const start = b.pos.length / 3;
     const Q = v3(), fn = v3();
     for (let i = 0; i <= lod.segs; i++) {
@@ -71,11 +84,16 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
       fn.crossVectors(side, T).normalize();
       if (fn.y < 0) fn.negate();
       const shape = t < 0.22 ? 0 : Math.pow(Math.sin(Math.PI * Math.min(1, (t - 0.2) / 0.82)), 0.75) * (1 - 0.35 * t);
-      const w = L * 0.3 * Math.max(shape, 0.02);
+      const w = L * 0.275 * Math.max(shape, 0.018);
       for (const c of [-1, 0, 1]) {
-        Q.copy(P).addScaledVector(side, c * w).addScaledVector(fn, -Math.abs(c) * w * 0.4).addScaledVector(T, Math.abs(c) * w * 0.25);
+        const edge = Math.abs(c);
+        Q.copy(P)
+          .addScaledVector(side, c * w)
+          .addScaledVector(fn, -edge * w * (shape > 0 ? 0.42 : 0))
+          .addScaledVector(T, edge * w * (shape > 0 ? 0.52 : 0));
         b.pos.push(Q.x, Q.y, Q.z);
-        b.nor.push(fn.x, fn.y, fn.z);
+        N.copy(fn).addScaledVector(side, c * 0.25).normalize();
+        b.nor.push(N.x, N.y, N.z);
         b.leaf.push(t, c, 2);
         b.frond.push(...frondAttr(t));
       }
@@ -125,6 +143,7 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
     D.copy(side).multiplyScalar(s).addScaledVector(T, 0.5).normalize(); // angled towards the tip
     A.crossVectors(fn, D).normalize(); // across the pinna, roughly along the rachis
     const fold = 0.25 + 0.2 * rand();
+    const pinnaTint = THREE.MathUtils.clamp(shadeSeed + (rand() - 0.5) * 0.16, 0, 1);
     const start = b.pos.length / 3;
     for (let r = 0; r <= ROWS; r++) {
       const u = r / ROWS;
@@ -139,7 +158,7 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
         N.copy(fn).addScaledVector(A, -c * fold * 0.8).normalize();
         b.nor.push(N.x, N.y, N.z);
         b.leaf.push(u, c, 1); // part 1 = pinna
-        b.frond.push(...frondAttr(t));
+        b.frond.push(...frondAttr(t, pinnaTint));
       }
     }
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < 2; c++) {
@@ -180,7 +199,10 @@ function buildFern(b: Buf, lod: Lod, x: number, z: number, size: number, seed: n
     // a frond is still green or has turned orange and copper, hardly ever between (all of them in between had
     // made the stands one straw gold); green and orange side by side in a stand, more turned the further on it is
     const stage = rand() < 0.65 - 0.5 * fernStage ? 0.04 + 0.14 * rand() : 0.58 + 0.3 * rand();
-    addFrond(b, lod, base, out, L, rise, droop, stage, rand() * 6.28, rand);
+    const phase = rand() * 6.28;
+    const shadeSeed = rand();
+    const frondSeed = (Math.floor(rand() * 0x7fffffff) ^ (i * 0x9e3779b1)) >>> 0;
+    addFrond(b, lod, base, out, L, rise, droop, stage, phase, shadeSeed, mulberry32(frondSeed));
   }
 }
 
@@ -219,7 +241,10 @@ export function buildPreviewFern(
       const stage = opts.stage != null
         ? THREE.MathUtils.clamp(opts.stage + (rand() - 0.5) * 0.12, 0.02, 0.95)
         : (rand() < 0.65 - 0.5 * fernStage ? 0.04 + 0.14 * rand() : 0.58 + 0.3 * rand());
-      addFrond(b, lod, base, out, L, rise, droop, stage, rand() * 6.28, rand);
+      const phase = rand() * 6.28;
+      const shadeSeed = rand();
+      const frondSeed = (Math.floor(rand() * 0x7fffffff) ^ ((c * 31 + i) * 0x9e3779b1)) >>> 0;
+      addFrond(b, lod, base, out, L, rise, droop, stage, phase, shadeSeed, mulberry32(frondSeed));
     }
   }
   const g = new THREE.BufferGeometry();
@@ -421,20 +446,25 @@ void main() {
   float P = 28.0; // pinnules close together, nearly touching
   float sp, fine, hw, fr = 0.0;
   if (card) {
-    // a far frond, one card: opposite pairs of pinnae out from the rachis, slanting to the tip, tapering, a little
-    // toothed; at grazing angles where pinnae are sub-pixel, preserve airy fractional coverage via screen dither
-    // instead of turning the card into a solid opaque sheet
-    float pv = (u - abs(c) * 0.05) * 40.0;
-    float f = fract(pv) - 0.5;
-    float thick = 0.36 * (1.0 - pow(abs(c), 1.6)) * (0.85 + 0.15 * abs(sin(abs(c) * 38.0)));
-    float alias = smoothstep(0.35, 0.85, fwidth(pv));
-    vec2 dq = fract(gl_FragCoord.xy * vec2(0.1031, 0.1030));
-    dq += dot(dq, dq.yx + 33.33);
-    float dither = fract((dq.x + dq.y) * dq.x);
-    bool cut = alias > 0.5 ? dither > clamp(thick * 2.0, 0.0, 1.0) : abs(f) > thick;
-    if (u < 0.22 || abs(c) > 0.97 || (cut && abs(c) > 0.04)) discard;
-    u = abs(c); // along a pinna, for the colour
-    sp = pv; fine = 0.0; hw = 1.0;
+    // a far frond, one card: keep the dark bare stipe below u = 0.22, then cut opposite pairs of forward-swept
+    // pinnae out from the rachis; at grazing angles where pinnae are sub-pixel, preserve airy fractional coverage
+    if (u < 0.22) {
+      if (abs(c) > 0.65) discard;
+      pinna = false;
+      sp = 0.0; fine = 0.0; hw = 1.0;
+    } else {
+      float pv = (u - abs(c) * 0.07) * 38.0;
+      float f = fract(pv) - 0.5;
+      float thick = 0.36 * (1.0 - pow(abs(c), 1.6)) * (0.85 + 0.15 * abs(sin(abs(c) * 38.0)));
+      float alias = smoothstep(0.35, 0.85, fwidth(pv));
+      vec2 dq = fract(gl_FragCoord.xy * vec2(0.1031, 0.1030));
+      dq += dot(dq, dq.yx + 33.33);
+      float dither = fract((dq.x + dq.y) * dq.x);
+      bool cut = alias > 0.5 ? dither > clamp(thick * 2.0, 0.0, 1.0) : abs(f) > thick;
+      if (abs(c) > 0.97 || (cut && abs(c) > 0.03)) discard;
+      u = abs(c); // along a pinna, for the colour
+      sp = pv; fine = 0.0; hw = 1.0;
+    }
   } else {
     // (a pinnule right at the rachis, and the base whole: starting on a notch, with only a hairline midrib there,
     // the pinnae had looked as if they floated beside the stalk)

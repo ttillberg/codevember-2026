@@ -327,8 +327,98 @@ export function createStudioMaterials(sharedUniforms: Record<string, { value: un
 }
 
 // ---------------------------------------------------------------------------
-// Specimen Builders
+// Shared LOD Helpers & Specimen Builders
 // ---------------------------------------------------------------------------
+
+const LOD_STEP_CONTROL: ControlDef = {
+  kind: 'range',
+  key: 'lodStep',
+  label: 'LOD Step',
+  min: 0,
+  max: 3,
+  step: 1,
+  default: 0,
+  labels: ['Auto (Dist)', 'Far · LOD 2', 'Mid · LOD 1', 'Close · LOD 0'],
+};
+
+function resolveLodStep(stepVal: unknown, dist: number, nearDist: number, midDist: number): 0 | 1 | 2 {
+  const n = Math.round(Number(stepVal ?? 0));
+  if (n === 1) return 2; // Far · LOD 2
+  if (n === 2) return 1; // Mid · LOD 1
+  if (n === 3) return 0; // Close · LOD 0
+  return dist < nearDist ? 0 : dist < midDist ? 1 : 2;
+}
+
+/** Live shell/frond/dew LOD controller for dressSurface-based specimens (moss turf & mossy rocks). */
+function makeMossDressLod(
+  group: THREE.Group,
+  dewMesh: THREE.Mesh | null,
+  shellCounts: readonly [number, number, number],
+  frondFracs: readonly [number, number, number],
+) {
+  let shellsMesh: THREE.InstancedMesh | null = null;
+  let maxShells = PREVIEW_SHELLS;
+  let frondMesh: THREE.Mesh | null = null;
+  let maxFronds = 0;
+  for (const o of group.children) {
+    const n = o.userData.shells as number | undefined;
+    if (n) {
+      shellsMesh = o as THREE.InstancedMesh;
+      maxShells = n;
+    }
+    if (o.userData.fronds && o !== dewMesh) {
+      frondMesh = o as THREE.Mesh;
+      maxFronds = (frondMesh.geometry as THREE.InstancedBufferGeometry).instanceCount;
+    }
+  }
+  let curShells = maxShells;
+  let curFronds = maxFronds;
+  let curDew = true;
+  return {
+    apply(lod: 0 | 1 | 2) {
+      curShells = Math.min(maxShells, shellCounts[lod]);
+      if (shellsMesh) shellsMesh.count = curShells;
+      curFronds = Math.round(maxFronds * frondFracs[lod]);
+      if (frondMesh) {
+        (frondMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = curFronds;
+        frondMesh.visible = curFronds > 0;
+      }
+      curDew = lod === 0;
+      if (dewMesh) dewMesh.visible = curDew;
+    },
+    forShadow(on: boolean) {
+      if (frondMesh) frondMesh.visible = !on && curFronds > 0;
+      if (shellsMesh) shellsMesh.count = on ? 1 : curShells;
+      if (dewMesh) dewMesh.visible = !on && curDew;
+    },
+  };
+}
+
+/** Build a 3-tier LOD group for floor lump assets (`CUSHION` or `STONE`, matching `floor.ts` LUMP_DETAIL). */
+function buildLumpLodGroup(
+  kind: 'CUSHION' | 'STONE',
+  share: (m: THREE.ShaderMaterial) => void,
+  opts: { seed?: number; count?: number; radius?: number },
+) {
+  const root = new THREE.Group();
+  const built = ([0, 1, 2] as const).map((lod) => {
+    const b = buildPreviewFloorKind(kind, share, { ...opts, lod });
+    b.mesh.visible = lod === 0;
+    root.add(b.mesh);
+    return b;
+  });
+  return {
+    root,
+    setLod(lod: 0 | 1 | 2) {
+      built[0].mesh.visible = lod === 0;
+      built[1].mesh.visible = lod === 1;
+      built[2].mesh.visible = lod === 2;
+    },
+    dispose() {
+      for (const b of built) b.dispose();
+    },
+  };
+}
 
 /** Build a mushroom specimen (all 9 species from fungi.ts / fungarium.ts). */
 function buildMushroomSpecimen(kind: FungusKind, defaultScale: number, ctx: BuildContext): BuiltSpecimen {
@@ -416,6 +506,7 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   crownOffset.position.set(-tx, -footY, -tz);
   root.add(crownOffset);
 
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
   const mapLodStep = (stepVal: unknown): FoliageLod => {
     const n = Math.round(Number(stepVal ?? 0));
     if (n === 1) return 2; // Far · LOD 2
@@ -423,6 +514,11 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
     if (n === 3) return 0; // Close · LOD 0
     return -1; // Auto (Distance)
   };
+  const syncTrunkLod = () => {
+    const d = Math.max(0, Math.hypot(ctx.camera.position.x, ctx.camera.position.z) - rad);
+    trunkBuilt.setLod(resolveLodStep(lodStep, d, 4.5, 12));
+  };
+  syncTrunkLod();
 
   if (showCrown) {
     foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, mid: 1800, leaf: 500, birchMid: 500, birchNear: 400, near: 650 });
@@ -430,7 +526,7 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
     // Pass camera position transformed into foliage's local space so near-bough 3D needles/leaves switch accurately
     const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
     foliage.update([trunk], camLocal);
-    foliage.setLodOverride(mapLodStep(ctx.params.lodStep));
+    foliage.setLodOverride(mapLodStep(lodStep));
   }
 
   const totalH = 30 * h;
@@ -444,11 +540,14 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
     root,
     bounds,
     onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncTrunkLod();
       if (foliage) {
-        foliage.setLodOverride(mapLodStep(p.lodStep));
+        foliage.setLodOverride(mapLodStep(lodStep));
       }
     },
     update() {
+      if (lodStep === 0) syncTrunkLod();
       if (foliage) {
         const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
         foliage.update([trunk], camLocal);
@@ -492,14 +591,7 @@ function buildOakSpecimen(ctx: BuildContext): BuiltSpecimen {
 
   let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
   const syncLod = () => {
-    let active: 0 | 1 | 2;
-    if (lodStep === 1) active = 2;
-    else if (lodStep === 2) active = 1;
-    else if (lodStep === 3) active = 0;
-    else {
-      const d = ctx.camera.position.length();
-      active = d < 18 * scale ? 0 : d < 34 * scale ? 1 : 2;
-    }
+    const active = resolveLodStep(lodStep, ctx.camera.position.length(), 18 * scale, 34 * scale);
     closeMesh.visible = active === 0;
     midMesh.visible = active === 1;
     farMesh.visible = active === 2;
@@ -654,6 +746,13 @@ function buildMossPatchSpecimen(ctx: BuildContext, optsOverride?: { radius?: num
     dressed.group.add(dewMesh);
   }
 
+  const dressLod = makeMossDressLod(dressed.group, dewMesh, [PREVIEW_SHELLS, 6, 3], [1, 0.25, 0]);
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncLod = () => {
+    dressLod.apply(resolveLodStep(lodStep, ctx.camera.position.length(), 2.0, 3.4));
+  };
+  syncLod();
+
   const bounds = new THREE.Box3(
     new THREE.Vector3(-radius, 0, -radius),
     new THREE.Vector3(radius, 0.16, radius),
@@ -662,13 +761,14 @@ function buildMossPatchSpecimen(ctx: BuildContext, optsOverride?: { radius?: num
   return {
     root: dressed.group,
     bounds,
-    forShadow(on) {
-      for (const o of dressed.group.children) {
-        if (o.userData.fronds) o.visible = !on;
-        const nShells = o.userData.shells as number | undefined;
-        if (nShells) (o as THREE.InstancedMesh).count = on ? 1 : nShells;
-      }
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncLod();
     },
+    update() {
+      if (lodStep === 0) syncLod();
+    },
+    forShadow: dressLod.forShadow,
     dispose() {
       for (const d of dressed.disposables) d.dispose();
       dewMesh?.geometry.dispose();
@@ -692,9 +792,9 @@ function buildFloorLitterDiorama(ctx: BuildContext): BuiltSpecimen {
   root.add(leaves.mesh);
   subDisposables.push(() => leaves.dispose());
 
-  const stones = buildPreviewFloorKind('STONE', ctx.share, { seed: ctx.seed + 2, count: 3, radius: 0.32 });
-  stones.mesh.position.y = 0.025;
-  root.add(stones.mesh);
+  const stones = buildLumpLodGroup('STONE', ctx.share, { seed: ctx.seed + 2, count: 3, radius: 0.32 });
+  stones.root.position.y = 0.025;
+  root.add(stones.root);
   subDisposables.push(() => stones.dispose());
 
   const sorrel = buildPreviewFloorKind('SORREL', ctx.share, { seed: ctx.seed + 3, count: 22, radius: 0.34 });
@@ -718,9 +818,24 @@ function buildFloorLitterDiorama(ctx: BuildContext): BuiltSpecimen {
   root.add(fungi.group);
   subDisposables.push(() => fungi.dispose());
 
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncStones = () => {
+    stones.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
+  };
+  syncStones();
+
   return {
     root,
     bounds: new THREE.Box3(new THREE.Vector3(-0.56, 0, -0.56), new THREE.Vector3(0.56, 0.28, 0.56)),
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      moss.onParamChange?.(p);
+      syncStones();
+    },
+    update(dt, simTime, rawDt) {
+      moss.update?.(dt, simTime, rawDt);
+      if (lodStep === 0) syncStones();
+    },
     forShadow(on) {
       for (const fn of subShadows) fn(on);
       grass.mesh.visible = !on;
@@ -746,16 +861,23 @@ function buildSculptedRockSpecimen(ctx: BuildContext): BuiltSpecimen {
     linearLevels: 3,
     smoothLevels,
   });
+  const dressLod = makeMossDressLod(built.group, null, [PREVIEW_SHELLS, 5, 1], [1, 0.3, 0]);
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncLod = () => {
+    dressLod.apply(resolveLodStep(lodStep, ctx.camera.position.length(), 2.4, 5.0));
+  };
+  syncLod();
   return {
     root: built.group,
     bounds: new THREE.Box3(new THREE.Vector3(-0.85, 0, -0.85), new THREE.Vector3(0.85, 1.15, 0.85)),
-    forShadow(on) {
-      for (const o of built.group.children) {
-        if (o.userData.fronds) o.visible = !on;
-        const n = o.userData.shells as number | undefined;
-        if (n) (o as THREE.InstancedMesh).count = on ? 1 : n;
-      }
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncLod();
     },
+    update() {
+      if (lodStep === 0) syncLod();
+    },
+    forShadow: dressLod.forShadow,
     dispose: built.dispose,
   };
 }
@@ -944,8 +1066,17 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
     postLight.position.copy(ctx.lightDir).multiplyScalar(3);
   };
 
-  // Initialize bind pose immediately for frame 0
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  let activeShells = 24;
+  const syncLod = () => {
+    const lod = resolveLodStep(lodStep, ctx.camera.position.distanceTo(mesh.position), 3.6, 6.5);
+    activeShells = lod === 0 ? 24 : lod === 1 ? 10 : 3;
+    mesh.count = activeShells;
+  };
+
+  // Initialize bind pose & fur-shell LOD immediately for frame 0
   updatePose(0, 0);
+  syncLod();
 
   return {
     root,
@@ -959,14 +1090,17 @@ function buildSquirrelSpecimen(ctx: BuildContext): BuiltSpecimen {
       const nextSpore = Boolean(p.spored ?? false);
       if (nextSpore && !sporedOn) { spored = 1; sporeGrow = 0.08; }
       sporedOn = nextSpore;
+      lodStep = Math.round(Number(p.lodStep ?? 0));
       applyPoseMeta();
       updatePose(0, Number(mat.uniforms.uTime?.value ?? 0));
+      syncLod();
     },
     update(dt, simTime) {
       updatePose(dt, simTime);
+      if (lodStep === 0) syncLod();
     },
     forShadow(on) {
-      mesh.count = on ? 1 : 24;
+      mesh.count = on ? 1 : activeShells;
       track.visible = !on && mode === 'bound' && runCircle;
     },
     hidePlinth() {
@@ -1057,16 +1191,7 @@ const TREE_CONTROLS: ControlDef[] = [
 ];
 
 const CONIFER_TREE_CONTROLS: ControlDef[] = [
-  {
-    kind: 'range',
-    key: 'lodStep',
-    label: 'LOD Step',
-    min: 0,
-    max: 3,
-    step: 1,
-    default: 0,
-    labels: ['Auto (Dist)', 'Far · LOD 2', 'Mid · LOD 1', 'Close · LOD 0'],
-  },
+  LOD_STEP_CONTROL,
   ...TREE_CONTROLS,
 ];
 
@@ -1112,16 +1237,7 @@ const treeAssets: AssetDefinition[] = [
     defaultSeed: 7,
     defaultPreset: 'front',
     controls: [
-      {
-        kind: 'range',
-        key: 'lodStep',
-        label: 'LOD Step',
-        min: 0,
-        max: 3,
-        step: 1,
-        default: 0,
-        labels: ['Auto (Dist)', 'Far · LOD 2', 'Mid · LOD 1', 'Close · LOD 0'],
-      },
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'scale', label: 'Scale', min: 0.5, max: 1.6, step: 0.05, default: 1.0, rebuild: true },
     ],
     build: buildOakSpecimen,
@@ -1132,11 +1248,12 @@ const greenAssets: AssetDefinition[] = [
   {
     id: 'green-fern',
     name: 'Wood Fern',
-    subtitle: 'Athyrium filix-femina · translucent underside & dew',
+    subtitle: 'Athyrium filix-femina · 3-tier LOD fronds & dew',
     category: 'Greens',
     sourceFile: 'ferns.ts · dew.ts',
     defaultSeed: 17,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'stand', label: 'Stand', default: 'single', rebuild: true,
         options: [
@@ -1153,34 +1270,50 @@ const greenAssets: AssetDefinition[] = [
           { value: '0.78', label: 'Autumn Rust' },
         ],
       },
-      {
-        kind: 'select', key: 'lod', label: 'Detail (LOD)', default: '0', rebuild: true,
-        options: [
-          { value: '0', label: 'Full Pinnae (Near)' },
-          { value: '1', label: 'Mid Pinnae' },
-          { value: '2', label: 'Far Card' },
-        ],
-      },
       { kind: 'toggle', key: 'dew', label: 'Dew Drops', default: true, rebuild: true },
     ],
     build(ctx) {
       const stageRaw = String(ctx.params.stage ?? 'auto');
       const stage = stageRaw === 'auto' ? null : Number(stageRaw);
       const count = ctx.params.stand === 'cluster' ? 3 : 1;
-      const lod = Number(ctx.params.lod ?? 0);
-      const built = buildPreviewFern(ctx.share, ctx.dewMaterial, {
-        seed: ctx.seed,
-        size: 1.25,
-        lod,
-        stage,
-        count,
-        showDew: ctx.params.dew !== false,
+      const showDew = ctx.params.dew !== false;
+      const root = new THREE.Group();
+      const built = ([0, 1, 2] as const).map((lod) => {
+        const b = buildPreviewFern(ctx.share, ctx.dewMaterial, {
+          seed: ctx.seed,
+          size: 1.25,
+          lod,
+          stage,
+          count,
+          showDew,
+        });
+        root.add(b.group);
+        return b;
       });
+
+      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+      const syncLod = () => {
+        const active = resolveLodStep(lodStep, ctx.camera.position.length(), 4.8, 9.5);
+        built[0].group.visible = active === 0;
+        built[1].group.visible = active === 1;
+        built[2].group.visible = active === 2;
+      };
+      syncLod();
+
       const r = count > 1 ? 1.45 : 1.15;
       return {
-        root: built.group,
+        root,
         bounds: new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.85, r)),
-        dispose: built.dispose,
+        onParamChange(p) {
+          lodStep = Math.round(Number(p.lodStep ?? 0));
+          syncLod();
+        },
+        update() {
+          if (lodStep === 0) syncLod();
+        },
+        dispose() {
+          for (const b of built) b.dispose();
+        },
       };
     },
   },
@@ -1192,6 +1325,7 @@ const greenAssets: AssetDefinition[] = [
     sourceFile: 'shaders.ts · world.ts · fronds.ts',
     defaultSeed: 12,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'species', label: 'Moss Species', default: 'mix', rebuild: true,
         options: [
@@ -1329,21 +1463,34 @@ const greenAssets: AssetDefinition[] = [
   {
     id: 'green-cushion',
     name: 'Moss Cushions',
-    subtitle: 'Cladonia rangiferina · pale reindeer lichen',
+    subtitle: 'Cladonia rangiferina · 3-tier LOD reindeer lichen',
     category: 'Greens',
     sourceFile: 'floor.ts',
     defaultSeed: 41,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'count', label: 'Cushions', min: 1, max: 6, step: 1, default: 3, rebuild: true },
     ],
     build(ctx) {
-      const built = buildPreviewFloorKind('CUSHION', ctx.share, {
+      const built = buildLumpLodGroup('CUSHION', ctx.share, {
         seed: ctx.seed,
         count: Number(ctx.params.count ?? 3),
       });
+      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+      const syncLod = () => {
+        built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
+      };
+      syncLod();
       return {
-        root: built.mesh,
+        root: built.root,
         bounds: new THREE.Box3(new THREE.Vector3(-0.24, 0, -0.24), new THREE.Vector3(0.24, 0.14, 0.24)),
+        onParamChange(p) {
+          lodStep = Math.round(Number(p.lodStep ?? 0));
+          syncLod();
+        },
+        update() {
+          if (lodStep === 0) syncLod();
+        },
         dispose: built.dispose,
       };
     },
@@ -1377,7 +1524,7 @@ const greenAssets: AssetDefinition[] = [
     category: 'Greens',
     sourceFile: 'props.ts · floor.ts · world.ts',
     defaultSeed: 5,
-    controls: [],
+    controls: [LOD_STEP_CONTROL],
     build: buildFloorLitterDiorama,
   },
 ];
@@ -1391,6 +1538,7 @@ const rockAssets: AssetDefinition[] = [
     sourceFile: 'boulders.ts · rock.ts',
     defaultSeed: 23,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'moss', label: 'Moss Coverage', min: 0, max: 1, step: 0.05, default: 1.0, rebuild: true },
       { kind: 'toggle', key: 'fronds', label: 'Moss Fronds', default: true, rebuild: true },
     ],
@@ -1401,16 +1549,23 @@ const rockAssets: AssetDefinition[] = [
         fronds: ctx.params.fronds !== false,
         mossCoverage: Number(ctx.params.moss ?? 1.0),
       });
+      const dressLod = makeMossDressLod(built.group, null, [PREVIEW_SHELLS, 5, 1], [1, 0.3, 0]);
+      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+      const syncLod = () => {
+        dressLod.apply(resolveLodStep(lodStep, ctx.camera.position.length(), 2.4, 5.0));
+      };
+      syncLod();
       return {
         root: built.group,
         bounds: new THREE.Box3(new THREE.Vector3(-1.05, 0, -1.05), new THREE.Vector3(1.05, 1.35, 1.05)),
-        forShadow(on) {
-          for (const o of built.group.children) {
-            if (o.userData.fronds) o.visible = !on;
-            const n = o.userData.shells as number | undefined;
-            if (n) (o as THREE.InstancedMesh).count = on ? 1 : n;
-          }
+        onParamChange(p) {
+          lodStep = Math.round(Number(p.lodStep ?? 0));
+          syncLod();
         },
+        update() {
+          if (lodStep === 0) syncLod();
+        },
+        forShadow: dressLod.forShadow,
         dispose: built.dispose,
       };
     },
@@ -1423,6 +1578,7 @@ const rockAssets: AssetDefinition[] = [
     sourceFile: 'rock.ts · shaders.ts',
     defaultSeed: 7,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'moss', label: 'Moss Coverage', min: 0, max: 1, step: 0.05, default: 0.65, rebuild: true },
       { kind: 'range', key: 'smooth', label: 'Edge Rounding', min: 0, max: 2, step: 1, default: 2, rebuild: true },
       { kind: 'toggle', key: 'fronds', label: 'Moss Fronds', default: true, rebuild: true },
@@ -1432,20 +1588,33 @@ const rockAssets: AssetDefinition[] = [
   {
     id: 'rock-stone',
     name: 'Woodland Floor Stone',
-    subtitle: 'Lumpy granite with crust lichen & moss cap',
+    subtitle: 'Lumpy granite · 3-tier LOD with crust lichen & moss cap',
     category: 'Rocks',
     sourceFile: 'floor.ts',
     defaultSeed: 43,
     controls: [
+      LOD_STEP_CONTROL,
       { kind: 'range', key: 'count', label: 'Stones', min: 1, max: 5, step: 1, default: 1, rebuild: true },
     ],
     build(ctx) {
       const n = Number(ctx.params.count ?? 1);
-      const built = buildPreviewFloorKind('STONE', ctx.share, { seed: ctx.seed, count: n });
+      const built = buildLumpLodGroup('STONE', ctx.share, { seed: ctx.seed, count: n });
+      let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+      const syncLod = () => {
+        built.setLod(resolveLodStep(lodStep, ctx.camera.position.length(), 1.6, 4.0));
+      };
+      syncLod();
       const r = n > 1 ? 0.28 : 0.16;
       return {
-        root: built.mesh,
+        root: built.root,
         bounds: new THREE.Box3(new THREE.Vector3(-r, 0, -r), new THREE.Vector3(r, 0.16, r)),
+        onParamChange(p) {
+          lodStep = Math.round(Number(p.lodStep ?? 0));
+          syncLod();
+        },
+        update() {
+          if (lodStep === 0) syncLod();
+        },
         dispose: built.dispose,
       };
     },
@@ -1456,11 +1625,12 @@ const animalAssets: AssetDefinition[] = [
   {
     id: 'animal-squirrel',
     name: 'Eurasian Red Squirrel',
-    subtitle: 'Sciurus vulgaris · 14-bone rig + 24-shell fur',
+    subtitle: 'Sciurus vulgaris · 14-bone rig + 3-tier fur shells',
     category: 'Animals',
     sourceFile: 'squirrels.ts',
     defaultSeed: 2,
     controls: [
+      LOD_STEP_CONTROL,
       {
         kind: 'select', key: 'pose', label: 'Pose / Gait', default: 'sit',
         options: [

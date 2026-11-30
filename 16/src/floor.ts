@@ -201,17 +201,18 @@ function lumpGeometry(seed: number, amount: number, flatBottom: boolean, detail 
 export function buildPreviewFloorKind(
   kind: FloorKind,
   setup: (m: THREE.ShaderMaterial) => void,
-  opts: { seed?: number; variant?: number; count?: number; radius?: number } = {},
+  opts: { seed?: number; variant?: number; count?: number; radius?: number; lod?: 0 | 1 | 2 } = {},
 ) {
   const r = mulberry32(opts.seed ?? 19);
   const variant = opts.variant ?? 0;
+  const lumpDetail = ([12, 6, 3] as const)[THREE.MathUtils.clamp(opts.lod ?? 0, 0, 2)];
   const geo = kind === 'LEAF' ? leafGeometry()
     : kind === 'SORREL' ? sorrelGeometry()
     : kind === 'GRASS' ? grassGeometry()
     : kind === 'FLOWER' ? flowerGeometry()
     : kind === 'CUP' ? cupGeometry()
-    : kind === 'CUSHION' ? lumpGeometry(41, 0.22, true, 10)
-    : lumpGeometry(43, 0.18, true, 10);
+    : kind === 'CUSHION' ? lumpGeometry(41, 0.22, true, lumpDetail)
+    : lumpGeometry(43, 0.18, true, lumpDetail);
   const mats: number[] = [];
   const datas: number[] = [];
   const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();

@@ -80,19 +80,39 @@ export function buildPreviewTrunk(
   const turn = opts.turn ?? 0;
   const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {}, defines: birch ? { BIRCH: 1, NO_SIL_FADE: 1 } : { NO_SIL_FADE: 1 } });
   setup(mat);
-  const geo = trunkGeometry(48, 40, birch ? BIRCH_FLARE : 1);
-  const mesh = new THREE.InstancedMesh(geo, mat, 1);
+  const fl = birch ? BIRCH_FLARE : 1;
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(0, 0, 0),
     new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn),
     new THREE.Vector3(r, h, r),
   );
-  mesh.setMatrixAt(0, m);
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.frustumCulled = false;
+  const group = new THREE.Group();
+  const geos = [
+    trunkGeometry(48, 40, fl),
+    trunkGeometry(16, 14, fl),
+    trunkGeometry(8, 3, fl),
+  ];
+  const meshes = geos.map((geo, i) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, 1);
+    mesh.setMatrixAt(0, m);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.visible = i === 0;
+    group.add(mesh);
+    return mesh;
+  });
   return {
-    mesh,
-    dispose() { geo.dispose(); mat.dispose(); mesh.dispose(); },
+    mesh: group,
+    setLod(lod: 0 | 1 | 2) {
+      meshes[0].visible = lod === 0;
+      meshes[1].visible = lod === 1;
+      meshes[2].visible = lod === 2;
+    },
+    dispose() {
+      for (const g of geos) g.dispose();
+      mat.dispose();
+      for (const mm of meshes) mm.dispose();
+    },
   };
 }
 
