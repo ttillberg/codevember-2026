@@ -15,6 +15,16 @@ const STATIONS: { year: number; label: string; title: string }[] = [
 const Y0 = 1899, Y1 = 1922;
 
 /** `go(i)`: take you to the place of station i. */
+/** Where on the line `t` is (0 = 1899 … 1 = 1922): 0 at the first station, 1 at the second, between two by the year. */
+export function lineAt(t: number) {
+  const year = Y0 + t * (Y1 - Y0);
+  for (let i = 1; i < STATIONS.length; i++) {
+    const a = STATIONS[i - 1].year, b = STATIONS[i].year;
+    if (year < b) return year > a ? i - 1 + (year - a) / (b - a) : i - 1;
+  }
+  return STATIONS.length - 1;
+}
+
 export function createTimeline(go: (station: number) => void) {
   const box = document.createElement('nav');
   box.className = 'tube';
@@ -53,14 +63,7 @@ export function createTimeline(go: (station: number) => void) {
   let last = '', at = 0, before = true;
   /** Once a frame. `t`: the year where you stand, 0 = 1899 … 1 = 1922. `inRoom`: in the gallery, before the line. */
   function update(t: number, inRoom: boolean) {
-    const year = Y0 + t * (Y1 - Y0);
-    // where on the line: between the two stations either side of the year, by the year
-    at = 0;
-    for (let i = 1; i < STATIONS.length; i++) {
-      const a = STATIONS[i - 1].year, b = STATIONS[i].year;
-      if (year >= b) at = i;
-      else if (year > a) { at = i - 1 + (year - a) / (b - a); break; }
-    }
+    at = lineAt(t);
     before = inRoom;
     follow();
     const key = inRoom ? 'room' : at.toFixed(3);

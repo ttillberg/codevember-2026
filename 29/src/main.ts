@@ -6,7 +6,7 @@ import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM, studioWall } from './room';
 import { createGait, type Stride } from './walk';
-import { createTimeline } from './timeline';
+import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
 import { createSky } from './sky';
@@ -281,8 +281,12 @@ function years() {
   const inRoom = through(pose) <= 0;
   // (the line goes by canvas, not by year: over the bridge to the willow, and at the first arch the arches)
   const line = lineOf(pose.x, pose.z);
-  timeline?.update(line === null ? here : THREE.MathUtils.clamp(year + line, 0, 1), inRoom);
-  preview?.update(inRoom ? 'gallery' : placeOf(pose.x, pose.z).at);
+  const onLine = line === null ? here : THREE.MathUtils.clamp(year + line, 0, 1);
+  timeline?.update(onLine, inRoom);
+  // top right the canvas of the station you are nearest on the line, once you are on the way (over the bridge
+  // it turns to the willow halfway); round the pond the canvas of the place
+  const station = ['bank', 'water', 'willow', 'allee', 'house'][Math.round(lineAt(onLine))];
+  preview?.update(inRoom ? 'gallery' : line === null ? placeOf(pose.x, pose.z).at : station);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
