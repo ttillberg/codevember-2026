@@ -93,42 +93,25 @@ pnpm -C 28 dev                                                             # htt
 - The lens: a slider of the field of view in degrees with the focal length it would be on a 35 mm camera, 8 to 90
   (`?fov=`). It moves the camera as it changes (a dolly zoom, so that the subject stays as large and only the
   perspective changes; `?nodolly` leaves the camera where it is and zooms), and the scale, the distances and the
-  levels of detail follow. A crowd opens at 90, the ball put at a distance that fills two thirds of the picture
-  (a radius and a half from it, with the wide lens close), not dollied from 30, which would put the camera a
+  levels of detail follow. A crowd opens at 90, the ball put at a distance that fills the viewport
+  (1.3 radii from the middle, with the wide lens close), not dollied from 30, which would put the camera a
   centimetre from the comb. The depth of field follows the lens too: the blur on the sensor is as the focal
   length, so a wide lens at a subject the same size is in focus much deeper (at 90, 0.27 times the blur of 30).
-- The hive is bees climbing all over a ball of comb (`?comb` for a vertical face or faces, `?glass` for sheets of
-  glass): a flat floor has little depth to it, and a ball has curved edges, every direction up, and a front and a
-  back. A bee has a place on the ball (a point at radius R) and a way it faces along it (a vector in the tangent
+- The hive is bees climbing all over a ball of comb: a flat floor has little depth to it, and a ball has curved edges,
+  every direction up, and a front and a back. A bee has a place on the ball (a point at radius R) and a way it faces along it (a vector in the tangent
   plane); a turn is that vector about the ball's way out, a step is along it and back onto the ball, neighbours are
   found in a 3D grid and measured along the ground, not through the ball. Its matrix is its left (up cross forward),
   its up (out of the ball) and forward, so it stands on the surface at any angle; the rest (wandering, giving way,
   leaning out of a crowd, the pose) is the plane's. The radius is that of a ball with 1.6 cm2 a bee on it (5 cm for two
   hundred; `?radius=` in cm). The cells are on an icosphere: a hollow hexagon at every vertex, turned so that a flat faces its first
-  neighbour, so all but twelve sit true to the others. The camera is outside it, and its light is beneath it.
-- They walk on comb, as in a real hive (the references: a box lit from beneath, filmed from the side). `?hive` is
-  six faces of comb, vertical: two face each other across a gap of 3 cm, the next pair back to back with 2.4 cm of
-  comb between, and the camera stands at the end of the middle slot and looks down it, the faces receding on both
-  sides. A bee walks on a face with gravity along the comb, its back to the gap. It is simulated on a floor as
-  before (a rectangle now, `layers` of them, each with its own bees and instances), and the layer's holder is
-  turned so that the floor is the face: a bee does not know which way is up. A face is hollow cells: hexagon
-  tubes (`cellGeometry`), their mouths the surface the bees walk on, 1.1 cm deep, a bee about 2.75 cells long
-  (across the flats: `CELLS_PER_BEE`), walls 0.9 mm thick. All of them, 250 a face, are one instanced mesh. Every
-  tube is as deep as every other; what fills it is its floor, moved up the tube and made as wide as the tube is
-  there: empty, honey to some height, or wax at the mouth. A rough wax grain, orange at the mouth of a wall and dark
-  down in it, bright low on the face and dark high up, and under each gap a lit floor, the bright end of a slot.
-  The ends and the back of the combs are wood, or the backs of the tubes would show. `?layers=N` is the number of faces: one to begin with, seen from a little to the side; two or more
-  and the camera stands at the end of the middle slot and looks down it.
-- The room is dark, brown, and lit from beneath: a warm lamp under the comb and the cells themselves glowing.
+  neighbour, so all but twelve sit true to the others. A cell is a hollow hexagon tube (`cellGeometry`), 1.1 cm deep, a bee
+  about 2.75 cells long (`CELLS_PER_BEE`), walls 0.9 mm thick; all of them are one instanced mesh. What fills a tube is
+  its floor, moved up it: empty, honey to some height, or wax at the mouth. A rough wax grain, orange at the mouth of a
+  wall and dark down in it. The camera is outside the ball, and its lamp is in the middle.
+- The room is dark and brown, with a warm lamp under the bees and the cells themselves glowing.
   Light off (the bench's button, `?light=0`) it eases to dim and cold: blue grey cells, a cold sun, the fur's own
   glow gone to a third and its colour to grey and dark, as in the third reference. The fur's rim glow, its self
   glow and its grade all follow one number (`lightOn`).
-- `?hive&glass` is the first way they walked, on sheets of glass one above another (ten): a hairline ring at each
-  edge and a faint veil over what lies under, on white. Each layer has its own bees, and the sheet under layer k is
-  drawn after layer k-1's wings and before layer k's (`renderOrder`). The veil blends its colour and leaves the
-  buffer's alpha alone (the fluff pass reads what a pixel is from it), so over the paper it is nothing and over a bee
-  a haze, never more than 16 % a pane and 60 % in all. To get a half covered pixel right, the buffer is cleared to
-  nothing and not to the paper.
 - The reference photographs for the hive are named `hive-1`, `hive-2`, ... in `process/ref` (not in the repo, never
   in a build) and show as buttons in the hive's bench.
 - After the scene, one chain of passes (`src/post.ts`): the scene is drawn into a multisampled buffer with colour,

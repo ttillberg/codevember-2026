@@ -139,8 +139,10 @@ export function makePost(renderer: THREE.WebGLRenderer) {
         float r = sqrt((float(i) + 0.5) / 14.0), a = float(i) * 2.39996 + turn;
         vec4 s = texture2D(tFrame, vUv + vec2(cos(a), sin(a)) * r * uSpread * uPixel);
         float w = clamp(s.a - 1.0, 0.0, 1.0) * (1.0 - 0.6 * r) * take;
-        sum += shown(s) * w;
-        n += w;
+        if (w > 0.0) { // (most of the picture has no fur: most taps add nothing)
+          sum += shown(s) * w;
+          n += w;
+        }
       }
       vec3 col = sum / n;
       // the occlusion, its 4 by 4 pattern averaged by four taps between the pixels

@@ -1,20 +1,15 @@
-// The hive: many bees on a flat surface, each about its own business, on white, with no floor to see and no
-// shadows, as a photograph on a light table. All of them are three draws (body, wings, eyes), instanced: a bee is a row in two tables, where it stands and how much of each target it wears. So every
-// bee has its own pose, and a pose is still only a mix of targets.
+// The hive: bees climbing all over two balls of comb, one inside the other, in a dark room with a lamp in the middle.
+// All of them are three draws (body, wings, eyes), instanced: a bee is a row in two tables, where it stands and how
+// much of each target it wears. So every bee has its own pose, and a pose is still only a mix of targets.
 // What a bee does is small and local: it walks, wandering, round the others; it stops and looks about, or cleans
 // its face; it puts its head down into a cell; now and then it fans. Its legs turn by how far it has gone, not by
-// the clock, so the feet hold the ground.
-// They walk on faces, a few of them (`layers`): each has its own bees, who only know of each other within it, and
-// its own instances. A face is either a sheet of glass (`glass`: horizontal, one above another, seen from above a
-// hairline ring and a faint veil over what lies under it) or, as in a real hive, a face of comb (`comb`, the
-// default): vertical, two facing each other across a narrow gap and the next pair back to back, bees walking on
-// them with gravity along the comb, in a dark room lit from underneath. A face is a group turned so that the
-// bees' floor, in which they are simulated, is its surface.
-// Or a ball (`ball`, the default): bees climbing all over a sphere of comb, each with a place on it and a way it
-// faces, its up the way out of the ball, so there are curved edges, every direction, and depth. Two balls, one inside
-// the other (`layers`, 2): the outer one's cells have no floors, so the inner, with its own bees, shows through.
+// the clock, so the feet hold the ground. A tenth of them is always in the air, out on a round of their own and then
+// down on a new place.
+// Each bee has a place on its ball and a way it faces, its up the way out of the ball, so there are curved edges, every
+// direction, and depth. The outer ball's cells have no floors (some are filled), so the inner, with its own bees,
+// shows through; a bee only knows of the others on its ball.
 // Every bee wears the body its own distance from the camera asks for (low, tiny or speck, `view`), and a bee a
-// hero has none: the page draws it. So the crowd is drawn in buckets: for each layer and each level its own
+// hero has none: the page draws it. So the crowd is drawn in buckets: for each ball and each level its own
 // instances, filled afresh each frame with the bees that are at that level, a count to say how many.
 import * as THREE from 'three';
 
@@ -31,13 +26,7 @@ export type Hive = {
   counts: number[];
   /** the geometry of a level (1 low, 2 tiny, 3 speck) by part name: body, wing, eye (eyes: not the speck's) */
   setGeometry(level: number, geometry: Record<string, THREE.BufferGeometry | undefined>): void;
-  kind: 'glass' | 'comb' | 'ball';
-  radius: number; // cm: how wide each layer is (glass)
-  mid: number; // cm: the height of the middle of the stack (glass)
-  top: number; // cm: the height of the highest layer (glass)
-  gapX: number; // cm: where the middle gap is (comb)
-  faceAt: number[]; // cm: where each face stands along x (comb)
-  half: { x: number; z: number }; // cm: half the height and half the depth of a face (comb)
+  radius: number; // cm: of the outer ball
   // Taking a bee out of the crowd, to be drawn some other way (a hero: the page gives it hair): where it is in the
   // world, its row of weights (a 1, then each target), its world matrix, and hiding its instance.
   where(i: number, out: THREE.Vector3): THREE.Vector3;
@@ -50,13 +39,9 @@ type State = 'walk' | 'pause' | 'inspect' | 'fan';
 const LEGS = ['fl', 'fr', 'ml', 'mr', 'hl', 'hr'];
 const TRIPOD = new Set(['fl', 'mr', 'hl']); // the three feet that move together
 const STRIDE = 0.95; // cm a bee covers in one turn of its legs
-const ROOM = 3.0; // cm2 of floor to a bee: close, as on a comb, legs among each other's
 const BALL_ROOM = 1.6; // cm2 of a ball to a bee: closer still, they climb over one another
 const NEAR = 1.3; // cm: closer than this to another (middle to middle), a bee gives way
 const CROWD = 2.4; // cm: within this the others are a crowd, and a bee leans out of it
-const GAP = 5; // cm from one glass to the next: room for a bee to fan, and for each layer to read as another
-const GAPW = 2.2; // cm between two faces of comb that face each other: a bee and a bee, close
-const THICK = 2.3; // cm of comb between two that are back to back (two cells' depth, and a hair)
 const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
 const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.1); // the share of all bees that is always in the air (they leave the outer ball) (?away=0: none)
 const CELLS_PER_BEE = 2.75; // a bee is so many cells long (across their flats)
@@ -64,7 +49,7 @@ const CELL_DEPTH = 1.1; // cm
 const CELL_WALL = 0.09; // cm: thick and rough, the rim a bee walks on
 const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the middle of it
 
-const clamp = THREE.MathUtils.clamp, smoothstep = THREE.MathUtils.smoothstep;
+const clamp = THREE.MathUtils.clamp;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const RING = 24; // points round a cell's outline
@@ -134,7 +119,7 @@ function cellGeometry(w: number, depth: number, wall: number) {
  * Empty, a cell is dark and granular with the light a little through; with honey it is a dish of amber with a
  * glint; capped, it is a dome of pale wax the light shines through. Its rim is crusty tan wax, and its wall orange
  * glaze at the mouth, going to dark brown down in it. */
-function cellsOf(w: number, total: number, top: number, bottom: number, inside = false) {
+function cellsOf(w: number, total: number) {
   const state = new Float32Array(total), seeds = new Float32Array(total), fill = new Float32Array(total);
   const geometry = cellGeometry(w, CELL_DEPTH, CELL_WALL);
   geometry.setAttribute('aState', new THREE.InstancedBufferAttribute(state, 1));
@@ -142,7 +127,7 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
   geometry.setAttribute('aFloor', new THREE.InstancedBufferAttribute(fill, 1)); // how far down the cell its floor is, 0 to 1
   const cellsMesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { uLight: lightOn, uTop: { value: top }, uBottom: { value: bottom }, uInside: { value: inside ? 1 : 0 } },
+    uniforms: { uLight: lightOn },
     vertexShader: `
       attribute float aPart, aDepth, aRad, aState, aSeed, aFloor;
       varying vec3 vW, vN;
@@ -176,7 +161,7 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: `
-      uniform float uLight, uTop, uBottom, uInside;
+      uniform float uLight;
       varying vec3 vW, vN;
       varying float vPart, vDepth, vState, vSeed;
       float h1(float n) { return fract(sin(n) * 43758.5453); }
@@ -190,23 +175,18 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
       float fbm(vec3 p) { return vnoise(p) * 0.5 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.2; }
       void main() {
         if (vPart > 1.5 && vState > 2.5) discard;                       // a tube with no floor
-        float g = clamp((uTop - vW.y) / (uTop - uBottom), 0.0, 1.0);
-        float lit = mix(0.06, 0.05 + 1.0 * pow(g, 2.2), uLight);      // the light is beneath: bright low, dark high
         vec3 N = normalize(vN), L = normalize(vec3(0.0, -1.0, 0.25)), V = normalize(cameraPosition - vW);
-        // A lamp in the middle of the ball (uInside): the comb is lit from behind, all round, and what light there is is
-        // what goes through the wax. Subsurface scattering, by hand: more of it the more the eye looks along the light
-        // (out from the middle), some always, thin wax (the rim, the edge of a cell) more, the walls brighter the nearer
-        // the lamp (down the tube).
-        float sss = 0.0;
-        if (uInside > 0.5) {
-          lit = mix(0.06, 0.5, uLight);
-          sss = (0.35 + 0.65 * pow(max(dot(normalize(vW), V), 0.0), 1.5)) * uLight;
-        }
+        // A lamp in the middle of the ball: the comb is lit from behind, all round, and what light there is is what goes
+        // through the wax. Subsurface scattering, by hand: more of it the more the eye looks along the light (out from
+        // the middle), some always, thin wax (the rim, the edge of a cell) more, the walls brighter the nearer the lamp
+        // (down the tube).
+        float lit = mix(0.06, 0.5, uLight);
+        float sss = (0.35 + 0.65 * pow(max(dot(normalize(vW), V), 0.0), 1.5)) * uLight;
         float diff = clamp(dot(N, L), 0.0, 1.0);
-        float crust = fbm(vW * 42.0), fine = vnoise(vW * 170.0);
         vec3 col;
         float glow;
         if (vPart < 0.5) {                                              // the rim: crusty tan wax, pale where it has crystallised
+          float crust = fbm(vW * 42.0), fine = vnoise(vW * 170.0);
           col = vec3(0.80, 0.60, 0.38) * (0.5 + 1.0 * crust);
           col = mix(col, vec3(0.93, 0.78, 0.55), smoothstep(0.72, 1.0, fine) * 0.7);
           col *= 0.65 + 0.6 * diff;
@@ -214,7 +194,7 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
           col += vec3(0.95, 0.42, 0.08) * sss * (0.5 + 0.7 * crust);
           glow = 0.55;
         } else if (vPart < 1.5) {                                       // the wall: orange glaze at the mouth, dark down in it
-          float d = vDepth;
+          float d = vDepth, crust = fbm(vW * 42.0);
           col = mix(vec3(0.93, 0.42, 0.05), vec3(0.26, 0.15, 0.07), smoothstep(0.05, 0.9, d));
           col *= 0.75 + 0.5 * crust * (1.0 - d);                        // mottled near the mouth
           col = mix(vec3(0.96, 0.64, 0.24), col, smoothstep(0.0, 0.14, d)); // a lighter lip under the rim
@@ -222,13 +202,16 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
           col += vec3(1.0, 0.45, 0.06) * sss * (0.3 + 1.5 * d) * 1.4;
           glow = 0.4 + 0.75 * diff;                                     // the walls that face the lamp are lit
         } else if (vState < 0.5) {                                      // an empty floor: dark, granular, the light a little through
+          float fine = vnoise(vW * 170.0);
           col = vec3(0.24, 0.19, 0.14) * (0.55 + 0.9 * fine) + vec3(0.5, 0.32, 0.1) * 0.12 * lit + vec3(0.9, 0.4, 0.08) * sss * 0.5;
           glow = 0.55;
         } else if (vState < 1.5) {                                      // honey: a dish of amber with a glint
+          float crust = fbm(vW * 42.0);
           col = vec3(0.95, 0.52, 0.08) * (0.85 + 0.3 * crust);
           col += pow(max(dot(reflect(-L, N), V), 0.0), 22.0) * 0.55;
           glow = 0.75 + 0.55 * sss;
         } else {                                                        // wax: a dome of pale butter, the light through it
+          float fine = vnoise(vW * 170.0);
           col = vec3(0.95, 0.74, 0.36) * (0.82 + 0.25 * fine) * (0.7 + 0.5 * clamp(dot(N, normalize(vec3(0.0, 0.3, 1.0))), 0.0, 1.0));
           glow = 0.8 + 0.3 * sss;
         }
@@ -245,49 +228,30 @@ function cellsOf(w: number, total: number, top: number, bottom: number, inside =
 export function makeHive(
   parts: { name: string; geometry: THREE.BufferGeometry; material: THREE.Material; names: string[] }[],
   count: number,
-  coat?: { geometry: THREE.BufferGeometry; material: THREE.Material; layers: number },
-  layers = 1,
-  layout: 'glass' | 'comb' | 'ball' = 'glass',
-  radius?: number, // cm, of a ball (otherwise what its bees need)
+  coat?: { material: THREE.Material; layers: number },
+  balls = 2, // one ball, or two, one inside the other
+  radius?: number, // cm, of the outer ball (otherwise what its bees need)
 ): Hive {
   const names = parts[0].names;
   const at: Record<string, number> = {};
   names.forEach((n, i) => (at[n] = i + 1)); // a row starts with how much of the bee as made
   const row = names.length + 1;
-  const BALL = layout === 'ball';
-  const LAYERS = BALL ? Math.max(1, Math.min(Math.floor(layers), 2, count)) : Math.max(1, Math.min(Math.floor(layers), count));
+  const LAYERS = Math.max(1, Math.min(Math.floor(balls), 2, count));
   const RATIO = [1, 0.8]; // the radii of the balls, one inside another (close under the outer), as a part of the outer's
-  // How many bees on each layer. On two balls, two in ten are inside; otherwise they are dealt out, the bee i to the layer i mod LAYERS.
+  // How many bees on each ball: on two, two in ten are inside.
   const share = LAYERS === 2 ? [0.8, 0.2] : [1];
-  const perLayer: number[] = BALL
-    ? (() => {
-        const c = share.map((a) => Math.max(1, Math.round(count * a)));
-        c[0] += count - c.reduce((x, y) => x + y, 0);
-        return c;
-      })()
-    : Array.from({ length: LAYERS }, (_, k) => Math.max(1, Math.ceil((count - k) / LAYERS)));
+  const perLayer = share.map((a) => Math.max(1, Math.round(count * a)));
+  perLayer[0] += count - perLayer.reduce((x, y) => x + y, 0);
   const layerOf: number[] = [], slotOf: number[] = [];
-  for (let i = 0, k = 0, at = 0; i < count; i++) {
-    if (BALL) {
-      while (k < LAYERS - 1 && i >= at + perLayer[k]) at += perLayer[k++];
-      layerOf.push(k);
-      slotOf.push(i - at);
-    } else {
-      layerOf.push(i % LAYERS);
-      slotOf.push(Math.floor(i / LAYERS));
-    }
+  for (let i = 0, k = 0, first = 0; i < count; i++) {
+    while (k < LAYERS - 1 && i >= first + perLayer[k]) first += perLayer[k++];
+    layerOf.push(k);
+    slotOf.push(i - first);
   }
   const L = coat?.layers ?? 0;
-  const COMB = layout === 'comb';
-  // a face of comb is as many square cm as its bees need, a little longer along the slot (z) than it is tall (y)
-  const faceH = COMB ? Math.sqrt((Math.ceil(count / LAYERS) * ROOM) / 1.6) : 0, faceW = faceH * 1.6;
-  const gaps = Math.ceil(LAYERS / 2), x0 = -(gaps * GAPW + (gaps - 1) * THICK) / 2;
-  /** where face k stands along x: the even ones on the left of a gap, the odd on its right */
-  const faceX = (k: number) => x0 + Math.floor(k / 2) * (GAPW + THICK) + (k % 2) * GAPW;
-  const gapX = x0 + Math.floor(gaps / 2) * (GAPW + THICK) + GAPW / 2;
 
   const group = new THREE.Group();
-  // A slab: the bees of one layer (bee i is bee i div LAYERS of layer i mod LAYERS). Their poses are written to its
+  // A slab: the bees of one ball. Their poses are written to its
   // rows as they are made; then each bee is copied, by the level it wears, to a bucket: the instances of that
   // level, as many of them as are filled. (The coat is shells, many to a bee. To the renderer each shell is one
   // more bee, with its bee's row in both tables; which shell it is, it knows from its number.)
@@ -298,7 +262,6 @@ export function makeHive(
   };
   type Slab = { n: number; weights: Float32Array; buckets: Bucket[] };
   const slabs: Slab[] = [];
-  const holders: THREE.Group[] = [];
   for (let k = 0; k < LAYERS; k++) {
     const n = perLayer[k];
     const buckets: Bucket[] = [];
@@ -317,14 +280,6 @@ export function makeHive(
       });
     }
     slabs.push({ n, weights: new Float32Array(row * n), buckets });
-    // the layer's holder: glass, one above another; comb, standing on its edge, its floor turned to face the gap
-    const holder = new THREE.Group();
-    if (COMB) {
-      holder.position.x = faceX(k);
-      holder.rotation.z = k % 2 ? Math.PI / 2 : -Math.PI / 2;
-    } else if (!BALL) holder.position.y = k * GAP;
-    group.add(holder);
-    holders.push(holder);
   }
   const have = [false, false, false]; // which levels have their geometry
   let floor = 0; // how far under its middle a bee's feet are (set by the first level)
@@ -348,9 +303,9 @@ export function makeHive(
         mesh.morphTexture = bucket.morphs;
         mesh.frustumCulled = false;
         mesh.count = 0;
-        // a layer's wings are drawn after the glass under them and before the glass over them (see the panes)
+        // the inner ball's wings are drawn after the outer's cells and before their own
         if (name === 'wing') mesh.renderOrder = 2 * k + 1;
-        holders[k].add(mesh);
+        group.add(mesh);
         bucket.meshes.push(mesh);
       }
       if (coat && geometry.body && lv === 0) {
@@ -359,7 +314,7 @@ export function makeHive(
         mesh.morphTexture = bucket.coatMorphs;
         mesh.frustumCulled = false;
         mesh.count = 0;
-        holders[k].add(mesh);
+        group.add(mesh);
         bucket.coatMesh = mesh;
       }
     });
@@ -374,45 +329,35 @@ export function makeHive(
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 
-  // each layer is as wide as one floor of all the bees would be: the same view as before, the bees spread over the glasses
-  // (so a layer is as many times less crowded: ?hive=600 for as crowded)
-  const ratioSum = 1 / share[0]; // (the outer ball is as crowded as one alone would be with its share)
-  const R = BALL
-    ? (radius ? Math.max(radius, 2.5) : Math.sqrt((count * BALL_ROOM) / (4 * Math.PI * ratioSum))) // (a ball: its radius, the outer's)
-    : Math.sqrt((count * ROOM) / Math.PI);
-  const radiusOf = (k: number) => R * RATIO[k]; // (balls: the radius of the ball a layer is)
-  const hx = faceH / 2, hz = faceW / 2; // (comb: its floor is a rectangle, x being the way up the face)
+  // the outer ball is as crowded as one alone would be with its share of the bees
+  const R = radius ? Math.max(radius, 2.5) : Math.sqrt((count * share[0] * BALL_ROOM) / (4 * Math.PI));
+  const radiusOf = (k: number) => R * RATIO[k]; // (the radius of the ball a layer is)
   const bees = Array.from({ length: count }, (_, i) => {
-    const r = R * Math.sqrt(rand()), a = rand() * 6.283, rx = (rand() - 0.5) * 1.84 * hx, rz = (rand() - 0.5) * 1.84 * hz;
     return {
-      layer: layerOf[i], slot: slotOf[i], x: COMB ? rx : r * Math.cos(a), z: COMB ? rz : r * Math.sin(a), heading: rand() * 6.283, speed: 0, turn: 0, phase: rand() * 6.283,
+      layer: layerOf[i], slot: slotOf[i], speed: 0, turn: 0, phase: rand() * 6.283,
       state: 'walk' as State, until: rand() * 6,
       size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
-      gait: 0, still: 0, down: 0, fan: 0, mx: 0, mz: 0, hero: false, lv: 0, local: new THREE.Matrix4(),
-      P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on a ball, and where it is in the world)
+      gait: 0, still: 0, down: 0, fan: 0, hero: false, lv: 0, local: new THREE.Matrix4(),
+      P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
       air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
       F: new THREE.Vector3(), V: new THREE.Vector3(), ou: new THREE.Vector3(), ow: new THREE.Vector3(), back: new THREE.Vector3(),
     };
   });
 
-  if (BALL) {
-    // a place on the ball, and a way to face along it
-    for (const b of bees) {
-      const rk = radiusOf(b.layer);
-      b.P.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(rk);
-      b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
-      b.f.addScaledVector(b.P, -b.f.dot(b.P) / (rk * rk)).normalize();
-    }
+  // a place on the ball, and a way to face along it
+  for (const b of bees) {
+    const rk = radiusOf(b.layer);
+    b.P.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(rk);
+    b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+    b.f.addScaledVector(b.P, -b.f.dot(b.P) / (rk * rk)).normalize();
   }
 
   let t = 0;
   const cells = new Map<number, number[]>();
-  // a cell of the grid, in a layer: bees on different glasses do not see each other
-  const cellOf = (x: number, z: number, layer: number) => layer * 1048576 + Math.floor(x / NEAR + 512) * 1024 + Math.floor(z / NEAR + 512);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), s = new THREE.Vector3();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), s = new THREE.Vector3();
 
-  // ---- on a ball
+  // ---- on its ball
   const ballCell = (x: number, y: number, z: number, k: number) => (((k * 512 + Math.floor(x / CROWD + 256)) * 512 + Math.floor(y / CROWD + 256)) * 512) + Math.floor(z / CROWD + 256);
   const bn = new THREE.Vector3(), bleft = new THREE.Vector3(), bd = new THREE.Vector3(), baway = new THREE.Vector3();
   const basis = new THREE.Matrix4(), tilt = new THREE.Matrix4();
@@ -465,7 +410,7 @@ export function makeHive(
   // A tenth of the bees is always away: one leaves as another lands. A bee out rounds the ball on a great
   // circle of its own (a point on it, moving, which it chases: loops, and no two alike), for a while, then picks a
   // place on the ball, goes to just above it, and comes down. Over the ball it is pushed out, so that it goes round.
-  const flyers = BALL ? bees.filter((b) => b.layer === 0) : [];
+  const flyers = bees.filter((b) => b.layer === 0);
   let airborne = 0;
   const fa = new THREE.Vector3(), fb = new THREE.Vector3(), fup = new THREE.Vector3();
   const orbitAt = (b: (typeof bees)[number], at: number, out: THREE.Vector3) => {
@@ -530,62 +475,71 @@ export function makeHive(
     if (b.air === 2 && !b.app && b.F.distanceTo(b.back) < 0.5) land(b);
   }
 
+  // the columns of the weights a pose writes, found once (a pose is two thousand a frame: no names, no strings)
+  const LEG = LEGS.map((leg) => ({ tripod: TRIPOD.has(leg), fwd: at[`leg_${leg}_fwd`], back: at[`leg_${leg}_back`], lift: at[`leg_${leg}_lift`] }));
+  const WING = ['l', 'r'].map((side) => ({ up: at[`wing_${side}_up`], down: at[`wing_${side}_down`], twist: at[`wing_${side}_twist`] }));
+  const X = {
+    flLift: at.leg_fl_lift, frLift: at.leg_fr_lift, headDown: at.head_down, headLeft: at.head_left, headRight: at.head_right, headTilt: at.head_tilt_l,
+    abdomenLeft: at.abdomen_left, abdomenRight: at.abdomen_right, abdomenStretch: at.abdomen_stretch, abdomenDown: at.abdomen_down, abdomenUp: at.abdomen_up,
+    tongue: at.tongue_out, antLUp: at.antenna_l_up, antRUp: at.antenna_r_up, antLOut: at.antenna_l_out, antROut: at.antenna_r_out,
+    antLDown: at.antenna_l_down, antRDown: at.antenna_r_down, wingLFold: at.wing_l_fold, wingRFold: at.wing_r_fold, pollen: at.pollen,
+  };
+
   /** a bee's pose: its row of weights, and where it stands */
   function pose(b: (typeof bees)[number]) {
     // ---- its pose: a row of weights
     const slab = slabs[b.layer], weights = slab.weights, o = b.slot * row;
     weights.fill(0, o, o + row);
     weights[o] = 1;
-    const set = (name: string, v: number) => (weights[o + at[name]] = v);
     const g = b.gait, turned = clamp(b.turn / 1.6, -1, 1);
-    for (const leg of LEGS) {
-      const a = b.phase + (TRIPOD.has(leg) ? 0 : Math.PI);
-      set(`leg_${leg}_fwd`, Math.max(0, Math.cos(a)) * 0.8 * g);
-      set(`leg_${leg}_back`, Math.max(0, -Math.cos(a)) * 0.8 * g);
-      set(`leg_${leg}_lift`, Math.max(0, -Math.sin(a)) * 0.8 * g);
+    const c = Math.cos(b.phase), sway = Math.sin(b.phase), tuck = b.fly > 0.01 ? 0.5 * b.fly : 0; // (flying: the legs trail)
+    for (const leg of LEG) {
+      const cs = leg.tripod ? c : -c, sn = leg.tripod ? sway : -sway; // (the other tripod is half a turn on)
+      weights[o + leg.fwd] = Math.max(0, cs) * 0.8 * g;
+      weights[o + leg.back] = Math.max(Math.max(0, -cs) * 0.8 * g, tuck);
+      weights[o + leg.lift] = Math.max(0, -sn) * 0.8 * g;
     }
-    if (b.fly > 0.01) for (const leg of LEGS) set(`leg_${leg}_back`, Math.max(weights[o + at[`leg_${leg}_back`]], 0.5 * b.fly));
     // cleaning its face with one front foot and then the other
     if (b.groomer && b.still > 0.01) {
       const wipe = Math.sin(t * 5 + b.seed);
-      set('leg_fl_lift', Math.max(0, wipe) * 0.9 * b.still);
-      set('leg_fr_lift', Math.max(0, -wipe) * 0.9 * b.still);
-      set('head_down', 0.35 * b.still);
+      weights[o + X.flLift] = Math.max(0, wipe) * 0.9 * b.still;
+      weights[o + X.frLift] = Math.max(0, -wipe) * 0.9 * b.still;
+      weights[o + X.headDown] = 0.35 * b.still;
     }
     // the body bends into a turn, and sways as it walks; standing, the head looks about
-    const sway = Math.sin(b.phase), look = Math.sin(t * 0.9 + b.seed * 3) * b.still * (b.groomer ? 0.2 : 0.8);
-    set('abdomen_left', Math.max(0, sway) * 0.25 * g + Math.max(0, turned) * 0.5);
-    set('abdomen_right', Math.max(0, -sway) * 0.25 * g + Math.max(0, -turned) * 0.5);
-    set('head_left', clamp(Math.max(0, turned) * 0.6 + Math.max(0, look), 0, 1));
-    set('head_right', clamp(Math.max(0, -turned) * 0.6 + Math.max(0, -look), 0, 1));
-    set('head_tilt_l', Math.max(0, Math.sin(t * 0.6 + b.seed * 5)) * 0.4 * b.still);
-    set('abdomen_stretch', 0.12 + 0.1 * Math.sin(t * 3.1 + b.seed)); // it breathes with its abdomen
-    set('abdomen_down', 0.12 * (1 - b.down) + 0.25 * b.fly);
-    set('abdomen_up', 0.35 * b.down + 0.55 * b.fan);
-    set('head_down', Math.max(weights[o + at.head_down], 0.75 * b.down));
-    set('tongue_out', b.down * Math.max(0, Math.sin(t * 1.3 + b.seed)) * 0.7);
+    const look = Math.sin(t * 0.9 + b.seed * 3) * b.still * (b.groomer ? 0.2 : 0.8);
+    weights[o + X.abdomenLeft] = Math.max(0, sway) * 0.25 * g + Math.max(0, turned) * 0.5;
+    weights[o + X.abdomenRight] = Math.max(0, -sway) * 0.25 * g + Math.max(0, -turned) * 0.5;
+    weights[o + X.headLeft] = clamp(Math.max(0, turned) * 0.6 + Math.max(0, look), 0, 1);
+    weights[o + X.headRight] = clamp(Math.max(0, -turned) * 0.6 + Math.max(0, -look), 0, 1);
+    weights[o + X.headTilt] = Math.max(0, Math.sin(t * 0.6 + b.seed * 5)) * 0.4 * b.still;
+    weights[o + X.abdomenStretch] = 0.12 + 0.1 * Math.sin(t * 3.1 + b.seed); // it breathes with its abdomen
+    weights[o + X.abdomenDown] = 0.12 * (1 - b.down) + 0.25 * b.fly;
+    weights[o + X.abdomenUp] = 0.35 * b.down + 0.55 * b.fan;
+    weights[o + X.headDown] = Math.max(weights[o + X.headDown], 0.75 * b.down);
+    weights[o + X.tongue] = b.down * Math.max(0, Math.sin(t * 1.3 + b.seed)) * 0.7;
     // antennae never still: feeling ahead as it walks, down into the cell as it looks
     const quick = 5 + (b.seed % 3);
-    set('antenna_l_up', (0.35 + 0.35 * Math.sin(t * quick + b.seed)) * (1 - b.down));
-    set('antenna_r_up', (0.35 + 0.35 * Math.sin(t * quick + b.seed + 2)) * (1 - b.down));
-    set('antenna_l_out', 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2));
-    set('antenna_r_out', 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2 + 1.4));
-    set('antenna_l_down', 0.8 * b.down);
-    set('antenna_r_down', 0.8 * b.down);
+    weights[o + X.antLUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed)) * (1 - b.down);
+    weights[o + X.antRUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed + 2)) * (1 - b.down);
+    weights[o + X.antLOut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2);
+    weights[o + X.antROut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2 + 1.4);
+    weights[o + X.antLDown] = 0.8 * b.down;
+    weights[o + X.antRDown] = 0.8 * b.down;
     // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
-    const beat = t * 6.2832 * 13 + b.seed;
+    const beat = t * 6.2832 * 13 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat);
     const open = Math.max(b.fan, b.fly);
-    set('wing_l_fold', clamp(b.fold + b.askew, 0, 1) * (1 - open));
-    set('wing_r_fold', clamp(b.fold - b.askew, 0, 1) * (1 - open));
-    for (const side of ['l', 'r']) {
-      set(`wing_${side}_up`, Math.max(0, Math.sin(beat)) * (0.6 * b.fan + 0.9 * b.fly));
-      set(`wing_${side}_down`, Math.max(0, -Math.sin(beat)) * (0.3 * b.fan + 0.5 * b.fly));
-      set(`wing_${side}_twist`, Math.cos(beat) * 0.6 * (b.fan + b.fly));
+    weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
+    weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
+    for (const wing of WING) {
+      weights[o + wing.up] = Math.max(0, sb) * (0.6 * b.fan + 0.9 * b.fly);
+      weights[o + wing.down] = Math.max(0, -sb) * (0.3 * b.fan + 0.5 * b.fly);
+      weights[o + wing.twist] = cb * 0.6 * (b.fan + b.fly);
     }
-    set('pollen', b.pollen);
+    weights[o + X.pollen] = b.pollen;
 
     // ---- where it stands
-    if (BALL && b.air) {
+    if (b.air) {
       // flying: its z along where it goes, its up as far from the ball as that lets it be, the nose a little up
       fup.copy(b.F).normalize();
       fa.copy(b.V);
@@ -601,7 +555,7 @@ export function makeHive(
       m.scale(s.setScalar(b.size));
       m.setPosition(b.F.x - fup.x * floor * b.size, b.F.y - fup.y * floor * b.size, b.F.z - fup.z * floor * b.size);
       b.wp.copy(b.F).addScaledVector(fup, 0.4);
-    } else if (BALL) {
+    } else {
       // its up the way out of the ball, its z the way it faces, its x (the bee's left) up cross forward
       const n = bn.copy(b.P).multiplyScalar(1 / radiusOf(b.layer));
       bleft.crossVectors(n, b.f);
@@ -611,19 +565,21 @@ export function makeHive(
       m.scale(s.setScalar(b.size));
       m.setPosition(b.P.x - n.x * floor * b.size, b.P.y - n.y * floor * b.size, b.P.z - n.z * floor * b.size);
       b.wp.copy(b.P).addScaledVector(n, 0.4);
-    } else {
-      e.set(0.16 * b.down, b.heading, Math.sin(b.phase) * 0.03 * g);
-      q.setFromEuler(e);
-      m.compose(p.set(b.x, -floor * b.size, b.z), q, s.setScalar(b.size));
-      b.wp.set(b.x, 0.4, b.z).applyMatrix4(holders[b.layer].matrixWorld);
     }
     b.local.copy(m);
   }
 
-  function simulate(dt: number) {
+  // the easings a step uses (k 3 to 8), by k: one exp each per step, not one per bee
+  const easeAt = new Float64Array(9);
+  const ease = (k: number) => easeAt[k];
+  // the lists of the grid, kept and reused (a step allocates none)
+  const listPool: number[][] = [];
+  function simulate(dt: number, withPose = true) {
     t += dt;
+    for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
     cells.clear();
-    if (BALL && AWAY > 0) {
+    let lists = 0;
+    if (AWAY > 0) {
       // one in the air for every one down
       const want = Math.min(flyers.length, Math.round(AWAY * count));
       for (let n = 0; airborne < want && n < 10; n++) {
@@ -635,23 +591,23 @@ export function makeHive(
         }
       }
     }
-    bees.forEach((b, i) => {
-      if (b.air) return;
-      let c: number;
-      if (BALL) {
-        b.mP.copy(b.P).addScaledVector(b.f, -MIDDLE * b.size);
-        c = ballCell(b.mP.x, b.mP.y, b.mP.z, b.layer);
-      } else {
-        b.mx = b.x - Math.sin(b.heading) * MIDDLE * b.size;
-        b.mz = b.z - Math.cos(b.heading) * MIDDLE * b.size;
-        c = cellOf(b.mx, b.mz, b.layer);
+    for (let i = 0; i < bees.length; i++) {
+      const b = bees[i];
+      if (b.air) continue;
+      b.mP.copy(b.P).addScaledVector(b.f, -MIDDLE * b.size);
+      const c = ballCell(b.mP.x, b.mP.y, b.mP.z, b.layer);
+      let list = cells.get(c);
+      if (!list) {
+        list = listPool[lists] ?? (listPool[lists] = []);
+        list.length = 0;
+        lists++;
+        cells.set(c, list);
       }
-      if (!cells.has(c)) cells.set(c, []);
-      cells.get(c)!.push(i);
-    });
-    const ease = (k: number) => 1 - Math.exp(-dt * k);
+      list.push(i);
+    }
 
-    bees.forEach((b, i) => {
+    for (let i = 0; i < bees.length; i++) {
+      const b = bees[i];
       b.fly += ((b.air ? 1 : 0) - b.fly) * ease(6);
       if (b.air) {
         fly(b, dt, ease);
@@ -660,8 +616,8 @@ export function makeHive(
         b.still += (0 - b.still) * ease(4);
         b.down += (0 - b.down) * ease(4);
         b.fan += (0 - b.fan) * ease(4);
-        pose(b);
-        return;
+        if (withPose) pose(b);
+        continue;
       }
       if (t > b.until) {
         const r = rand(), long = rand();
@@ -669,52 +625,7 @@ export function makeHive(
         b.until = t + (b.state === 'walk' ? 3 + 7 * long : b.state === 'pause' ? 1 + 3 * long : 2 + 5 * long);
       }
       const walking = b.state === 'walk';
-      if (BALL) moveBall(b, dt, walking, ease);
-      else {
-        const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
-
-        // where it would go: wandering, back from the rim, and round whoever is in the way
-        let steer = (Math.sin(t * 0.55 + b.seed) * 0.6 + Math.sin(t * 1.5 + b.seed * 2.3) * 0.4) * 1.2;
-        const rim = COMB ? Math.max(Math.abs(b.x) / hx, Math.abs(b.z) / hz) : Math.hypot(b.x, b.z) / R; // 1 at the edge
-        if (rim > 0.85) steer += 2.5 * wrap(Math.atan2(-b.x, -b.z) - b.heading) * smoothstep(rim, 0.85, 1.05);
-        let blocked = 0, awayX = 0, awayZ = 0;
-        const cx = Math.floor(b.mx / NEAR + 512), cz = Math.floor(b.mz / NEAR + 512), base = b.layer * 1048576;
-        for (let dx = -2; dx <= 2; dx++) {
-          for (let dz = -2; dz <= 2; dz++) {
-            const near = cells.get(base + (cx + dx) * 1024 + cz + dz);
-            if (!near) continue;
-            for (const j of near) {
-              if (j === i) continue;
-              const o = bees[j], ox = o.mx - b.mx, oz = o.mz - b.mz, d = Math.hypot(ox, oz);
-              if (d < 1e-4) continue;
-              // a crowd further off is something to walk out of, gently: or they end in knots with bare floor between
-              if (d < CROWD) (awayX -= (ox / d) * (1 - d / CROWD)), (awayZ -= (oz / d) * (1 - d / CROWD));
-              if (d > NEAR) continue;
-              const push = 1 - d / NEAR;
-              // nobody stands in anybody: both give, the one walking gives more
-              b.x -= (ox / d) * push * dt * (walking ? 4 : 2);
-              b.z -= (oz / d) * push * dt * (walking ? 4 : 2);
-              const ahead = (ox * fx + oz * fz) / d;
-              if (ahead > 0.2) {
-                blocked += push * ahead * 1.2;
-                steer += (ox * fz - oz * fx > 0 ? -1 : 1) * push * 3.5; // it is on my left: I go right
-              }
-            }
-          }
-        }
-
-        const crowded = Math.hypot(awayX, awayZ);
-        if (crowded > 0.6) steer += 0.7 * Math.min(1.5, crowded) * wrap(Math.atan2(awayX, awayZ) - b.heading);
-        b.speed += ((walking ? b.pace * (1 - Math.min(0.75, blocked)) : 0) - b.speed) * ease(4);
-        b.turn += ((walking ? steer : 0) - b.turn) * ease(5);
-        b.heading += b.turn * dt;
-        b.x += fx * b.speed * dt;
-        b.z += fz * b.speed * dt;
-        if (COMB) {
-          b.x = clamp(b.x, -hx * 1.03, hx * 1.03);
-          b.z = clamp(b.z, -hz * 1.03, hz * 1.03);
-        }
-      }
+      moveBall(b, dt, walking, ease);
       // the legs turn by the ground covered, and a little by turning on the spot
       b.phase += ((b.speed / (STRIDE * b.size)) + Math.abs(b.turn) * 0.3) * 6.2832 * dt;
       b.gait += (clamp((b.speed + Math.abs(b.turn) * 0.5) / 0.5, 0, 1) - b.gait) * ease(8);
@@ -722,8 +633,8 @@ export function makeHive(
       b.down += ((b.state === 'inspect' ? 1 : 0) - b.down) * ease(3);
       b.fan += ((b.state === 'fan' ? 1 : 0) - b.fan) * ease(5);
 
-      pose(b);
-    });
+      if (withPose) pose(b);
+    }
   }
 
   // ---- what each bee wears
@@ -751,18 +662,20 @@ export function makeHive(
           while (b.lv < 3 && spent < BOUND[b.lv - 1] * 0.92) b.lv++;
         }
       } else if (b.lv === 0) b.lv = 2;
-      if (BALL && b.layer > 0 && view.force < 1) b.lv = 3; // (the inner ball's bees are seen far off, through the tubes, in the dark: the sparsest)
+      if (b.layer > 0 && view.force < 1) b.lv = 3; // (the inner ball's bees are seen far off, through the tubes, in the dark: the sparsest)
       // (a level whose geometry has not come yet is the nearest that has)
       let use = b.lv;
       while (use > 1 && !have[use - 1]) use--;
       while (use < 3 && !have[use - 1]) use++;
       const slab = slabs[b.layer], bucket = slab.buckets[use - 1], at = bucket.count++;
-      const mine = slab.weights.subarray(b.slot * row, (b.slot + 1) * row);
-      bucket.weights.set(mine, at * row);
-      b.local.toArray(bucket.places.array, at * 16);
-      for (let k = 0; k < (use === 1 ? L : 0); k++) {
-        bucket.coatWeights.set(mine, (at * L + k) * row);
-        bucket.coatPlaces.array.set(bucket.places.array.subarray(at * 16, at * 16 + 16), (at * L + k) * 16);
+      const from = slab.weights, mine = b.slot * row, to = bucket.weights, dest = at * row;
+      for (let k = 0; k < row; k++) to[dest + k] = from[mine + k];
+      const places = bucket.places.array as Float32Array;
+      b.local.toArray(places, at * 16);
+      for (let shell = 0; shell < (use === 1 ? L : 0); shell++) {
+        const coat = (at * L + shell) * row, plate = (at * L + shell) * 16;
+        for (let k = 0; k < row; k++) bucket.coatWeights[coat + k] = from[mine + k];
+        for (let k = 0; k < 16; k++) (bucket.coatPlaces.array as Float32Array)[plate + k] = places[at * 16 + k];
       }
       counts[use - 1]++;
     }
@@ -791,114 +704,10 @@ export function makeHive(
     dispatch();
   }
 
-  // The glass: under each layer a sheet, a hairline ring at its edge and over the bees below it a faint veil. The
-  // veil must not touch what the picture says a pixel is (its fourth number, see main.ts: the fluff), so it blends
-  // its colour and leaves the alpha alone: over the paper it is nothing. Drawn between the layers' wings: the sheet
-  // under layer k after layer k-1's wings and before layer k's.
-  if (layout === 'glass' && LAYERS > 1) {
-    const veil = new THREE.MeshBasicMaterial({
-      // 0.16 a pane, but never so much that the lowest bee, under all the others, is more than 60 % haze
-      color: 0xd6e6ee, transparent: true, opacity: Math.min(0.16, 1 - Math.pow(0.4, 1 / (LAYERS - 1))), depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-    });
-    const hairline = new THREE.LineBasicMaterial({ color: 0x8aa0ab, transparent: true, opacity: 0.6, depthWrite: false });
-    const wide = R * 1.12;
-    const ring = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 128 }, (_, i) => new THREE.Vector3(Math.cos((i / 128) * 6.2832) * wide, 0, Math.sin((i / 128) * 6.2832) * wide)));
-    const sheet = new THREE.CircleGeometry(wide, 96).rotateX(-Math.PI / 2);
-    for (let k = 0; k < LAYERS; k++) {
-      const glass = new THREE.Mesh(sheet, veil), edge = new THREE.LineLoop(ring, hairline);
-      glass.position.y = edge.position.y = k * GAP - 0.04; // the feet are on it
-      glass.renderOrder = edge.renderOrder = 2 * k;
-      glass.frustumCulled = edge.frustumCulled = false;
-      group.add(glass, edge);
-    }
-  }
-
-  // The comb: a face of hollow cells, hexagon tubes whose mouths are the face the bees walk on and whose floors are
-  // a cell's depth into it. A cell is empty, or part full of honey (the floor is then its surface, not as deep),
-  // or capped with wax (a floor at the mouth). All the cells of all the faces are one instanced mesh, and the
-  // light is beneath: a cell glows, orange at its mouth, dark down in it, brightest low on the face. And under each
-  // gap a lit floor, the bright end of a slot. Light off, it is all dim and cold.
-  if (COMB) {
-    const w = BEE_LENGTH / CELLS_PER_BEE, rowStep = w * 0.8660254;
-    const rows = Math.max(1, Math.floor(faceH / rowStep)), cols = Math.max(1, Math.floor(faceW / w) - 1);
-    const { cellsMesh, state, seeds, fill } = cellsOf(w, rows * cols * LAYERS, faceH / 2, -faceH / 2);
-    const basis = new THREE.Matrix4(), ex = new THREE.Vector3(), ey = new THREE.Vector3(0, 1, 0), ez = new THREE.Vector3();
-    let n = 0;
-    for (let k = 0; k < LAYERS; k++) {
-      const sign = k % 2 ? -1 : 1; // which way the face looks along x
-      ex.set(0, 0, -sign);         // (so the cell's x, y, z are right handed, its z out of the comb into the gap)
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const u = (c - (cols - 1) / 2 + (r % 2 ? 0.25 : -0.25)) * w, v = (r - (rows - 1) / 2) * rowStep;
-          const pick = rand();
-          // empty (the light shines through), honey to some height, or capped with wax at the mouth
-          fill[n] = pick < 0.46 ? 1 : pick < 0.82 ? 0.2 + 0.55 * rand() : 0.05;
-          state[n] = pick < 0.46 ? 0 : pick < 0.82 ? 1 : 2;
-          seeds[n] = rand();
-          ez.set(sign, 0, 0);
-          basis.makeBasis(ex, ey, ez);
-          basis.setPosition(faceX(k) - sign * 0.02, v, -sign * u);
-          cellsMesh.setMatrixAt(n++, basis);
-        }
-      }
-    }
-    group.add(cellsMesh);
-
-    // The comb is a solid thing round its cells: its two ends, and the back of the outermost faces, are wood.
-    const wood = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
-      uniforms: { uLight: lightOn, uTop: { value: faceH / 2 }, uBottom: { value: -faceH / 2 } },
-      vertexShader: 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: `
-        uniform float uLight, uTop, uBottom;
-        varying vec3 vW;
-        void main() {
-          float g = clamp((uTop - vW.y) / (uTop - uBottom), 0.0, 1.0);
-          vec3 col = vec3(0.17, 0.10, 0.045) * mix(0.1, 0.1 + 0.9 * pow(g, 2.2), uLight);
-          col = mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))) * vec3(0.5, 0.65, 1.0), col, uLight);
-          gl_FragColor = vec4(col, 1.0);
-        }`,
-    });
-    const slab = (xa: number, xb: number) => {
-      // a comb between x = xa and xb: its end plates (both ends of the slot) and, for the outermost, its back
-      const width = Math.abs(xb - xa), cx = (xa + xb) / 2;
-      for (const zEnd of [-1, 1]) {
-        const plate = new THREE.Mesh(new THREE.PlaneGeometry(width, faceH + 0.2), wood);
-        plate.position.set(cx, 0, zEnd * (faceW / 2 + w * 0.6));
-        plate.frustumCulled = false;
-        group.add(plate);
-      }
-    };
-    for (let j = 0; j < gaps - 1; j++) slab(faceX(2 * j + 1), faceX(2 * j + 2)); // between two gaps, back to back
-    slab(faceX(0) - CELL_DEPTH, faceX(0)); // the outermost faces, with only their own cells' depth
-    if (LAYERS > 1) slab(faceX(LAYERS - 1), faceX(LAYERS - 1) + (LAYERS % 2 ? -1 : 1) * CELL_DEPTH);
-    for (const k of new Set([0, LAYERS - 1])) {
-      const back = new THREE.Mesh(new THREE.PlaneGeometry(faceW + w * 1.2, faceH + 0.2).rotateY(Math.PI / 2), wood);
-      back.position.set(faceX(k) - (k % 2 ? -1 : 1) * (CELL_DEPTH + 0.02), 0, 0);
-      back.frustumCulled = false;
-      group.add(back);
-    }
-
-    const floorGeometry = new THREE.PlaneGeometry(GAPW, faceW).rotateX(-Math.PI / 2);
-    const floorMaterial = new THREE.ShaderMaterial({
-      uniforms: { uLight: lightOn },
-      vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform float uLight; void main() { gl_FragColor = vec4(mix(vec3(0.02, 0.03, 0.06), vec3(2.6, 1.7, 0.55), uLight), 1.0); }',
-    });
-    for (let j = 0; j < gaps; j++) {
-      const floorPlate = new THREE.Mesh(floorGeometry, floorMaterial);
-      floorPlate.position.set(x0 + j * (GAPW + THICK) + GAPW / 2, -faceH / 2 - 0.03, 0);
-      floorPlate.frustumCulled = false;
-      group.add(floorPlate);
-    }
-  }
-
   // The ball: a cell at every vertex of an icosphere (each with six neighbours, but twelve), the hexagon turned so that
   // a flat faces its first neighbour: all but a dozen sit true to the others. Its mouth is the surface the bees walk on.
   // A ball with another inside it has no floors: its cells are tubes, and the inner shows through.
-  if (BALL) {
+  {
     const w = BEE_LENGTH / CELLS_PER_BEE;
     type Lattice = { spots: THREE.Vector3[]; neighbours: Set<number>[]; radius: number; open: boolean };
     const lattices: Lattice[] = [];
@@ -922,7 +731,7 @@ export function makeHive(
       }
       lattices.push({ spots, neighbours, radius, open: k < LAYERS - 1 });
     }
-    const { cellsMesh, state, seeds, fill } = cellsOf(w, lattices.reduce((sum, l) => sum + l.spots.length, 0), R, -R, true);
+    const { cellsMesh, state, seeds, fill } = cellsOf(w, lattices.reduce((sum, l) => sum + l.spots.length, 0));
     const bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3(), cell = new THREE.Matrix4();
     let at = 0;
     for (const { spots, neighbours, radius, open } of lattices) {
@@ -963,18 +772,16 @@ export function makeHive(
   }
 
   // a quarter of them are up from the start
-  if (BALL && AWAY > 0) flyers.forEach((b, i) => i % Math.max(1, Math.round(flyers.length / Math.max(1, Math.round(AWAY * count)))) === 0 && airborne < Math.round(AWAY * count) && launch(b, false));
+  if (AWAY > 0) flyers.forEach((b, i) => i % Math.max(1, Math.round(flyers.length / Math.max(1, Math.round(AWAY * count)))) === 0 && airborne < Math.round(AWAY * count) && launch(b, false));
 
   // let them find room before anyone looks
-  holders.forEach((h) => h.updateMatrixWorld(true));
-  for (let i = 0; i < 400; i++) simulate(1 / 30);
+  for (let i = 0; i < 400; i++) simulate(1 / 30, i === 399); // (only the last step is posed: a pose writes, never reads)
   dispatch();
   return {
-    group, step, refresh: dispatch, view, counts, setGeometry, count, away: () => airborne, lofi: (i) => BALL && bees[i].layer > 0, layers: LAYERS, kind: layout, radius: R, mid: ((LAYERS - 1) * GAP) / 2, top: (LAYERS - 1) * GAP,
-    gapX, faceAt: Array.from({ length: LAYERS }, (_, k) => faceX(k)), half: { x: hx, z: hz },
+    group, step, refresh: dispatch, view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0, layers: LAYERS, radius: R,
     where: (i, out) => out.copy(bees[i].wp),
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
-    matrix: (i, out) => out.multiplyMatrices(holders[bees[i].layer].matrixWorld, bees[i].local),
+    matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
   };
 }
