@@ -2,6 +2,8 @@
 #
 #   /Applications/Blender.app/Contents/MacOS/Blender -b -P 28/model/bee.py             # build and export
 #   /Applications/Blender.app/Contents/MacOS/Blender -b -P 28/model/bee.py -- render   # and process/bee-*.png
+#   /Applications/Blender.app/Contents/MacOS/Blender -b -P 28/model/bee.py -- low      # public/bee-low.glb, for a crowd
+#   ... -- tiny, ... -- speck                                                          # sparser still (see LEVEL)
 #
 # How it is made. Everything is written in the page's axes (centimetres, Y up, facing +Z, +X the bee's left,
 # origin in the middle of the thorax) and turned into Blender's (Z up, facing -Y) on the way in.
@@ -17,8 +19,10 @@
 #
 # In the file: one mesh, a primitive per material (body, wing, eye, all white, the tone is in COLOR_0, linear),
 # the hair as `_FUR` (a float per vertex, how long it grows there, 1 on the thorax), `_FURCOL` (its colour: the
-# shell is dark nearly everywhere and the page grows the gold on it), `_COMB` (which way it lies) and `_SOFT`
-# (plush, or fine hair the shell shows through), the wings' place in their pictures (TEXCOORD_0; the pictures
+# shell is dark nearly everywhere and the page grows the gold on it), `_COMB` (which way it lies), `_SOFT`
+# (plush, or fine hair the shell shows through), `_AO` (how much light gets there, baked: see occlusion),
+# `_PART` (which part of a bee it is, a place in PARTS, for the page to name), the
+# wings' place in their pictures (TEXCOORD_0; the pictures
 # are bee-wing*.png beside the glb, see wing_maps), and the targets, by name:
 #   leg_{f,m,h}{l,r}_{fwd,back,lift}   a leg swung about its hip, or its foot picked up       legs_tuck  flight
 #   pollen                             a load on each hind leg
@@ -37,6 +41,22 @@ PROC = os.path.abspath(os.path.join(HERE, '..', 'process'))
 ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 REF = 'ref' in ARGS                # only the two views that match the reference photographs
 RENDER = 'render' in ARGS or REF
+# The same bee at four levels, the same targets in each, for the page to choose from by how large it is seen:
+#   (nothing)   13 000 triangles                                             public/bee.glb
+#   -- low       4 000: every shell half the rings and half the sides        public/bee-low.glb
+#   -- tiny        700: the three body parts keep their outline, the rest is the least that will do (a leg three
+#                       open tubes of three sides; no ocelli, jaws, claws, tongue)   public/bee-tiny.glb
+#   -- speck       300: thorax, head and abdomen and little else: a leg one stick, no eyes, no antennae: a bee a
+#                       few tens of pixels long                              public/bee-speck.glb
+# What must not change from one to the next is the outline of abdomen, thorax and head, from above and from the
+# side: a change of level is seen there or nowhere. So a body shell, sparse, has a count of sides with a vertex
+# at each side and at top and bottom (twelve, eight; six with its height made good), its rings are put where
+# its shape turns (and one on the widest), and the abdomen of the two sparsest is one smooth shell, each ring on
+# its own plate's bone, so it bends as the plates do and has no steps to lose.
+LEVEL = 3 if 'speck' in ARGS else 2 if 'tiny' in ARGS else 1 if 'low' in ARGS else 0
+LOW = LEVEL > 0
+if LOW:
+    OUT = OUT.replace('bee.glb', ('', 'bee-low.glb', 'bee-tiny.glb', 'bee-speck.glb')[LEVEL])
 TAU = math.pi * 2
 RAD = math.pi / 180
 X, Y, Z = np.eye(3)
@@ -133,13 +153,28 @@ def through(points, n):
 
 
 # ---- shells ----------------------------------------------------------------------------------------------------------------
-def loft(path, rx, ry=None, sides=10, up=Y):
+def loft(path, rx, ry=None, sides=10, up=Y, exact=False, caps=True, t=None):
     """A closed tube along `path`: at each point an ellipse, rx sideways and ry towards `up`, a point at each end.
     Returns its vertices, faces, and per vertex how far along (t, 0 to 1) and where around (a, 0 is sideways)."""
     path = np.asarray(path, float)
     n = len(path)
     rx = np.broadcast_to(np.asarray(rx, float), (n,))
     ry = rx if ry is None else np.broadcast_to(np.asarray(ry, float), (n,))
+    along = np.arange(n) / (n - 1) if t is None else np.asarray(t, float)      # `t`: how far along each point is, if not evenly
+    if LOW:
+        # fewer rings (unless the caller has counted them, `exact`), fewer sides
+        want = (max(3, (n + 1) // 2), min(3, max(2, (n + 3) // 5)), 3 if n >= 9 else 2)[LEVEL - 1]
+        if not exact and n > want:
+            keep = np.unique(np.round(np.linspace(0, n - 1, want)).astype(int))
+            path, rx, ry, along, n = path[keep], rx[keep], ry[keep], along[keep], len(keep)
+        if sides >= 12:
+            # a body shell (see LEVEL): a vertex at each side and at top and bottom, so its outline from above
+            # and from the side is the whole bee's. Six have none at top and bottom: they are made as much taller.
+            sides = (12, 8, 6)[LEVEL - 1]
+            if sides == 6:
+                ry = ry / math.sin(TAU / 6)
+        else:
+            sides = (max(4, round(sides * 0.55)), max(3, round(sides * 0.3)), 3)[LEVEL - 1]
     tang = np.gradient(path, axis=0)
     tang /= np.linalg.norm(tang, axis=1)[:, None]
     ang = np.arange(sides) * TAU / sides
@@ -157,22 +192,25 @@ def loft(path, rx, ry=None, sides=10, up=Y):
             a, b = i * sides + j, i * sides + (j + 1) % sides
             f.append((a, b, b + sides, a + sides))
     p0, p1, last = n * sides, n * sides + 1, (n - 1) * sides
-    for j in range(sides):
+    for j in range(sides if caps else 0):           # (an open tube keeps its two end points, unused)
         f.append((p0, (j + 1) % sides, j))
         f.append((p1, last + j, last + (j + 1) % sides))
-    t = np.concatenate([np.repeat(np.arange(n) / (n - 1), sides), [0, 1]])
+    t = np.concatenate([np.repeat(along, sides), [0, 1]])
     return SimpleNamespace(v=v, f=f, t=t, a=np.concatenate([np.tile(ang, n), [0, 0]]))
 
 
 def ball(r, rings=9, sides=14):
     """an ellipsoid at the origin, radii r"""
+    if LOW:
+        # counted here, and odd: one ring is then the widest, and the ball as wide as it should be
+        rings = max(3, (rings // 2) | 1) if LEVEL == 1 else 5 if rings >= 12 else 3      # (the thorax: five at any level)
     ph = np.linspace(0, math.pi, rings + 2)[1:-1]
-    shell = loft(np.stack([0 * ph, 0 * ph, -r[2] * np.cos(ph)], 1), r[0] * np.sin(ph), r[1] * np.sin(ph), sides)
+    shell = loft(np.stack([0 * ph, 0 * ph, -r[2] * np.cos(ph)], 1), r[0] * np.sin(ph), r[1] * np.sin(ph), sides, exact=LOW)
     shell.v[-2], shell.v[-1] = (0, 0, -r[2]), (0, 0, r[2])
     return shell
 
 
-def limb(a, b, r0, r1, bulge=0.0, n=7, sides=8, flat=None, up=Y):
+def limb(a, b, r0, r1, bulge=0.0, n=7, sides=8, flat=None, up=Y, caps=True):
     """a straight segment from a to b, r0 to r1 with a swelling in the middle, rounded at both ends;
     `flat` is (thin, wide) factors for a blade, wide towards `up`"""
     t = np.linspace(0, 1, n)
@@ -180,7 +218,7 @@ def limb(a, b, r0, r1, bulge=0.0, n=7, sides=8, flat=None, up=Y):
     r[0] *= 0.6
     r[-1] *= 0.6
     path = a + np.outer(t, b - a)
-    return loft(path, r, sides=sides, up=up) if flat is None else loft(path, r * flat[0], r * flat[1], sides=sides, up=up)
+    return loft(path, r, sides=sides, up=up, caps=caps) if flat is None else loft(path, r * flat[0], r * flat[1], sides=sides, up=up, caps=caps)
 
 
 class Model:
@@ -188,11 +226,13 @@ class Model:
         self.v, self.f, self.col, self.fur, self.furcol, self.comb, self.mat, self.bone, self.n = [], [], [], [], [], [], [], [], 0
         self.uv, self.soft = [], []
 
-    def add(self, shell, bone, col, fur=0.0, furcol=GOLD, comb=COMB, soft=0.0, mat=BODY, uv=None, turn=None, at=None, sgn=1):
+    def add(self, shell, bone, col, fur=0.0, furcol=GOLD, comb=COMB, soft=0.0, mat=BODY, uv=None, turn=None, at=None, sgn=1, skip=9):
         """a shell, turned and moved into place, mirrored to the right side for sgn -1; returns its vertex range.
         `fur` is how long the hair on it is (0 to 1), `furcol` its colour, `comb` which way it lies and how flat,
         and `soft` what kind it is: 1 is plush, thick on the ground and wavy, that hides the shell; 0 is a thin
         stand of fine hairs that the polished shell shows through"""
+        if LEVEL >= skip:               # too small a thing for this level (see LEVEL): nothing, and an empty range
+            return slice(self.n, self.n)
         v, f = np.array(shell.v, float), shell.f
         if turn is not None:
             v = v @ turn.T
@@ -210,7 +250,7 @@ class Model:
         self.comb.append(np.broadcast_to(np.asarray(comb, float) * V(sgn, 1, 1), (k, 3)).copy())
         self.uv.append(np.broadcast_to(np.asarray((0, 0) if uv is None else uv, float), (k, 2)).copy())
         self.soft.append(np.broadcast_to(np.asarray(soft, float), (k,)).copy())
-        self.bone.append(np.full(k, bone))
+        self.bone.append(np.broadcast_to(np.asarray(bone), (k,)).copy())      # one bone, or one a vertex
         self.n += k
         return slice(self.n - k, self.n)
 
@@ -254,31 +294,32 @@ def thorax(m, rig):
     r = V(0.225, 0.225, 0.255)
     shell = ball(r, 12, 22)
     high, fore = shell.v[:, 1] / r[1], shell.v[:, 2] / r[2]
-    # The back is black and polished and shows: on it only a thin stand of very fine hair. Round it, on the
-    # flanks, the collar, the rear and underneath, the long soft plush.
-    back = np.clip((high - 0.1) / 0.5, 0, 1) * np.clip((0.95 - np.abs(fore - 0.1)) / 0.4, 0, 1)
+    # The back is most of what is seen from above, a dark dome down nearly to the wings. It wears a short pile, all
+    # of a length, dusky gold, like velvet: the dark shell tells through it. Round it, on the flanks, the collar,
+    # the rear and underneath, the long soft plush.
+    back = np.clip((high + 0.2) / 0.5, 0, 1) * np.clip((1.05 - np.abs(fore - 0.05)) / 0.4, 0, 1)
     back = (back * back * (3 - 2 * back))[:, None]
     under = np.clip(-high * 1.4 - 0.3, 0, 1)[:, None]               # and it pales towards the belly
-    tone = (GOLD * (1 - under) + PALE * under) * (1 - 0.35 * back)
+    tone = (GOLD * (1 - under) + PALE * under) * (1 - 0.86 * back) + DUSK * 0.6 * back
     # and it is thickest on the flanks and underneath, between the wings and the legs: over 1 is longer and more of it
     low = np.clip((0.35 - high) / 0.6, 0, 1)
     # The first texture coordinate says which part this is, for the coat the page paints on it (see PART).
-    m.add(shell, root, DARK, fur=1 - 0.35 * back[:, 0] + 0.45 * low, furcol=tone, soft=1 - back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
-    m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2))       # scutellum
-    m.add(ball(V(0.17, 0.16, 0.10), 7, 14), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum
-    m.add(loft(V(0, -0.01, 0.19) + np.outer(np.linspace(0, 1, 4), V(0, 0, 0.1)), 0.075, sides=10), root, DARK)   # neck
-    m.add(loft(V(0, -0.03, -0.2) + np.outer(np.linspace(0, 1, 4), V(0, 0, -0.1)), 0.05, sides=10), root, DARK)   # waist
+    m.add(shell, root, DARK, fur=1 - 0.62 * back[:, 0] + 0.45 * low, furcol=tone, soft=1 - 0.4 * back[:, 0], uv=(PART_THORAX, 0), at=V(0, 0.01, 0))
+    m.add(ball(V(0.12, 0.07, 0.075), 6, 12), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, 0.125, -0.2), skip=3)       # scutellum
+    m.add(ball(V(0.17, 0.16, 0.10), 7, 14), root, SKIN, fur=1, soft=1, uv=(PART_THORAX, 0), at=V(0, -0.03, -0.18))       # propodeum (at every level: it is the thorax's rear outline)
+    m.add(loft(V(0, -0.01, 0.19) + np.outer(np.linspace(0, 1, 4), V(0, 0, 0.1)), 0.075, sides=10), root, DARK, skip=2)   # neck
+    m.add(loft(V(0, -0.03, -0.2) + np.outer(np.linspace(0, 1, 4), V(0, 0, -0.1)), 0.05, sides=10), root, DARK, skip=2)   # waist
     for sgn in (1, -1):
-        m.add(ball(V(0.028, 0.018, 0.036), 4, 8), root, DARK, at=V(0.155, 0.165, 0.04), sgn=sgn)      # tegula
+        m.add(ball(V(0.028, 0.018, 0.036), 4, 8), root, DARK, at=V(0.155, 0.165, 0.04), sgn=sgn, skip=2)      # tegula
 
 
 # ---- abdomen ---------------------------------------------------------------------------------------------------------------
 ABD_BOUNDS = (0, 0.15, 0.33, 0.51, 0.68, 0.84, 1.0)      # the six plates, along the axis
 ABD_P0, ABD_C, ABD_P1 = V(0, -0.04, -0.225), V(0, 0.0, -0.74), V(0, -0.14, -1.30)
-# A leaf, not an egg and not a cone: narrow at the waist, swelling steadily to its widest a good third along, then
-# a long taper, only just rounded, to the point at the sting. And not round in section: see the belly, below.
+# A long oval: narrow at the waist, swelling steadily to its widest two fifths along, holding that width, and
+# closing late to a blunt end, not a point. And not round in section: see the belly, below.
 abd_radius = spline((0, 0.05, 0.12, 0.22, 0.34, 0.46, 0.58, 0.70, 0.82, 0.92, 1.0),
-                    (0.05, 0.105, 0.165, 0.225, 0.256, 0.25, 0.22, 0.175, 0.12, 0.062, 0.012))
+                    (0.05, 0.105, 0.165, 0.225, 0.258, 0.264, 0.254, 0.234, 0.198, 0.15, 0.07))
 
 
 def abd_axis(s):
@@ -289,6 +330,26 @@ def abd_axis(s):
 def abdomen(m, rig):
     """six plates, each over the front of the next like roof tiles, each on its own bone"""
     parent = 'root'
+    if LEVEL >= 2:
+        # Sparse, the plates would be a saw's edge. So one smooth shell with the plates' outline, a ring where each
+        # plate begins (and more where the shape turns), each ring on the bone of the plate it is in: it bends as
+        # the plates do. The page still paints its bands, told which plate each ring is of.
+        for k in range(6):
+            rig.bone(f'abd_{k}', abd_axis(ABD_BOUNDS[k]), parent)
+            parent = f'abd_{k}'
+        s = np.array([0, 0.06, 0.15, 0.24, 0.33, 0.51, 0.68, 0.84, 0.93, 1.0] if LEVEL == 2 else [0, 0.08, 0.2, 0.36, 0.55, 0.75, 0.92, 1.0])
+        r = abd_radius(s) * 1.025
+        shell = loft(abd_axis(s), r * 1.06, r, sides=24, exact=True, t=s)
+        along = shell.t
+        mid = abd_axis(along)[:, 1]
+        shell.v[:, 1] = mid + (shell.v[:, 1] - mid) * np.where(shell.v[:, 1] < mid, 0.72, 1.08)
+        bounds = np.array(ABD_BOUNDS)
+        k = np.clip(np.searchsorted(bounds, along, side='right') - 1, 0, 5)
+        where = np.stack([np.full_like(along, PART_ABDOMEN), k + 0.01 + 0.98 * (along - bounds[k]) / (bounds[k + 1] - bounds[k])], axis=1)
+        belly = np.clip(-np.sin(shell.a), 0, 1)[:, None]
+        bones = np.array([rig.ix[f'abd_{i}'] for i in k])
+        m.add(shell, bones, DARK * (1 - 0.45 * belly), fur=0.1, furcol=PALE, comb=V(0, -0.1, -1.1), uv=where)
+        return
     for k in range(6):
         s0, s1 = ABD_BOUNDS[k], ABD_BOUNDS[k + 1]
         name = f'abd_{k}'
@@ -311,8 +372,9 @@ def abdomen(m, rig):
         # the back is arched and the belly nearly flat
         mid = abd_axis(along)[:, 1]
         shell.v[:, 1] = mid + (shell.v[:, 1] - mid) * np.where(shell.v[:, 1] < mid, 0.72, 1.08)
-        # a plate: a band of pale hair across its front, bare and dark behind. The first three are amber under the hair.
-        band = (uu < (0.5, 0.5, 0.45, 0.4, 0.4, 0.4)[k])[:, None]
+        # a plate: a narrow band of pale hair across its front, bare, dark and polished behind (most of it). The first
+        # three are amber under the hair.
+        band = (uu < (0.5, 0.3, 0.28, 0.26, 0.25, 0.25)[k])[:, None]
         # The first plate is under the same plush as the rear of the thorax; the rest are polished, with fine hair.
         if k == 0:
             col, fur, furcol, soft = AMBER * 0.75, 0.5, GOLD, 0.8
@@ -344,53 +406,59 @@ def head(m, rig):
     """a flat heart seen from the front, the mouth tucked back a little. Built upright at the origin, then placed."""
     bone = rig.bone('head', NECK, 'root')
     put = dict(turn=HEAD_M, at=HEAD_AT)
-    s = np.linspace(0, 1, 15)
+    # (sparse: fewer rings, put where it turns, one on the widest)
+    s = (np.linspace(0, 1, 15), np.linspace(0, 1, 15), np.array([0, 0.08, 0.22, 0.38, 0.58, 0.8, 1.0]), np.array([0.03, 0.16, 0.38, 0.66, 0.95]))[LEVEL]
     half_w = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.06, 0.125, 0.18, 0.195, 0.18, 0.14, 0.095, 0.05))(s)
     depth = spline((0, 0.06, 0.2, 0.38, 0.55, 0.72, 0.88, 1.0), (0.035, 0.08, 0.115, 0.125, 0.12, 0.10, 0.07, 0.03))(s)
-    skull = loft(np.stack([0 * s, 0.18 - 0.375 * s, 0 * s], 1), half_w, depth, sides=20, up=Z)
+    skull = loft(np.stack([0 * s, 0.18 - 0.375 * s, 0 * s], 1), half_w, depth, sides=20, up=Z, exact=LEVEL >= 2, t=s)
     skull.v[:, 2] = np.where(skull.v[:, 2] < 0, skull.v[:, 2] * 0.55, skull.v[:, 2])       # the back of it is flat
     # longest on the crown, and short beside the eyes so it does not lie across them
     beside = np.clip((np.abs(skull.v[:, 0]) - 0.1) / 0.06, 0, 1)
     # on the face it lies downwards, towards the mouth
     down = HEAD_TURN @ V(0, -0.9, -0.2)
-    # soft on the crown and the back of the head, finer down the face
-    crown = np.clip(1.5 - 1.6 * skull.t, 0, 1)
-    m.add(skull, bone, HEAD, fur=(0.62 - 0.3 * skull.t) * (1 - 0.8 * beside), furcol=STRAW, comb=down,
-          soft=np.maximum(crown, 0.6), uv=(PART_HEAD, 0), **put)
+    # A dark head: on the crown and between the eyes the hair is short and dusky and the shell shows through it;
+    # paler and softer low on the face.
+    face = np.clip((skull.t - 0.5) / 0.3, 0, 1)
+    # and round the back of it, behind the eyes and over the crown's rear edge, a fringe of yellow fluff
+    rim = np.clip((-skull.v[:, 2] - 0.015) / 0.03, 0, 1) * np.clip((0.75 - skull.t) / 0.3, 0, 1) * np.clip((skull.t - 0.1) / 0.15, 0, 1)
+    pale = np.maximum(0.12 + 0.88 * face, rim)[:, None]
+    m.add(skull, bone, HEAD, fur=np.maximum((0.4 + 0.15 * face) * (1 - 0.8 * beside), 0.7 * rim), furcol=DUSK * (1 - pale) + STRAW * pale,
+          comb=down * (1 - rim[:, None]) + HEAD_TURN @ V(0, 0.1, -0.5) * rim[:, None], soft=np.maximum(0.38 + 0.3 * face, 0.95 * rim),
+          uv=(PART_HEAD, 0), **put)
     m.add(ball(V(0.065, 0.07, 0.035), 5, 10), bone, HEAD, fur=0.2, furcol=STRAW, comb=down, soft=0.2, uv=(PART_HEAD, 0), turn=HEAD_M,
-          at=head_point(V(0, -0.09, 0.09)))    # clypeus
+          at=head_point(V(0, -0.09, 0.09)), skip=2)    # clypeus
     for p in (V(0, 0.17, 0.035), V(0.03, 0.155, 0.022), V(-0.03, 0.155, 0.022)):              # the three simple eyes
-        m.add(ball(V(0.013, 0.013, 0.013), 3, 6), bone, EYE_C, mat=EYE, at=head_point(p))
+        m.add(ball(V(0.013, 0.013, 0.013), 3, 6), bone, EYE_C, mat=EYE, at=head_point(p), skip=2)
 
     for sgn, side in ((1, 'l'), (-1, 'r')):
         # a long oval let into the side of the head, only just proud of it
-        eye = ball(V(0.046, 0.125, 0.064), 9, 14)
+        eye = ball(V(0.046, 0.125, 0.064), 9, 14 if LEVEL < 2 else 10)      # (sparse: not a body shell, four sides)
         eye.v = eye.v @ rot(Z, -10 * RAD).T + V(0.152, 0.035, 0.015)
-        m.add(eye, bone, EYE_C, mat=EYE, sgn=sgn, **put)
+        m.add(eye, bone, EYE_C, mat=EYE, sgn=sgn, skip=3, **put)
 
         # antenna: a thin stalk up and out of the face, an elbow, a thicker ringed whip forwards and down
         elbow = ANT_BASE + ANT_SCAPE
         scape = rig.bone(f'ant_{side}_scape', head_point(ANT_BASE) * V(sgn, 1, 1), 'head')
         flag = rig.bone(f'ant_{side}_flag', head_point(elbow) * V(sgn, 1, 1), f'ant_{side}_scape')
-        m.add(limb(ANT_BASE - unit(ANT_SCAPE) * 0.01, elbow, 0.0085, 0.008, n=5, sides=7), scape, DARK, sgn=sgn, **put)
+        m.add(limb(ANT_BASE - unit(ANT_SCAPE) * 0.01, elbow, 0.0085, 0.008, n=5, sides=7), scape, DARK, sgn=sgn, skip=3, **put)
         whip = through([elbow, elbow + ANT_WHIP * V(0.38, 0.25, 0.36), elbow + ANT_WHIP * V(0.72, 0.6, 0.7), elbow + ANT_WHIP], 31)
         t = np.linspace(0, 1, 31)
         r = 0.0125 * (1 + 0.08 * np.cos(TAU * 10 * t)) * np.where(t > 0.94, 0.7, 1.0)
         r[0] *= 0.7
-        m.add(loft(whip, r, sides=7), flag, DARK, sgn=sgn, **put)
+        m.add(loft(whip, r, sides=7), flag, DARK, sgn=sgn, skip=3, **put)
 
         jaw = rig.bone(f'mand_{side}', head_point(V(0.06, -0.17, 0.04)) * V(sgn, 1, 1), 'head')
         path = through([V(0.06, -0.17, 0.04), V(0.048, -0.19, 0.058), V(0.026, -0.198, 0.066), V(0.004, -0.2, 0.068)], 7)
         r = np.interp(np.linspace(0, 1, 7), (0, 0.33, 0.66, 1), (0.014, 0.013, 0.009, 0.004))
-        m.add(loft(path, r, r * 0.6, sides=6, up=Z), jaw, DARK * 1.6, sgn=sgn, **put)
+        m.add(loft(path, r, r * 0.6, sides=6, up=Z), jaw, DARK * 1.6, sgn=sgn, skip=2, **put)
 
     # the tongue, folded back under the head, and where it is when it is out: the same shell along two paths
     def tongue(points, radii):
         return loft(through(points, 11), np.interp(np.linspace(0, 1, 11), np.linspace(0, 1, 4), radii), sides=7, up=X)
     away = tongue([V(0, -0.185, 0.02), V(0, -0.2, -0.005), V(0, -0.195, -0.035), V(0, -0.18, -0.06)], (0.02, 0.017, 0.012, 0.006))
     out = tongue([V(0, -0.185, 0.02), V(0, -0.29, 0.035), V(0, -0.40, 0.045), V(0, -0.50, 0.05)], (0.02, 0.016, 0.011, 0.005))
-    rng = m.add(away, bone, lin('#4a2a16'), **put)
-    return rng, out.v @ HEAD_M.T + HEAD_AT
+    rng = m.add(away, bone, lin('#4a2a16'), skip=2, **put)
+    return rng, (out.v if LEVEL < 2 else out.v[:0]) @ HEAD_M.T + HEAD_AT
 
 
 # ---- legs ------------------------------------------------------------------------------------------------------------------
@@ -417,21 +485,31 @@ def leg(m, rig, key, sgn):
     joints = [V(*p) for p in LEGS[key]]
     hind = key == 'h'
     parent = 'root'
+    open_ = dict(caps=LEVEL < 2)        # sparse, a leg's bits are open tubes: their ends are inside one another
     for i, seg in enumerate(SEGMENTS):
         a, b = joints[i], joints[i + 1]
         name = f'leg_{key}{side}_{seg}'
         bone = rig.bone(name, a * V(sgn, 1, 1), parent)
         parent = name
+        if LEVEL >= 3:
+            # a speck's leg is one stick, hip to foot, on the thigh's bone: it swings and it tucks, and that is all
+            if seg == 'femur':
+                m.add(limb(joints[0], joints[5], 0.03, 0.014, n=2, caps=False), bone, LEG, sgn=sgn)
+            continue
+        if LEVEL == 2 and seg in ('coxa', 'tarsus'):
+            continue                    # tiny: thigh, shin and a foot (below) are the leg
+        if LEVEL == 2 and seg == 'basi':
+            b = joints[5]               # the foot: all the way to the tip, in one
         if seg == 'coxa':
-            shell, fur, furcol = limb(a + V(0, 0.03, 0), b, 0.045, 0.036, n=5), 0.85, STRAW
+            shell, fur, furcol = limb(a + V(0, 0.03, 0), b, 0.045, 0.036, n=5, **open_), 0.85, STRAW
         elif seg == 'femur':
-            shell, fur, furcol = limb(a, b, 0.036, 0.03, bulge=0.02 if hind else 0.017), 0.42, STRAW * 0.7
+            shell, fur, furcol = limb(a, b, 0.036, 0.03, bulge=0.02 if hind else 0.017, **open_), 0.42, STRAW * 0.7
         elif seg == 'tibia':
             # the hind one is a blade that widens to the pollen basket
-            shell = limb(a, b, 0.032, 0.078, flat=(0.36, 1.0), n=8) if hind else limb(a, b, 0.026, 0.04)
+            shell = limb(a, b, 0.032, 0.078, flat=(0.36, 1.0), n=8, **open_) if hind else limb(a, b, 0.026, 0.04, **open_)
             fur, furcol = 0.34, STRAW * 0.5
         elif seg == 'basi':
-            shell = limb(a, b, 0.056, 0.044, flat=(0.36, 1.0)) if hind else limb(a, b, 0.026, 0.019)
+            shell = limb(a, b, 0.056, 0.044, flat=(0.36, 1.0), **open_) if hind else limb(a, b, 0.026, 0.019, **open_)
             fur, furcol = 0.25, RUST
         else:
             t = np.linspace(0, 1, 13)
@@ -451,7 +529,7 @@ def leg(m, rig, key, sgn):
     tip, ahead = joints[5], unit(joints[5] - joints[4])
     for splay in (-0.6, 0.6):                       # two claws
         d = unit(ahead + np.cross(Y, ahead) * splay + V(0, -0.35, 0))
-        m.add(loft(tip + np.outer(np.linspace(0, 1, 3), d * 0.03), (0.005, 0.004, 0.0015), sides=4), bone, DARK, sgn=sgn)
+        m.add(loft(tip + np.outer(np.linspace(0, 1, 3), d * 0.03), (0.005, 0.004, 0.0015), sides=4), bone, DARK, sgn=sgn, skip=2)
 
 
 def leg_turns(key, sgn, kind):
@@ -642,7 +720,7 @@ def wing_maps():
 
 def wing(m, rig, w, name, sgn):
     bone = rig.bone(name, w.root * V(sgn, 1, 1), 'root')
-    nu, nv = 28, 9
+    nu, nv = ((28, 9), (12, 4), (5, 2), (3, 2))[LEVEL]
     u = np.sin(np.linspace(0, 1, nu) * math.pi / 2) * 0.997           # closer together at the tip
     v = np.concatenate([wing_point(w, u, j / (nv - 1)) for j in range(nv)])         # index j * nu + i
     f = [(j * nu + i, j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i) for j in range(nv - 1) for i in range(nu - 1)]
@@ -673,6 +751,23 @@ def wing_turns(sgn, kind):
 
 
 # ---- putting it together ---------------------------------------------------------------------------------------------------
+PARTS = ['thorax', 'abdomen', 'sting', 'head', 'antenna', 'mandible', 'fore leg', 'middle leg', 'hind leg', 'pollen basket',
+         'fore wing', 'hind wing', 'tongue']
+
+
+def part_of(bone):
+    """the part of the bee the shells on a bone are, as a place in PARTS"""
+    for start, part in (('abd_5', 'sting'), ('abd_', 'abdomen'), ('head', 'head'), ('ant_', 'antenna'), ('mand_', 'mandible'),
+                        ('leg_f', 'fore leg'), ('leg_m', 'middle leg'), ('leg_h', 'hind leg'), ('wing_', 'fore wing')):
+        if bone.startswith(start):
+            if part == 'hind leg' and bone.endswith('_tibia'):
+                part = 'pollen basket'
+            if part == 'fore wing' and bone.endswith('_hind'):
+                part = 'hind wing'
+            return PARTS.index(part)
+    return PARTS.index('thorax')
+
+
 def build():
     m, rig = Model(), Rig()
     thorax(m, rig)
@@ -686,6 +781,11 @@ def build():
         wing(m, rig, HIND, f'wing_{side}_hind', sgn)
     m.done()
     assert np.isfinite(m.v).all(), 'a shell has a hole in its numbers'
+    # which part of a bee each vertex is, for the page to name (_PART): by the bone it is on, and the tongue by
+    # where it was put. The eyes are a material of their own and need no number.
+    names = list(rig.ix)
+    m.part = np.array([part_of(names[b]) for b in m.bone], float)
+    m.part[tongue_range] = PARTS.index('tongue')
 
     targets = {}
 
@@ -756,6 +856,42 @@ def to_blender(p):
     return np.stack([p[:, 0], -p[:, 2], p[:, 1]], axis=1)
 
 
+def occlusion(m):
+    """How much of the sky each vertex sees, 0 to 1, baked: rays over the half of the world its normal faces,
+    against the bee itself (not its wings, which are film), a hit counting less the further off it is. So it is
+    dark where shell meets shell (neck, waist, the roots of the legs, between the plates) and underneath, where
+    the legs and the body stand over each other. And a little darker downwards whatever is there: light comes
+    from above. The page multiplies the colours by it: the shell, the painted coats, the hair that grows there."""
+    from mathutils.bvhtree import BVHTree
+    solid = [f for f, mat in zip(m.f, m.mat) if mat != WING]
+    tree = BVHTree.FromPolygons([tuple(p) for p in m.v], solid)
+    normal = np.zeros_like(m.v)
+    for f in m.f:
+        p = m.v[list(f)]
+        n = np.cross(p[1] - p[0], p[2] - p[0])
+        for i in f:
+            normal[i] += n
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    rng = np.random.default_rng(28)
+    rays, reach = 32, 0.4
+    dirs = rng.normal(size=(rays, 3))
+    dirs /= np.linalg.norm(dirs, axis=1)[:, None]
+    out = np.ones(len(m.v))
+    for i, (p, n) in enumerate(zip(m.v, normal)):
+        dark = total = 0.0
+        for d in dirs:
+            c = float(d @ n)
+            if c < 0:
+                d, c = -d, -c
+            hit = tree.ray_cast(Vector(p + n * 0.006), Vector(d), reach)
+            total += c
+            if hit[0] is not None:
+                dark += c * (1 - hit[3] / reach)
+        out[i] = 1 - dark / total if total > 0 else 1.0      # a shell folded to a point (the pollen) has no normal
+    out = 0.25 + 0.75 * out ** 1.3
+    return out * (0.78 + 0.22 * np.clip((m.v[:, 1] + 0.3) / 0.5, 0, 1))
+
+
 def assemble(m, targets):
     me = bpy.data.meshes.new('bee')
     me.from_pydata([tuple(p) for p in to_blender(m.v)], [], m.f)
@@ -773,6 +909,10 @@ def assemble(m, targets):
     comb.data.foreach_set('vector', m.comb.ravel())
     soft = me.attributes.new('_SOFT', 'FLOAT', 'POINT')
     soft.data.foreach_set('value', m.soft)
+    part = me.attributes.new('_PART', 'FLOAT', 'POINT')
+    part.data.foreach_set('value', m.part)
+    shade = me.attributes.new('_AO', 'FLOAT', 'POINT')
+    shade.data.foreach_set('value', occlusion(m))
     corner = np.zeros(len(me.loops), dtype=np.int32)
     me.loops.foreach_get('vertex_index', corner)
     me.uv_layers.new(name='UVMap').data.foreach_set('uv', m.uv[corner].ravel())
@@ -919,7 +1059,8 @@ def shoot(cam, name, view):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    wing_maps()
+    if not LOW:
+        wing_maps()                 # the pictures are the same for both
     m, targets = build()
     ob = assemble(m, targets)
     lo, hi = m.v.min(axis=0), m.v.max(axis=0)
@@ -927,7 +1068,7 @@ def main():
     print(f'{len(m.v)} vertices, {tris} triangles, {len(targets)} targets')
     print('bounds (x, y, z):', np.round(lo, 3), np.round(hi, 3))
     export(ob)
-    if RENDER:
+    if RENDER and not LOW:
         # the renders have no hair: paint its colour on the shell, so the tones can be held against a photograph
         k = np.clip(m.fur * 1.5, 0, 1)[:, None] * 0.85
         tone = m.col * (1 - k) + m.furcol * k

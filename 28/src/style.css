@@ -53,15 +53,31 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench .fold { display: block; margin: 0 0 8px auto; border: 0; padding: 4px 8px; }
 .bench.shut { width: auto; padding: 6px; }
 .bench.shut .fold { margin: 0; }
-.bench.shut > :not(.fold, .lod) { display: none; }
-.bench .lod { font-size: 10px; opacity: 0.6; margin-bottom: 8px; white-space: nowrap; }
+.bench.shut .fold + .fold { margin-top: 4px; }
+.bench.shut > :not(.fold, .lod, .size, .quality) { display: none; }
+.bench .quality { margin-bottom: 6px; }
+.bench .quality button { padding: 4px 8px; }
+.bench label.size { grid-template-columns: 40px 1fr 46px; min-width: 220px; margin-bottom: 4px; }
+.bench .lod { font-size: 10px; line-height: 1.5; opacity: 0.6; margin-bottom: 8px; max-width: 240px; }
 .bench.shut .lod { margin: 4px 2px 0; }
 
 /* a reference photograph beside the bee (dev): the photograph in the left half, the scene in the right */
-.refpane { position: fixed; z-index: 1; left: 0; top: 0; width: 50vw; height: 100vh; display: none; background: #fff; }
+.refpane { position: fixed; z-index: 1; left: 0; top: 0; width: 50vw; height: 100vh; display: none; background: #fff; overflow: hidden; }
 .refpane img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ref .refpane { display: block; }
 .ref canvas { width: 50vw; margin-left: 50vw; }
 
 /* ?clean: the scene alone */
 .clean .plate, .clean .bench { display: none; }
+
+/* the anatomy: what the pointer is over, seen large */
+.anatomy {
+  position: fixed; z-index: 3; width: 240px; box-sizing: border-box; padding: 12px 14px; pointer-events: none;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  color: #1c1c1c; font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.anatomy[hidden] { display: none; }
+.anatomy b {
+  display: block; margin-bottom: 4px;
+  font: 700 18px/1 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -0.01em; text-transform: uppercase;
+}

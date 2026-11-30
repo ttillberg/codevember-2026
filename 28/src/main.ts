@@ -6,8 +6,31 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { makeHive, type Hive } from './hive';
 
 const query = new URLSearchParams(location.search);
+// ?hive or ?hive=N: not the one bee on its bench but so many on a floor (hive.ts)
+const crowd = query.has('hive') ? Number(query.get('hive')) || 200 : 0;
+let hive: Hive | undefined;
+// ?pause, the space bar, or the bench's button: everything holds still, and can still be looked round
+let paused = query.has('pause');
+const pauseButtons: HTMLButtonElement[] = [];
+function pause(on = !paused) {
+  paused = on;
+  for (const b of pauseButtons) b.textContent = paused ? 'play' : 'pause';
+}
+function pauseButton() {
+  const b = document.createElement('button');
+  b.textContent = paused ? 'play' : 'pause';
+  b.onclick = () => pause();
+  pauseButtons.push(b);
+  return b;
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  pause();
+});
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
 if (query.has('clean')) document.body.classList.add('clean');
 
@@ -32,7 +55,16 @@ const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 0.1, -0.2);
 controls.enableDamping = true;
 controls.minDistance = 1.2;
-controls.maxDistance = 80; // far enough to see the coat thin out (the level of detail)
+controls.maxDistance = 100; // far enough to see the coat thin out (the level of detail)
+// How large the bee is seen, 1 as the page opens: the camera stands so many times further off. ?scale=0.25, or
+// the bench's slider, which goes in these steps so two sizes are easily held against each other.
+const HOME = camera.position.distanceTo(controls.target);
+const SCALES = [1, 0.75, 0.5, 0.35, 0.25, 0.15, 0.1, 0.05];
+let home = HOME; // the distance that is scale 1: as the page opens, or where a reference's photographer stood
+function seen(scale: number) {
+  camera.position.sub(controls.target).setLength(home / scale).add(controls.target);
+}
+if (query.has('scale')) seen(Number(query.get('scale')) || 1);
 // ?far=: from so many cm away
 if (query.has('far')) camera.position.sub(controls.target).setLength(Number(query.get('far'))).add(controls.target);
 
@@ -119,10 +151,39 @@ function step(dt: number) {
     if (slider && document.activeElement !== slider) slider.value = String(now[n]);
   });
   for (const hair of hairs) hair.names.forEach((n, j) => (hair.mesh.morphTargetInfluences![j] = now[n]));
+  if (shells?.visible) {
+    // an instanced mesh takes its targets a row an instance: every shell the same row
+    const rows = shells.morphTexture!.image.data as Float32Array, row = names.length + 1;
+    rows[0] = 1;
+    names.forEach((n, i) => (rows[i + 1] = now[n]));
+    for (let k = 1; k < LOD.shell.most; k++) rows.copyWithin(k * row, 0, row);
+    shells.morphTexture!.needsUpdate = true;
+  }
 }
 
 let body: THREE.Mesh | undefined;
+let eyes: THREE.Mesh | undefined;
 let root: THREE.Object3D | undefined;
+let coatPicture: THREE.Texture | undefined, plushPicture: THREE.Texture | undefined; // painted once, whoever asks
+// The hair as modelled is a clean yellow gold; a bee's is deeper, amber and honey, and dark at the root. One grade
+// over everything that is hair (the painted coats, the shells, the tufts, the hairs): how much of its colour it
+// keeps, how bright, and how far towards amber. ?grade=0.85,0.62,0.2. And hair glows where light comes through it,
+// at the edge of the coat seen against the light: a rim of gold (?glow=0.8). With them goes the shade baked in the
+// file (_AO): dark where shell meets shell and underneath, on the shell and on whatever hair grows there.
+const graded = query.get('grade')?.split(',').map(Number) ?? [];
+const grade = { value: new THREE.Vector3(graded[0] ?? 0.85, graded[1] ?? 0.62, graded[2] ?? 0.2) };
+const glow = { value: Number(query.get('glow') ?? 0.8) };
+const GRADE = `
+  uniform vec3 uGrade;
+  uniform float uGlow;
+  vec3 beeGrade(vec3 c) {
+    return mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, uGrade.x) * uGrade.y * mix(vec3(1.0), vec3(1.1, 0.84, 0.5), uGrade.z);
+  }
+  // light through hair at the edge of the coat
+  vec3 beeRim(vec3 c, vec3 n, vec3 toEye) {
+    float edge = 1.0 - abs(dot(normalize(n), normalize(toEye)));
+    return c * vec3(1.35, 1.05, 0.55) * edge * edge * uGlow;
+  }`;
 
 // ---- the abdomen's coat ------------------------------------------------------------------------------------------------------
 // A picture, painted here when the page opens: across it is once round the abdomen, from the belly and back to it,
@@ -151,7 +212,9 @@ function abdomenCoat() {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const BAND = [1, 0.5, 0.45, 0.4, 0.4, 0.4]; // how much of each plate its band covers
+  // how much of each plate its band covers: a narrow stripe of hair at the front of a plate that is mostly dark
+  // and polished (model/bee.py bands the plates the same)
+  const BAND = [1, 0.3, 0.28, 0.26, 0.25, 0.25];
   type Hair = { x: number; y: number; dx: number; length: number; bend: number; wide: number; root: string; tip: string };
   const coat: Hair[] = [];
 
@@ -159,8 +222,8 @@ function abdomenCoat() {
     const top = k * strip, band = BAND[k] * strip;
     // the band, its rear edge a little uneven, paler where it starts
     const tone = paint.createLinearGradient(0, top, 0, top + band);
-    tone.addColorStop(0, k < 3 ? '#b8731f' : '#7a5e2e');
-    tone.addColorStop(1, k < 3 ? '#8f4f14' : '#4a3618');
+    tone.addColorStop(0, k < 3 ? '#a05f18' : '#5e4622');
+    tone.addColorStop(1, k < 3 ? '#6a3a10' : '#33240f');
     paint.fillStyle = tone;
     paint.beginPath();
     paint.moveTo(0, top);
@@ -178,19 +241,19 @@ function abdomenCoat() {
     paint.fillRect(0, top + strip - 5, W, 5);
 
     // the hairs of this plate: of its band (the first plate is all band, but under the plush, so fewer), and of the bare part
-    const thick = k ? 5200 : 2600;
+    const thick = k ? 3400 : 2600;
     for (let i = 0; i < thick; i++) {
       const pale = rand(), light = rand() > 0.85;
       coat.push({
-        x: rand() * W, y: top + rand() * band * 1.04, dx: (rand() - 0.5) * 16, length: 24 + rand() * 30, bend: (rand() - 0.5) * 10, wide: 0.9 + rand() * 0.8,
+        x: rand() * W, y: top + rand() * band * 1.04, dx: (rand() - 0.5) * 16, length: k ? 16 + rand() * 20 : 24 + rand() * 30, bend: (rand() - 0.5) * 10, wide: 0.9 + rand() * 0.8,
         root: 'rgba(96, 54, 16, 0.9)',
-        tip: light ? 'rgba(250, 240, 210, 0.95)' : `rgba(${225 + pale * 25}, ${178 + pale * 40}, ${86 + pale * 60}, 0.95)`,
+        tip: light ? 'rgba(246, 228, 180, 0.95)' : `rgba(${215 + pale * 25}, ${152 + pale * 45}, ${62 + pale * 50}, 0.95)`,
       });
     }
-    for (let i = 0; k && i < 1700; i++) {
+    for (let i = 0; k && i < 1300; i++) {
       coat.push({
         x: rand() * W, y: top + band + rand() * (strip - band - 12), dx: (rand() - 0.5) * 12, length: 10 + rand() * 18, bend: (rand() - 0.5) * 6, wide: 0.8 + rand() * 0.5,
-        root: 'rgba(30, 18, 8, 0.9)', tip: `rgba(${150 + rand() * 50}, ${105 + rand() * 40}, 50, 0.8)`,
+        root: 'rgba(24, 14, 6, 0.9)', tip: `rgba(${95 + rand() * 45}, ${62 + rand() * 30}, 28, 0.6)`,
       });
     }
   }
@@ -354,30 +417,105 @@ const PER = 18; // indices to a strand: three bits, two triangles each
 // what it did. Smaller still and they go altogether: first the hairs, then the tufts, and what is left is the
 // painted ground, which is the same colours. Each mesh's strands are in no order, so the first so many are a
 // thinner coat. The body itself is always whole.
-const LOD = { hair: 1.5, tuft: 7, most: 3, grown: { hair: 0.0045, tuft: 0.042 } }; // pixels; times; cm across as grown
+// The wings let light through (transmission), and for that the renderer draws everything behind them a second time,
+// every frame, into a picture as large as the window. Under LOD.wing pixels to a cm they are plain see-through
+// film instead, and that second drawing is not done.
+// Between the two, where the bee is a few hundred pixels long, the coat is shells (shellsOn): the plush parts of
+// the body drawn again a few times, each a little further out, each showing only where a hair would be cut at
+// that height. One draw for all of them, and it reads as plush, where a few thousand hairs a pixel wide read as
+// bristle and noise. The strands are for close to; they go as the shells come.
+const LOD = {
+  hair: { thin: 1.5, most: 2, gone: 0.6, grown: 0.0045 }, // never thinner than `thin` pixels, never more than `most` times
+  tuft: { thin: 7, most: 3, gone: 0.7, grown: 0.042 }, // as wide as grown (cm); all gone at `gone` of that
+  // shells: coming in between `near` and `full` pixels to a cm, going between `far` and `gone`; one every `step`
+  // pixels of hair, `most` at most; a hair in them `cell` pixels across at least; and so much of the tufts kept
+  shell: { near: 320, full: 240, far: 60, gone: 38, step: 5, most: 10, cell: 2.4, tufts: 0.3 },
+  wing: 240,
+};
+// Quality, 1, 2 or 4 (?q=, the bench's buttons): how much is spent on a bee of a given size. Everything above is
+// decided as if the bee were quality/4 as large as it is, so at 1 a bee is drawn as one a quarter its size is at 4.
+// And the body itself has levels, the same bee built four times (model/bee.py: whole, low, tiny, speck), the same
+// targets in each, the geometry swapped under the same meshes by those same pixels: whole while it has hairs, then
+// 4 000 triangles, then 670, then 124. Tufts only on the whole one: they were grown on it. ?level=2 holds one.
+let quality = [1, 2, 4].includes(Number(query.get('q'))) ? Number(query.get('q')) : Number(stored('bee-q')) || 4;
+const FILES = ['bee.glb', 'bee-low.glb', 'bee-tiny.glb', 'bee-speck.glb'];
+const BODY_LOD = [240, 90, 28]; // pixels to a cm under which the next sparser is enough
+const BODY_NAME = ['whole', 'low', 'tiny', 'speck'];
+const levels: Record<string, THREE.BufferGeometry>[] = [{}, {}, {}, {}];
+const part: Record<string, THREE.Mesh> = {};
+let held = query.has('level') ? Number(query.get('level')) : -1;
+let level = -1;
+/** the level a bee of so many (spent) pixels to a cm wants, of those there are */
+function levelFor(eff: number) {
+  let want = held >= 0 ? held : BODY_LOD.findIndex((under) => eff >= under);
+  if (want < 0) want = 3;
+  while (want < 3 && !levels[want].body) want++;
+  while (want > 0 && !levels[want].body) want--;
+  return want;
+}
+/** put that level's geometry under these meshes (a part a level has not got is not drawn) */
+function wear(meshes: Record<string, THREE.Mesh>, want: number) {
+  for (const name of Object.keys(meshes)) {
+    const g = levels[want][name === 'coat' ? 'body' : name];
+    meshes[name].visible = !!g;
+    if (g) meshes[name].geometry = g;
+  }
+}
+const shellU = { uShells: { value: 8 }, uLong: { value: 0.2 }, uCell: { value: 0.012 }, uShow: { value: 0 } }; // uLong: cm, the longest
+let shells: THREE.InstancedMesh | undefined;
+const HIVE_SHELLS = 3; // to a bee in the crowd
+const wing: { mesh?: THREE.Mesh; near?: THREE.Material; far?: THREE.Material } = {};
 const wide = { hair: { value: 1 }, tuft: { value: 1 } };
 const bare = { value: 0 }; // how much of the coat over the ground is gone: the ground then takes its colour
-const drawn = { px: 0, hair: 0, tuft: 0 };
+const drawn = { px: 0, hair: 0, tuft: 0, text: '' };
 let forced: number | undefined; // pixels to a cm, when the bench says (?lod=, bee.lod())
 if (query.has('lod')) forced = Number(query.get('lod'));
 let readout: HTMLElement | undefined;
 
 function detail() {
+  if (hive) return; // a crowd is all one level: the ground alone
   // how many pixels a cm of bee is
   const far = camera.position.distanceTo(root ? root.position : controls.target);
   const px = forced ?? canvas.height / (2 * far * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   if (Math.abs(px - drawn.px) < 0.5) return;
   drawn.px = px;
   drawn.hair = drawn.tuft = 0;
+  const eff = (px * quality) / 4; // what is spent is decided by this; how fine a hair may be drawn, by the pixels there are
+  // the body: whole, or one of the sparser
+  const want = levelFor(eff);
+  if (want !== level && levels[want].body) {
+    level = want;
+    wear(part, level);
+    if (shells) shells.geometry = part.body.geometry;
+  }
+  const lean = level > 0;
   const keep = { hair: 0, tuft: 0 };
   for (const kind of ['hair', 'tuft'] as const) {
-    const across = LOD.grown[kind] * px;
-    const grow = THREE.MathUtils.clamp(LOD[kind] / across, 1, LOD.most);
+    const { thin, most, gone, grown } = LOD[kind];
+    const across = grown * eff;
+    const grow = THREE.MathUtils.clamp(thin / across, 1, most);
     wide[kind].value = grow;
-    const left = THREE.MathUtils.smoothstep((across * LOD.most) / LOD[kind], 0.4, 1);
+    const left = THREE.MathUtils.smoothstep((across * most) / thin, gone, 1);
     keep[kind] = left / grow;
     bare.value = (kind === 'hair' ? 1 : bare.value) - left * (kind === 'hair' ? 0.35 : 0.65);
   }
+  let layers = 0;
+  if (shells) {
+    const { near, full, far: low, gone, step, most, cell, tufts } = LOD.shell;
+    // they come as the hairs go (by what is spent), and go only where the bee really is too small to show them
+    const show = (1 - THREE.MathUtils.smoothstep(eff, full, near)) * THREE.MathUtils.smoothstep(px, gone, low);
+    layers = show > 0 ? THREE.MathUtils.clamp(Math.round((HAIR.length * eff) / step), 3, most) : 0;
+    shells.count = Math.max(1, layers);
+    shells.visible = layers > 0;
+    shellU.uShells.value = Math.max(1, layers);
+    shellU.uShow.value = show;
+    shellU.uCell.value = Math.max(0.011, cell / px);
+    // as the shells come the hairs go, all of them; the tufts stay only as the fringe at the outline; the ground is covered
+    keep.hair *= THREE.MathUtils.smoothstep(eff, full, near);
+    keep.tuft *= THREE.MathUtils.lerp(1, tufts, show);
+    bare.value *= 1 - show;
+  }
+  if (lean) keep.tuft = 0;
   for (const { mesh, strands } of hairs) {
     const kind = mesh.userData.tuft ? 'tuft' : 'hair';
     const count = Math.round(strands * keep[kind]);
@@ -385,13 +523,114 @@ function detail() {
     mesh.visible = count > 0;
     drawn[kind] += count;
   }
-  if (readout) readout.textContent = `${Math.round(px)} px/cm · ${drawn.hair} hairs · ${drawn.tuft} tufts`;
+  const film = eff < LOD.wing;
+  if (wing.mesh) wing.mesh.material = (film ? wing.far : wing.near)!;
+  spread.value = FLUFF * THREE.MathUtils.clamp(0.016 * px, 1.5, 5);
+  drawn.text = `${Math.round(px)} px/cm · ${drawn.hair} hairs · ${drawn.tuft} tufts${layers ? ` · ${layers} shells` : ''}${lean ? ` · ${BODY_NAME[level]} body` : ''}${film ? ' · film wings' : ''}`;
+}
+
+/** the readout's last word: how many triangles the frame just drawn was (a thing drawn twice counts twice) */
+function tally() {
+  if (!readout) return;
+  const tris = drew.tris;
+  const line = `${drawn.text} · ${tris > 99999 ? `${(tris / 1e6).toFixed(2)}M` : tris > 9999 ? `${Math.round(tris / 1000)}k` : tris} tris`;
+  if (readout.textContent !== line) readout.textContent = line;
+}
+
+// ---- the shells ------------------------------------------------------------------------------------------------------------
+// Shell fur for the middle distance. The body's triangles are put in two lots, plush first, and the shells are
+// that first lot only, instanced: copy k of n stands k/n of a hair's length out from the skin, bent the way the
+// hair lies, as a strand is. What shows of a copy is decided where it is drawn: space is cut in cells (by where
+// the skin was at rest, so the pattern is the same in every copy and rides the targets), a cell has one hair, of
+// its own length, thick at the root and thin at the tip. The colours are the strands': the hair's tone times the
+// same scale from root to tip.
+function plushFirst(g: THREE.BufferGeometry) {
+  const index = g.index!, a = index.array as Uint16Array | Uint32Array;
+  const soft = g.getAttribute('_soft'), fur = g.getAttribute('_fur');
+  const plush: number[] = [], rest: number[] = [];
+  for (let f = 0; f < a.length; f += 3) {
+    const s = (soft.getX(a[f]) + soft.getX(a[f + 1]) + soft.getX(a[f + 2])) / 3, l = (fur.getX(a[f]) + fur.getX(a[f + 1]) + fur.getX(a[f + 2])) / 3;
+    (s > 0.3 && l > 0.05 ? plush : rest).push(a[f], a[f + 1], a[f + 2]);
+  }
+  a.set(plush);
+  a.set(rest, plush.length);
+  index.needsUpdate = true;
+  // a mesh with one material draws both lots; the shells' second material is none, so they draw the first only
+  g.clearGroups();
+  g.addGroup(0, plush.length, 0);
+  g.addGroup(plush.length, rest.length, 1);
+}
+
+function shellMaterial(skin: THREE.Mesh) {
+  plushFirst(skin.geometry);
+  // (coverage by alpha is for drawing straight to the window: the fluff pass needs the alpha, and softens the edge itself)
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, alphaTest: 0.5, alphaToCoverage: FLUFF <= 0 });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, shellU, { uGrade: grade, uGlow: glow });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float _fur, _soft, _ao;
+        attribute vec3 _furcol, _comb;
+        uniform float uShells, uLong;
+        varying float vUp, vAo;
+        varying vec3 vRest0, vTone;
+        varying vec2 vCoat;`)
+      .replace('#include <project_vertex>', `
+        vUp = (float(gl_InstanceID % int(uShells)) + 1.0) / uShells;   // in a crowd, bee after bee, each its shells
+        vRest0 = position; vTone = _furcol; vCoat = vec2(_fur, _soft); vAo = _ao;
+        {
+          float len = uLong * _fur * mix(0.55, 1.0, _soft);
+          vec3 lie = _comb * mix(1.0, 0.4, _soft);
+          lie -= objectNormal * dot(lie, objectNormal);
+          transformed += objectNormal * (vUp * len - 0.004) + lie * ((0.35 * vUp + 0.6 * vUp * vUp) * len)
+            - vec3(0.0, 1.0, 0.0) * (vUp * vUp * len * 0.1);
+        }
+        #include <project_vertex>`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uCell, uShow;${GRADE}
+        varying float vUp, vAo;
+        varying vec3 vRest0, vTone;
+        varying vec2 vCoat;
+        float sh3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 c = vRest0 / uCell, cell = floor(c);
+          float r1 = sh3(cell), r2 = sh3(cell + 17.0), r3 = sh3(cell + 31.0), r4 = sh3(cell + 47.0);
+          float even = 1.0 - smoothstep(0.5, 0.9, vCoat.x);       // short hair is a pile, all of a length
+          float reach = vUp / mix(mix(0.45, 0.82, even), 1.0, r2);  // 0 at this hair's root, 1 at its tip
+          if (r3 > uShow || reach > 1.0) discard;
+          float across = length(fract(c) - 0.5 - (vec3(r1, r2, r4) - 0.5) * 0.4);
+          float thick = 0.5 * (1.0 - 0.8 * reach * reach);
+          diffuseColor.a = 0.5 + (thick - across) * 2.0;
+          vec3 tone = vTone * vec3(0.93 + 0.19 * r1, 0.74 + 0.38 * r1, 0.5 + 0.5 * r1);
+          if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65);
+          float k = smoothstep(0.0, 0.5, reach), pale = vCoat.y * reach * reach;
+          diffuseColor.rgb = mix(tone * vec3(0.2, 0.11, 0.045), tone * (1.0 + vec3(0.15, 0.25, 0.5) * pale) + 0.04 * pale, k);
+          diffuseColor.rgb = beeGrade(diffuseColor.rgb) * mix(vAo, 1.0, 0.5 * reach);   // a tip sees more light than its root
+        }`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition);')
+      .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
+  };
+  return mat;
+}
+
+function shellsOn(skin: THREE.Mesh) {
+  const g = skin.geometry;
+  shells = new THREE.InstancedMesh(g, [shellMaterial(skin)], LOD.shell.most);
+  const row = Object.keys(skin.morphTargetDictionary!).length + 1;
+  shells.morphTexture = new THREE.DataTexture(new Float32Array(row * LOD.shell.most), row, LOD.shell.most, THREE.RedFormat, THREE.FloatType);
+  for (let k = 0; k < LOD.shell.most; k++) shells.setMatrixAt(k, new THREE.Matrix4()); // all where the skin is
+  shells.frustumCulled = false;
+  shells.visible = false;
+  skin.add(shells);
 }
 
 function hairOn(skin: THREE.Mesh) {
   const g = skin.geometry;
   const index = g.index!.array, pos = g.getAttribute('position'), nor = g.getAttribute('normal');
   const furA = g.getAttribute('_fur'), softA = g.getAttribute('_soft'), toneA = g.getAttribute('_furcol'), combA = g.getAttribute('_comb');
+  const aoA = g.getAttribute('_ao');
   const morphs = g.morphAttributes.position as THREE.BufferAttribute[];
   const targetNames = Object.keys(skin.morphTargetDictionary!);
   let seed = 28;
@@ -458,13 +697,16 @@ function hairOn(skin: THREE.Mesh) {
       const P = mix3(A, B, C, u, w), N = mix3(nA, nB, nC, u, w).normalize();
       const softHere = softA.getX(ia) * (1 - u - w) + softA.getX(ib) * u + softA.getX(ic) * w;
       const furHere = furA.getX(ia) * (1 - u - w) + furA.getX(ib) * u + furA.getX(ic) * w;
+      const aoHere = aoA.getX(ia) * (1 - u - w) + aoA.getX(ib) * u + aoA.getX(ic) * w; // the shade baked where it grows
       const comb = mix3(cA, cB, cC, u, w).multiplyScalar(THREE.MathUtils.lerp(1, 0.4, softHere));
       comb.addScaledVector(N, -comb.dot(N));
       const long = rand();
+      // short hair is a pile, all of a length and standing tidy; only the long plush is ragged
+      const even = 1 - THREE.MathUtils.smoothstep(furHere, 0.5, 0.9);
       // a painted tuft is the body of the coat: shorter than the longest hairs, and it keeps its line
-      const length = HAIR.length * furHere * THREE.MathUtils.lerp(0.55, 1, softHere) * (tuft ? 0.5 + 0.35 * long : 0.55 + 0.75 * long * long);
+      const length = HAIR.length * furHere * THREE.MathUtils.lerp(0.55, 1, softHere) * THREE.MathUtils.lerp(tuft ? 0.5 + 0.35 * long : 0.55 + 0.75 * long * long, 0.85 + 0.25 * long, even);
       // its own way, and the way of its tuft: the hairs of a tuft draw together towards their tips
-      const wander = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar((0.5 + 1.1 * softHere) * (tuft ? 0.5 : 1));
+      const wander = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar((0.5 + 1.1 * softHere) * (tuft ? 0.5 : 1) * (1 - 0.6 * even));
       const cx = Math.floor(P.x / 0.06), cy = Math.floor(P.y / 0.06), cz = Math.floor(P.z / 0.06);
       const mid = new THREE.Vector3(cx + 0.25 + 0.5 * cellRand(cx, cy, cz, 1), cy + 0.25 + 0.5 * cellRand(cx, cy, cz, 2), cz + 0.25 + 0.5 * cellRand(cx, cy, cz, 3))
         .multiplyScalar(0.06).sub(P);
@@ -496,7 +738,8 @@ function hairOn(skin: THREE.Mesh) {
           group.pos.push(p.x, p.y, p.z);
           group.out.push(out.x * sgn, out.y * sgn, out.z * sgn);
           group.nor.push(lit.x, lit.y, lit.z);
-          group.col.push(cr, cg, cb);
+          const sky = THREE.MathUtils.lerp(aoHere, 1, 0.6 * t); // its tip sees more light than its root
+          group.col.push(cr * sky, cg * sky, cb * sky);
           if (tuft) group.uv.push((tile + (sgn < 0 ? 0.04 : 0.96)) / TUFTS, t);
           turns.forEach(({ to, turn }, j) => {
             const q = p.clone().sub(A).applyMatrix3(turn).add(to).sub(p);
@@ -512,16 +755,21 @@ function hairOn(skin: THREE.Mesh) {
   // and it can be drawn wider than it was grown (uWide): from far there are fewer of them, each covering more
   const bothSides = (wide: { value: number }) => (shader: THREE.WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uWide = wide;
+    shader.uniforms.uGrade = grade;
+    shader.uniforms.uGlow = glow;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aOut;\nuniform float uWide;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += aOut * (uWide - 1.0);');
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>${GRADE}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = beeGrade(diffuseColor.rgb);')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition);')
+      .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
   };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   const tuftMat = new THREE.MeshStandardMaterial({
-    map: tuftSheet(), vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, alphaTest: 0.3, alphaToCoverage: true,
+    map: tuftSheet(), vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, alphaTest: 0.3, alphaToCoverage: FLUFF <= 0,
   });
   mat.onBeforeCompile = bothSides(wide.hair);
   tuftMat.onBeforeCompile = bothSides(wide.tuft);
@@ -556,11 +804,30 @@ function hairOn(skin: THREE.Mesh) {
   if (import.meta.env.DEV) console.info(`${total} hairs in ${groups.size} groups`);
 }
 
-new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (gltf) => {
+/** the sparser bees, for when this one is seen small: geometry only, the plush lot first in each for the shells */
+async function sparser() {
+  await Promise.all(FILES.map(async (file, i) => {
+    if (i <= first) return;
+    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${file}`);
+    gltf.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) levels[i][(mesh.material as THREE.Material).name] = mesh.geometry;
+    });
+    plushFirst(levels[i].body);
+  }));
+  drawn.px = 0;
+}
+
+// The materials are made on the first file: the whole bee, or for a crowd the low one (?full for the whole one all
+// the same). The sparser files are only geometry for the same meshes.
+const first = crowd && !query.has('full') ? 1 : 0;
+new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(async (gltf) => {
   gltf.scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const was = mesh.material as THREE.MeshStandardMaterial;
+    part[was.name] = mesh;
+    levels[first][was.name] = mesh.geometry;
     if (was.name === 'wing') {
       // A film, from the three pictures model/bee.py paints: its colour and its veins, their relief, and in the
       // third how clear it is (a vein lets nothing through), how rough, and how thick where it shimmers like a
@@ -578,36 +845,61 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (glt
         transmission: 1, transmissionMap: mix, roughness: 1, roughnessMap: mix, thickness: 0, ior: 1.3,
         iridescence: 0.7, iridescenceMap: mix, iridescenceIOR: 1.35, iridescenceThicknessRange: [100, 1300], iridescenceThicknessMap: mix,
       });
+      // and from far (the level of detail) the same picture as plain see-through film: clear where the third
+      // picture says, the veins solid
+      const film = new THREE.MeshStandardMaterial({
+        map: (mesh.material as THREE.MeshPhysicalMaterial).map, side: THREE.DoubleSide, roughness: 0.6, transparent: true, depthWrite: false,
+      });
+      film.onBeforeCompile = (shader) => {
+        shader.uniforms.uMix = { value: mix };
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uMix;')
+          .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= mix(1.0, 0.42, texture2D(uMix, vMapUv).r);');
+      };
+      wing.mesh = mesh;
+      wing.near = mesh.material as THREE.Material;
+      wing.far = film;
     } else if (was.name === 'eye') {
+      eyes = mesh;
       mesh.material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.1 });
     } else {
       // chitin: dark, and polished where the hair leaves it bare (the legs, the rear of each plate)
-      const chitin = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.18 });
+      // (not glass: a soft shine, and finely pitted, see the grain below)
+      const chitin = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, clearcoat: 0.55, clearcoatRoughness: 0.32 });
       chitin.onBeforeCompile = (shader) => {
         // under plush it is matt: a highlight shining up through thick fur looks like a wet patch. Under the
         // fine hair of the back and the abdomen it keeps its polish, and that is what shows.
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nattribute float _fur, _soft;\nattribute vec3 _furcol;\nvarying float vHairy;\nvarying vec2 vPlate, vCoat;\nvarying vec3 vRest0, vTone;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHairy = _soft * smoothstep(0.15, 0.55, _fur); vPlate = uv; vRest0 = position; vCoat = vec2(_fur, _soft); vTone = _furcol;');
+          .replace('#include <common>', '#include <common>\nattribute float _fur, _soft, _ao;\nattribute vec3 _furcol;\nvarying float vHairy, vAo;\nvarying vec2 vPlate, vCoat;\nvarying vec3 vRest0, vTone;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHairy = _soft * smoothstep(0.15, 0.55, _fur); vAo = _ao; vPlate = uv; vRest0 = position; vCoat = vec2(_fur, _soft); vTone = _furcol;');
         // And where the camera looks straight at it, the detail is drawn, not grown: no hair standing on end
         // reads from above. The abdomen wears a picture of its coat (abdomenCoat), laid on by where on which
         // plate a point is (the file says, in uv), with the hairs' relief. The back of the thorax gets its
         // dusting of glints.
         // The thorax and the head wear the plush's ground the same way, in the tone of the hair that grows there.
-        shader.uniforms.uCoat = { value: abdomenCoat() };
-        shader.uniforms.uPlush = { value: plushGround() };
+        shader.uniforms.uCoat = { value: (coatPicture ??= abdomenCoat()) };
+        shader.uniforms.uPlush = { value: (plushPicture ??= plushGround()) };
         shader.uniforms.uBare = bare;
+        shader.uniforms.uGrade = grade;
+        shader.uniforms.uGlow = glow;
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
-            varying float vHairy;
+            varying float vHairy, vAo;
             varying vec2 vPlate, vCoat;
             varying vec3 vRest0, vTone;
-            uniform sampler2D uCoat, uPlush;
+            uniform sampler2D uCoat, uPlush;${GRADE}
             uniform float uBare;
-            float beeRelief = 0.0, beeHair = 0.0, beeDust = 0.0, beeGlow = 0.0;
+            float beeRelief = 0.0, beeHair = 0.0, beeDust = 0.0, beeGlow = 0.0, beeGrain = 0.5;
             float bh1(float n) { return fract(sin(n * 91.345) * 47453.5453); }
             float bh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float bn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(bh1(i), bh1(i + 1.0), f); }`)
+            float bn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(bh1(i), bh1(i + 1.0), f); }
+            float bn3(vec3 p) {
+              vec3 i = floor(p), f = fract(p);
+              f = f * f * (3.0 - 2.0 * f);
+              float n = i.x + i.y * 57.0 + i.z * 113.0;
+              return mix(mix(mix(bh1(n), bh1(n + 1.0), f.x), mix(bh1(n + 57.0), bh1(n + 58.0), f.x), f.y),
+                         mix(mix(bh1(n + 113.0), bh1(n + 114.0), f.x), mix(bh1(n + 170.0), bh1(n + 171.0), f.x), f.y), f.z);
+            }`)
           .replace('#include <color_fragment>', `#include <color_fragment>
             if (vPlate.x > 0.5 && vPlate.x < 1.5) {
               float plate = 1.0 - vPlate.y;          // a glb's v runs the other way
@@ -624,7 +916,8 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (glt
               vec4 coat = textureGrad(uCoat, spotUv, gx, gy);
               beeHair = coat.a;
               beeRelief = coat.a * 0.0012;
-              diffuseColor.rgb = coat.rgb * (1.0 - 0.45 * belly);
+              // (the bands' hair is the most amber on a bee: the picture is painted paler than that)
+              diffuseColor.rgb = beeGrade(coat.rgb) * mix(vec3(1.0), vec3(1.12, 0.86, 0.56), coat.a * 0.8) * (1.0 - 0.45 * belly);
             } else if (vPlate.x > 1.5) {
               // the plush's ground: round the thorax from the belly and back along it, or round the head from the
               // back of it and down the face (the head is first set upright, as it was made)
@@ -646,7 +939,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (glt
               // from far the tufts and hairs over it are gone (uBare), and their colour with them: then the ground
               // is not only what shows between them but the pale of their tips as well
               vec3 lit = mix(ground.rgb, vec3(1.1, 1.04, 0.95), 0.75 * uBare);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vTone * lit, coated);
+              diffuseColor.rgb = mix(diffuseColor.rgb, beeGrade(vTone * lit), coated);
               beeHair = coated * mix(0.6, 1.0, ground.a);
               beeRelief = ground.a * coated * 0.0012;
               beeGlow = coated;
@@ -656,9 +949,23 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (glt
                 beeDust = step(0.94, speck) * (1.0 - coated);
                 diffuseColor.rgb += beeDust * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(speck * 91.0)) * 0.6;
               }
+            }
+            diffuseColor.rgb *= vAo;      // the baked shade
+            // Chitin is not glass. It is finely pitted, and that breaks its shine into a rough glitter: a grain in
+            // the relief and in how rough it is, wherever hair does not cover it (and gone where a pit would be
+            // smaller than a pixel).
+            beeGrain = bn3(vRest0 * 85.0) * 0.6 + bn3(vRest0 * 210.0) * 0.4;
+            beeRelief += (1.0 - beeHair) * (beeGrain - 0.5) * 0.0011 * (1.0 - clamp(length(fwidth(vRest0)) * 85.0, 0.0, 1.0));
+            // and here and there a pit catches the light, green or gold, on the plates and the head as on the back
+            if (vPlate.x > 0.5) {
+              vec3 pitAt = floor(vRest0 * 300.0);
+              float glint = bh2(pitAt.xy + pitAt.z * 23.0);
+              float lit = step(0.965, glint) * (1.0 - beeHair) * (1.0 - clamp(length(fwidth(vRest0)) * 200.0, 0.0, 1.0));
+              diffuseColor.rgb += lit * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(glint * 57.0)) * 0.4;
+              beeDust = max(beeDust, lit * 0.8);
             }`)
           // light gets in among hair from all round: the ground glows as the hairs over it do
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 * beeGlow;')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (diffuseColor.rgb * 0.14 + beeRim(diffuseColor.rgb, normal, vViewPosition)) * beeGlow;')
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             {
               vec3 spot = -vViewPosition, dpx = dFdx(spot), dpy = dFdy(spot);
@@ -667,20 +974,51 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}bee.glb`).then(async (glt
               normal = normalize(abs(det) * normal - sign(det) * (dFdx(beeRelief) * r1 + dFdy(beeRelief) * r2));
             }`)
           .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-            material.roughness = mix(mix(material.roughness, 1.0, max(vHairy, beeHair * 0.8)), 0.15, beeDust);
-            material.clearcoat *= 1.0 - max(vHairy, beeHair);`);
+            material.roughness = mix(mix(material.roughness + (beeGrain - 0.45) * 0.4, 1.0, max(vHairy, beeHair * 0.8)), 0.15, beeDust);
+            material.clearcoat *= 1.0 - max(vHairy, beeHair);`)
+          // for the fluff pass: the painted plush is fur as well, most of the way
+          .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + 0.7 * beeGlow;' : '#include <dithering_fragment>');
       };
       mesh.material = chitin;
       body = mesh;
     }
     parts.push(mesh);
   });
-  if (body && !query.has('nofur')) {
-    hairOn(body);
-  }
   names = Object.keys(parts[0].morphTargetDictionary!);
   for (const n of names) now[n] = goal[n] = 0;
   root = gltf.scene;
+  if (crowd) {
+    // the hive: every bee small, so the painted ground alone, and film for wings
+    // and for a coat a few shells each, over the painted ground (?nofur: the ground alone)
+    const coat = body && !query.has('nofur') ? { geometry: body.geometry, material: shellMaterial(body), layers: HIVE_SHELLS } : undefined;
+    shellU.uShells.value = HIVE_SHELLS;
+    shellU.uShow.value = 1;
+    bare.value = coat ? 0.5 : 1;
+    hive = makeHive(Object.entries(part).map(([name, mesh]) => ({
+      name, geometry: mesh.geometry, material: mesh === wing.mesh ? wing.far! : (mesh.material as THREE.Material), names,
+    })), crowd, coat);
+    scene.add(hive.group);
+    // seen from straight above (a hair off it, so the camera knows which way is up), and that is its scale 1
+    const span = Math.sqrt(crowd) * 1.1;
+    camera.position.set(0, span * 1.66, span * 0.002);
+    controls.target.set(0, 0, 0);
+    home = camera.position.distanceTo(controls.target);
+    controls.maxDistance = home / SCALES[SCALES.length - 1] + 1;
+    if (query.has('scale')) seen(Number(query.get('scale')) || 1);
+    renderer.setClearColor(0xffffff); // on white, no floor, no shadows: as a photograph on a light table
+    paper.value.set(0xffffff);
+    camera.far = controls.maxDistance * 1.5;
+    camera.updateProjectionMatrix();
+    if (bench) hiveBench();
+    level = first;
+    sparser();
+    return;
+  }
+  if (body && !query.has('nofur')) {
+    hairOn(body);
+    shellsOn(body);
+  }
+  await sparser();
   scene.add(root);
   await refsReady;
   if (bench) build(names);
@@ -708,7 +1046,7 @@ function build(all: string[]) {
   shut(stored('bee-bench') === 'shut');
   readout = document.createElement('div');
   readout.className = 'lod';
-  el.append(readout);
+  el.append(scaleSlider(), qualityButtons(), readout);
   drawn.px = 0;
   const poses = document.createElement('div');
   poses.className = 'poses';
@@ -718,6 +1056,10 @@ function build(all: string[]) {
     b.onclick = () => pose(name);
     poses.append(b);
   }
+  const many = document.createElement('button');
+  many.textContent = 'hive →';
+  many.onclick = () => (location.search = '?hive');
+  poses.append(many, pauseButton());
   el.append(poses);
   if (refNames.length) {
     const row = document.createElement('div');
@@ -762,6 +1104,57 @@ function build(all: string[]) {
   document.body.append(el);
 }
 
+/** how large it is seen, in steps (and it follows the camera when something else moves it: scaleFollows) */
+function scaleSlider() {
+  const size = document.createElement('label');
+  size.className = 'size';
+  const slide = document.createElement('input'), says = document.createElement('span');
+  slide.type = 'range';
+  slide.min = '0';
+  slide.max = String(SCALES.length - 1);
+  slide.step = '1';
+  slide.oninput = () => seen(SCALES[Number(slide.value)]);
+  scaleSlide = slide;
+  scaleSays = says;
+  size.append('scale', slide, says);
+  return size;
+}
+
+/** how much is spent on a bee: 1x, 2x, 4x */
+function qualityButtons() {
+  const grades = document.createElement('div');
+  grades.className = 'poses quality';
+  for (const q of [1, 2, 4]) {
+    const b = document.createElement('button');
+    b.textContent = `${q}×`;
+    b.classList.toggle('on', q === quality);
+    b.onclick = () => {
+      quality = q;
+      store('bee-q', String(q));
+      drawn.px = 0;
+      grades.querySelectorAll('button').forEach((other) => other.classList.toggle('on', other === b));
+    };
+    grades.append(b);
+  }
+  return grades;
+}
+
+/** in the hive the bench is only the way back, and what a frame costs */
+function hiveBench() {
+  const el = document.createElement('div');
+  el.className = 'bench shut';
+  const back = document.createElement('button');
+  back.className = 'fold';
+  back.textContent = '← one bee';
+  back.onclick = () => (location.search = '');
+  readout = document.createElement('div');
+  readout.className = 'lod';
+  const hold = pauseButton();
+  hold.className = 'fold';
+  el.append(back, hold, scaleSlider(), qualityButtons(), readout);
+  document.body.append(el);
+}
+
 // ---- the references (dev): photographs beside the bee ------------------------------------------------------------------------
 // Whatever images lie in process/ref, which is not in the repo and never in a build: the dev server lists them
 // (vite.config.ts). A `ref` button puts one in the left half of the window and the scene in the right, and for
@@ -782,6 +1175,7 @@ const REF_VIEWS: Record<string, { pose: string; eye: number[]; at: number[]; pit
   '1': { pose: 'hover', eye: [-2.8, -0.1, 2.0], at: [0, -0.2, -0.2], pitch: 0.32 }, // from ahead on its right, nose a little up
   '2': { pose: 'hover', eye: [3.0, 0.3, 1.7], at: [0, -0.15, -0.3], pitch: 0.12 }, // from its left
   '3': { pose: 'fold', eye: [1.9, 0.55, 1.75], at: [0, -0.05, -0.1], pitch: 0 }, // standing, from ahead on its left
+  top: { pose: 'rest', eye: [-0.85, 3.1, -0.6], at: [0, 0, -0.45], pitch: 0 }, // from above, wings out, its head to the right
 };
 let shown = '';
 const refPane = document.createElement('div');
@@ -826,6 +1220,160 @@ function showRef(name: string) {
     controls.target.fromArray(view.at);
     camera.position.fromArray(view.eye).sub(controls.target).multiplyScalar(back).add(controls.target);
   }
+  // Where the camera now stands is scale 1 for this reference: the slider goes from here, and the photograph
+  // shrinks and grows with the bee (refZoom), so the two are always the same size to hold against each other.
+  home = view ? camera.position.distanceTo(controls.target) : HOME;
+}
+
+/** the slider and its number say how large the bee is seen, whoever moved the camera: the slider itself (in its
+ * steps), the wheel or two fingers (anywhere between: the slider then stands at the nearest step) */
+let scaleSlide: HTMLInputElement | undefined, scaleSays: HTMLElement | undefined, saidScale = 0;
+function scaleFollows() {
+  if (!scaleSlide || !scaleSays) return;
+  const scale = home / camera.position.distanceTo(controls.target);
+  if (Math.abs(scale - saidScale) < 0.004 * scale) return;
+  saidScale = scale;
+  const near = SCALES.reduce((best, v, i) => (Math.abs(Math.log(v / scale)) < Math.abs(Math.log(SCALES[best] / scale)) ? i : best), 0);
+  scaleSlide.value = String(near);
+  scaleSays.textContent = `×${Math.abs(scale - SCALES[near]) < 0.006 ? SCALES[near] : scale.toFixed(2)}`;
+}
+
+/** the photograph beside the bee, as much smaller or larger as the bee is seen */
+let refScale = 1;
+function refZoom() {
+  if (!shown) return;
+  const scale = home / camera.position.distanceTo(controls.target);
+  if (Math.abs(scale - refScale) < 0.002) return;
+  refScale = scale;
+  refImage.style.transform = `scale(${scale})`;
+}
+
+// ---- the anatomy -----------------------------------------------------------------------------------------------------------
+// Seen large (the scale at 0.75 or more), the one bee names its parts: the pointer over one, or a finger on it,
+// and a card says what it is and what it is for. The file says which part each vertex is of (_PART, in the order
+// of model/bee.py's PARTS); the eyes are a mesh of their own, compound at the sides, simple on the crown.
+const ANATOMY: [string, string][] = [
+  ['Thorax', 'The engine. It is packed with the flight muscle that beats the wings some 230 times a second, and all six legs and four wings are joined to it.'],
+  ['Abdomen', 'Holds the honey stomach, the wax glands underneath and the heart along the back. Its plates slide over one another, so it can stretch, curl and pump air.'],
+  ['Sting', 'Hidden in the last segment: a barbed lance that was once an egg-laying tube, so only females have one. A worker that stings a mammal leaves it behind and dies.'],
+  ['Head', 'Carries the senses and the mouth: two compound eyes, three simple eyes, the antennae, and a brain of about a million nerve cells.'],
+  ['Antenna', 'Nose, fingertips and ears in one. It smells, tastes, feels, and picks up vibration and moving air. Twelve segments on a worker, with an elbow after the first.'],
+  ['Mandible', 'Jaws that close sideways, smooth and spoon-shaped. They knead wax, carry out rubbish, feed the brood and bite; they do not chew food.'],
+  ['Fore leg', 'Has a notch with a comb in it, the antenna cleaner: the bee draws an antenna through it to wipe it clean.'],
+  ['Middle leg', 'Brushes pollen off the thorax and hands it back to the hind leg. A spur on it helps pry the pollen loads off in the hive.'],
+  ['Hind leg', 'The pollen carrier. Combs on its inner side rake the pollen together, and a press at the joint pushes it up into the basket.'],
+  ['Pollen basket', 'The corbicula: a smooth hollow on the outside of the hind shin, fenced with curved hairs, where pollen wetted with nectar is packed into a ball.'],
+  ['Fore wing', 'The larger pair. A thin film on a net of veins; in flight it is hooked to the hind wing, so the two beat as one.'],
+  ['Hind wing', 'Its front edge carries a row of some twenty hooks, the hamuli, that catch a fold on the fore wing.'],
+  ['Tongue', 'The proboscis: a hairy tongue in a sheath made of other mouthparts, unfolded to lap nectar and folded back under the head.'],
+  ['Compound eye', 'About 6 900 facets on a worker, each with its own lens. It sees ultraviolet, blue and green but not red, and the polarised light of the sky. Hairs grow between the facets.'],
+  ['Simple eyes', 'Three ocelli on the crown. They form no picture; they measure light, and help the bee hold itself level in flight.'],
+];
+const card = document.createElement('div');
+card.className = 'anatomy';
+card.hidden = true;
+document.body.append(card);
+const pointer = new THREE.Vector2(), caster = new THREE.Raycaster();
+let asked = false, named = -1;
+
+function nameAt(x: number, y: number) {
+  const box = canvas.getBoundingClientRect();
+  pointer.set(((x - box.left) / box.width) * 2 - 1, 1 - ((y - box.top) / box.height) * 2);
+  card.style.left = `${Math.min(x + 18, innerWidth - 276)}px`;
+  card.style.top = `${Math.min(y + 18, innerHeight - 150)}px`;
+  asked = true;
+}
+
+/** once a frame at most, and only when the pointer has moved: a ray against a posed bee is not cheap */
+function anatomy() {
+  if (!asked) return;
+  asked = false;
+  let part = -1;
+  const large = camera.position.distanceTo(controls.target) <= home / 0.74;
+  if (large && !hive && !query.has('clean')) {
+    caster.setFromCamera(pointer, camera);
+    const hit = caster.intersectObjects(parts, false)[0];
+    if (hit?.face) {
+      const mesh = hit.object as THREE.Mesh, where = mesh.geometry.getAttribute('_part');
+      if ((mesh.material as THREE.Material).name === 'eye' || mesh === eyes) {
+        part = Math.abs(mesh.geometry.getAttribute('position').getX(hit.face.a)) < 0.08 ? 14 : 13;
+      } else if (where) part = Math.round(where.getX(hit.face.a));
+    }
+  }
+  if (part === named) return;
+  named = part;
+  card.hidden = part < 0;
+  if (part >= 0) card.innerHTML = `<b>${ANATOMY[part][0]}</b>${ANATOMY[part][1]}`;
+}
+canvas.addEventListener('pointermove', (e) => nameAt(e.clientX, e.clientY));
+canvas.addEventListener('pointerdown', (e) => nameAt(e.clientX, e.clientY));
+canvas.addEventListener('pointerleave', () => nameAt(-1e4, -1e4));
+
+// ---- the fluff -------------------------------------------------------------------------------------------------------------
+// Fur is soft at its edge, and neither shells nor strands are. So the picture is drawn into a buffer first, and
+// one pass over all of it (however many bees) lets fur spread onto whatever is beside it, and nothing else
+// spread. The buffer's fourth number says what a pixel is: 0 nothing (the paper), 1 something, 2 fur. Being
+// multisampled it is also how much of the pixel is covered, so the paper can be left out of the tone mapping and
+// stay exactly its white. ?fluff=0 draws straight to the window, ?fluff=2 spreads twice as far.
+const FLUFF = Number(query.get('fluff') ?? 1);
+const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const paper = { value: new THREE.Color(0xe8e3d6) };
+const spread = { value: 3 }; // pixels
+const lens = new THREE.Mesh(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)),
+  new THREE.ShaderMaterial({
+    uniforms: { tFrame: { value: buffer.texture }, uPixel: { value: new THREE.Vector2() }, uPaper: paper, uSpread: spread },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D tFrame;
+      uniform vec2 uPixel;
+      uniform vec3 uPaper;
+      uniform float uSpread;
+      varying vec2 vUv;
+      // a pixel as it is shown: what is there tone mapped, the paper behind it not
+      vec3 shown(vec4 s) {
+        float there = min(s.a, 1.0);
+        vec3 c = s.rgb / max(there, 0.001);
+        #ifdef TONE_MAPPING
+          c = toneMapping(c);
+        #endif
+        return c * there + uPaper * (1.0 - there);
+      }
+      void main() {
+        vec4 here = texture2D(tFrame, vUv);
+        vec3 sum = shown(here);
+        // onto the paper it spreads freely, that is the soft edge; within the fur by half, or the coat is a smear;
+        // onto an eye or a leg beside it only a little
+        float take = max(0.2 + 0.3 * clamp(here.a - 1.0, 0.0, 1.0), 1.0 - min(here.a, 1.0));
+        float n = 1.0, turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+        for (int i = 0; i < 14; i++) {
+          float r = sqrt((float(i) + 0.5) / 14.0), a = float(i) * 2.39996 + turn;
+          vec4 s = texture2D(tFrame, vUv + vec2(cos(a), sin(a)) * r * uSpread * uPixel);
+          float w = clamp(s.a - 1.0, 0.0, 1.0) * (1.0 - 0.6 * r) * take;
+          sum += shown(s) * w;
+          n += w;
+        }
+        gl_FragColor = linearToOutputTexel(vec4(sum / n, 1.0));
+      }`,
+  }),
+);
+lens.frustumCulled = false;
+const drew = { tris: 0, calls: 0 };
+
+function draw() {
+  if (FLUFF > 0) {
+    renderer.setRenderTarget(buffer);
+    renderer.setClearAlpha(0);
+    renderer.render(scene, camera);
+  } else renderer.render(scene, camera);
+  drew.tris = renderer.info.render.triangles;
+  drew.calls = renderer.info.render.calls;
+  if (FLUFF > 0) {
+    renderer.setRenderTarget(null);
+    renderer.render(lens, camera);
+  }
 }
 
 // ---- the frame -------------------------------------------------------------------------------------------------------------
@@ -834,22 +1382,54 @@ function resize() {
   if (!w || !h) return; // a window not shown yet has no size, and a camera with no aspect is lost for good
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(w, h, false);
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  buffer.setSize(size.x, size.y);
+  (lens.material as THREE.ShaderMaterial).uniforms.uPixel.value.set(1 / size.x, 1 / size.y);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+}
+
+/** the hive's readout: how many bees, and frames a second over the last second */
+let frames = 0, since = 0;
+function cost(t: number) {
+  // a hair in the shells is never finer than a few pixels, however far the crowd is
+  const px = canvas.height / (2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  shellU.uCell.value = Math.max(0.011, LOD.shell.cell / px);
+  spread.value = FLUFF * THREE.MathUtils.clamp(0.016 * px, 1.5, 5);
+  // and the whole crowd wears one level of body, by how large a bee in the middle of it is
+  const want = levelFor((px * quality) / 4);
+  if (want !== level && levels[want].body) {
+    level = want;
+    wear(hive!.meshes, level);
+    since = 0;
+  }
+  frames++;
+  if (t - since < 1000) return;
+  drawn.text = `${Math.round(px)} px/cm · ${hive!.count} bees · ${BODY_NAME[level]} body · ${Math.round((frames * 1000) / (t - since))} fps`;
+  frames = 0;
+  since = t;
 }
 
 let last = performance.now();
 function frame(t: number) {
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
-  if (parts.length) step(dt);
+  if (hive) paused || hive.step(dt);
+  else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
   controls.update();
-  detail();
-  renderer.render(scene, camera);
+  if (hive) cost(t);
+  else detail();
+  anatomy();
+  refZoom();
+  scaleFollows();
+  draw();
+  tally();
   requestAnimationFrame(frame);
 }
 
+// a window can change its size without saying so (a phone's tab coming to the front): the canvas itself is watched
 window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(canvas);
 resize();
 requestAnimationFrame(frame);
 
@@ -859,17 +1439,31 @@ if (import.meta.env.DEV) {
     bee: {
       pose,
       run(seconds: number, dt = 1 / 60) {
-        for (let t = 0; t < seconds; t += dt) step(dt);
-        detail();
-        renderer.render(scene, camera);
+        for (let t = 0; t < seconds; t += dt) hive ? hive.step(dt) : step(dt);
+        if (!hive) detail();
+        draw();
+        tally();
       },
       set(w: Weights) {
         mark('manual');
         for (const n of names) now[n] = goal[n] = w[n] ?? 0;
         step(0);
-        renderer.render(scene, camera);
+        draw();
       },
       names: () => names,
+      /** what the anatomy card says with the pointer at (x, y) of the window */
+      name(x: number, y: number) {
+        nameAt(x, y);
+        anatomy();
+        return card.hidden ? '' : card.querySelector('b')!.textContent;
+      },
+      pause,
+      /** ms for one step of the hive's own doings, nothing drawn */
+      think(n = 100) {
+        const t0 = performance.now();
+        for (let i = 0; i < n; i++) hive?.step(1 / 60);
+        return (performance.now() - t0) / n;
+      },
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {
         const count = (tuft: boolean) =>
@@ -882,14 +1476,45 @@ if (import.meta.env.DEV) {
         controls.target.fromArray(at);
         controls.update();
         detail();
-        renderer.render(scene, camera);
+        draw();
+      },
+      /** ms a frame, over so many frames drawn and waited for (a hidden tab's own frames say nothing) */
+      bench(n = 30) {
+        const gl = renderer.getContext(), px = new Uint8Array(4), t0 = performance.now();
+        for (let i = 0; i < n; i++) {
+          if (!paused) hive ? hive.step(1 / 60) : step(1 / 60); // paused: what drawing alone costs
+          draw();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        }
+        return { ms: (performance.now() - t0) / n, calls: drew.calls, triangles: drew.tris };
+      },
+      /** hold the body at one level (0 whole to 3 speck; nothing: as the size says), and say how much of the
+       * picture is not paper, as a list of 0s and 1s a row, to hold one level's outline against another's */
+      level(n = -1, step = 4) {
+        held = n;
+        drawn.px = 0;
+        detail();
+        draw();
+        const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const rows: string[] = [];
+        for (let y = 0; y < h; y += step) {
+          let row = '';
+          for (let x = 0; x < w; x += step) {
+            const i = (y * w + x) * 4;
+            row += Math.abs(px[i] - 232) + Math.abs(px[i + 1] - 227) + Math.abs(px[i + 2] - 214) > 40 ? '1' : '0';
+          }
+          rows.push(row);
+        }
+        return rows;
       },
       /** the level of detail as if a cm of bee were `px` pixels (nothing: as it is); says what is drawn */
       lod(px?: number) {
         forced = px;
         detail();
-        renderer.render(scene, camera);
-        return { ...drawn, wide: [wide.hair.value, wide.tuft.value] };
+        draw();
+        tally();
+        return { ...drawn, shells: shells?.visible ? shells.count : 0, tris: drew.tris, calls: drew.calls };
       },
     },
   });
