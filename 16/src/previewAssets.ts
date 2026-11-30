@@ -9,7 +9,7 @@ import { SPECIES } from './fungarium';
 import { loadModels } from './models';
 import { buildPreviewTrunk, trunkFoot, type Trunk } from './trees';
 import { Foliage, type FoliageLod } from './foliage';
-import { loadOakGeometry, createOakMaterial } from './oak';
+import { buildOakLods, createOakMaterial } from './oak';
 import { buildPreviewFern } from './ferns';
 import { buildPreviewFloorKind } from './floor';
 import { buildFronds } from './fronds';
@@ -425,16 +425,16 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   };
 
   if (showCrown) {
-    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, mid: 1800, leaf: 500, near: 650 });
+    foliage = new Foliage(ctx.share, ctx.lightDir, { bough: 1800, mid: 1800, leaf: 500, birchMid: 500, birchNear: 400, near: 650 });
     crownOffset.add(foliage.root);
-    // Pass camera position transformed into foliage's local space so near-bough 3D needles switch accurately
+    // Pass camera position transformed into foliage's local space so near-bough 3D needles/leaves switch accurately
     const camLocal = ctx.camera.position.clone().sub(crownOffset.position);
     foliage.update([trunk], camLocal);
-    if (!birch) foliage.setLodOverride(mapLodStep(ctx.params.lodStep));
+    foliage.setLodOverride(mapLodStep(ctx.params.lodStep));
   }
 
   const totalH = 30 * h;
-  const crownR = birch ? 3.2 : spruce ? 3.4 : 4.2;
+  const crownR = birch ? 4.0 : spruce ? 3.4 : 4.2;
   const bounds = new THREE.Box3(
     new THREE.Vector3(-crownR, 0, -crownR),
     new THREE.Vector3(crownR, totalH * 0.98, crownR),
@@ -444,7 +444,7 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
     root,
     bounds,
     onParamChange(p) {
-      if (foliage && !birch) {
+      if (foliage) {
         foliage.setLodOverride(mapLodStep(p.lodStep));
       }
     },
@@ -464,49 +464,75 @@ function buildProceduralTree(species: 'spruce' | 'pine' | 'birch', ctx: BuildCon
   };
 }
 
-/** Build the Ancient Oak (oak.glb + oak.ts shader). */
+/** Build the procedural 3-tier Ancient Oak (gnarled bole + crooked limbs + billowing autumn oak crown). */
 function buildOakSpecimen(ctx: BuildContext): BuiltSpecimen {
   const root = new THREE.Group();
   const mat = createOakMaterial(ctx.share);
   const scale = Number(ctx.params.scale ?? 1.0);
   const r = mulberry32(ctx.seed);
   const yaw = r() * Math.PI * 2;
-  let mesh: THREE.InstancedMesh | null = null;
-  let disposed = false;
+  const lods = buildOakLods(ctx.seed);
 
-  const bounds = new THREE.Box3(
-    new THREE.Vector3(-8 * scale, 0, -8 * scale),
-    new THREE.Vector3(8 * scale, 15 * scale, 8 * scale),
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, -0.08 * scale, 0),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+    new THREE.Vector3(scale, scale, scale),
   );
-
-  loadOakGeometry().then((geo) => {
-    if (disposed || !geo) return;
-    mesh = new THREE.InstancedMesh(geo, mat, 1);
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(0, -0.08 * scale, 0),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
-      new THREE.Vector3(scale, scale, scale),
-    );
+  const makeMesh = (geo: THREE.BufferGeometry) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, 1);
     mesh.setMatrixAt(0, m);
     mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
     root.add(mesh);
-    geo.computeBoundingBox();
-    if (geo.boundingBox) {
-      bounds.copy(geo.boundingBox);
-      bounds.min.multiplyScalar(scale);
-      bounds.max.multiplyScalar(scale);
+    return mesh;
+  };
+  const farMesh = makeMesh(lods.far);
+  const midMesh = makeMesh(lods.mid);
+  const closeMesh = makeMesh(lods.close);
+
+  let lodStep = Math.round(Number(ctx.params.lodStep ?? 0));
+  const syncLod = () => {
+    let active: 0 | 1 | 2;
+    if (lodStep === 1) active = 2;
+    else if (lodStep === 2) active = 1;
+    else if (lodStep === 3) active = 0;
+    else {
+      const d = ctx.camera.position.length();
+      active = d < 18 * scale ? 0 : d < 34 * scale ? 1 : 2;
     }
-    ctx.onAsyncReady();
-  });
+    closeMesh.visible = active === 0;
+    midMesh.visible = active === 1;
+    farMesh.visible = active === 2;
+  };
+  syncLod();
+
+  const bounds = new THREE.Box3(
+    new THREE.Vector3(-11 * scale, 0, -11 * scale),
+    new THREE.Vector3(11 * scale, 16 * scale, 11 * scale),
+  );
+  if (lods.mid.boundingBox) {
+    bounds.copy(lods.mid.boundingBox);
+    bounds.min.multiplyScalar(scale);
+    bounds.max.multiplyScalar(scale);
+    bounds.min.y = Math.max(0, bounds.min.y);
+  }
 
   return {
     root,
     bounds,
+    onParamChange(p) {
+      lodStep = Math.round(Number(p.lodStep ?? 0));
+      syncLod();
+    },
+    update() {
+      if (lodStep === 0) syncLod();
+    },
     dispose() {
-      disposed = true;
+      lods.dispose();
       mat.dispose();
-      mesh?.dispose(); // shared GLB geometry is cached in oak.ts, only dispose the InstancedMesh wrapper + material
+      farMesh.dispose();
+      midMesh.dispose();
+      closeMesh.dispose();
     },
   };
 }
@@ -1069,21 +1095,33 @@ const treeAssets: AssetDefinition[] = [
   {
     id: 'tree-birch',
     name: 'Silver Birch',
-    subtitle: 'Betula pendula · white bark + curtains',
+    subtitle: 'Betula pendula · 3-tier LOD weeping crown',
     category: 'Trees',
     sourceFile: 'trees.ts · foliage.ts',
     defaultSeed: 19,
-    controls: TREE_CONTROLS,
+    defaultPreset: 'front',
+    controls: CONIFER_TREE_CONTROLS,
     build: (ctx) => buildProceduralTree('birch', ctx),
   },
   {
     id: 'tree-oak',
     name: 'Ancient Oak',
-    subtitle: 'Quercus rubra · oak.glb + bark/leaf shader',
+    subtitle: 'Quercus robur · 3-tier LOD gnarled oak',
     category: 'Trees',
-    sourceFile: 'oak.ts · oak.glb',
+    sourceFile: 'oak.ts',
     defaultSeed: 7,
+    defaultPreset: 'front',
     controls: [
+      {
+        kind: 'range',
+        key: 'lodStep',
+        label: 'LOD Step',
+        min: 0,
+        max: 3,
+        step: 1,
+        default: 0,
+        labels: ['Auto (Dist)', 'Far · LOD 2', 'Mid · LOD 1', 'Close · LOD 0'],
+      },
       { kind: 'range', key: 'scale', label: 'Scale', min: 0.5, max: 1.6, step: 0.05, default: 1.0, rebuild: true },
     ],
     build: buildOakSpecimen,
