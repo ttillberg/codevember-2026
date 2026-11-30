@@ -1,0 +1,446 @@
+import * as THREE from 'three';
+import { paintGarden, VANTAGE, walkable, yearOfPlace } from './garden';
+import { strokeMeshes } from './strokes';
+import { createLens } from './lens';
+import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
+
+const query = new URLSearchParams(location.search);
+// ?clean: no page furniture, the scene alone (screengrabs, clips)
+if (query.has('clean')) document.body.classList.add('clean');
+// ?garden (and the workbench's ?ref): the garden alone, framed as the canvas, no room round it
+const studio = query.has('garden') || query.has('ref');
+
+const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.autoClear = false;
+// The toned ground of the canvas, where no stroke lands. Three takes a clear colour for sRGB and writes it
+// linear into a render target; the strokes write what is to be seen. So for a target it is given as stored.
+const GROUND_SEEN = new THREE.Color(0x4b5236), GROUND_STORED = new THREE.Color().setHex(0x4b5236, THREE.LinearSRGBColorSpace);
+const ground = (target: THREE.WebGLRenderTarget | null) => (target ? GROUND_STORED : GROUND_SEEN);
+const camera = new THREE.PerspectiveCamera(VANTAGE.fov, 1, 0.05, 200);
+camera.rotation.order = 'YXZ';
+
+const vantage = new THREE.Vector3(...VANTAGE.eye);
+const garden = paintGarden();
+const strokes = strokeMeshes(garden, vantage);
+const gardenScene = new THREE.Scene();
+gardenScene.add(strokes.group);
+const uniforms = strokes.uniforms;
+
+const photo = new THREE.TextureLoader().load(new URL('../ref/japanese-footbridge-1899-nga.jpg', import.meta.url).href);
+photo.colorSpace = THREE.SRGBColorSpace;
+photo.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const room = buildRoom(photo, uniforms.uNoise.value);
+const roomScene = new THREE.Scene();
+roomScene.add(room.group);
+
+// ---- the walk. In the room you are a visitor; through the frame you are where he stood.
+
+const WALK_FOV = studio ? 58 : 50;
+const start = studio ? { x: vantage.x, z: vantage.z, yaw: 0, pitch: THREE.MathUtils.degToRad(VANTAGE.pitch) } : { x: 0.7, z: CANVAS_C.z + 5.4, yaw: 0.13, pitch: -0.04 };
+const pose = { ...start };
+const keys = new Set<string>();
+let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
+let smudge = Number(query.get('smudge') ?? 1.2); // wet into wet, 0…1.6
+const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
+
+function toVantage() {
+  pose.x = vantage.x;
+  pose.z = vantage.z;
+  pose.yaw = 0;
+  pose.pitch = THREE.MathUtils.degToRad(VANTAGE.pitch);
+}
+
+// The only way out of the room is through the canvas, and the only way back is the way you came.
+const DOOR = CANVAS_W / 2 - 0.14;
+const SILL = { room: CANVAS_C.z + 0.35, garden: CANVAS_C.z - 0.25 };
+// The room stands in the garden's own coordinates, and the way to the house runs past it, far to the
+// north: the wall the canvas hangs on only counts near the room.
+const byRoom = (x: number) => Math.abs(x) < 8;
+/** How far through the canvas you are, in metres: negative in the room, no end to it out in the garden. */
+const through = (at: { x: number; z: number }) => (byRoom(at.x) ? CANVAS_C.z - at.z : Infinity);
+function keepIn(from: { x: number; z: number }) {
+  if (studio) return;
+  if (!byRoom(pose.x) || (pose.z <= SILL.garden && from.z <= SILL.garden)) {
+    // in the garden: inside the trees, round the bridge, and out by the path. Along an edge you slide.
+    if (!walkable(from.x, from.z) || walkable(pose.x, pose.z)) return;
+    if (walkable(pose.x, from.z)) pose.z = from.z;
+    else if (walkable(from.x, pose.z)) pose.x = from.x;
+    else Object.assign(pose, from);
+    return;
+  }
+  const door = Math.abs(pose.x) < DOOR;
+  if (from.z >= SILL.room && !door) pose.z = Math.max(pose.z, SILL.room);
+  if (from.z <= SILL.garden && !door) pose.z = Math.min(pose.z, SILL.garden);
+  if (pose.z > SILL.garden && pose.z < SILL.room) pose.x = THREE.MathUtils.clamp(pose.x, -DOOR, DOOR);
+  if (pose.z >= SILL.room) {
+    pose.x = THREE.MathUtils.clamp(pose.x, ROOM.min.x + 0.4, ROOM.max.x - 0.4);
+    pose.z = Math.min(pose.z, ROOM.max.z - 0.4);
+    // round the bench, not through it
+    const bx = BENCH.hx + 0.3 - Math.abs(pose.x - BENCH.x), bz = BENCH.hz + 0.3 - Math.abs(pose.z - BENCH.z);
+    if (bx > 0 && bz > 0) {
+      if (bx < bz) pose.x += Math.sign(pose.x - BENCH.x || 1) * bx;
+      else pose.z += Math.sign(pose.z - BENCH.z || 1) * bz;
+    }
+  }
+}
+
+function placeCamera() {
+  const aspect = canvas.clientWidth / canvas.clientHeight;
+  if (studio) {
+    // as painted: the whole canvas fits the window, whatever its shape
+    const half = Math.tan(THREE.MathUtils.degToRad(VANTAGE.fov / 2));
+    const fit = THREE.MathUtils.radToDeg(2 * Math.atan(aspect >= VANTAGE.aspect ? half : (half * VANTAGE.aspect) / aspect));
+    const inside = THREE.MathUtils.smoothstep(Math.hypot(pose.x - vantage.x, pose.z - vantage.z), 0, 2.5);
+    camera.fov = THREE.MathUtils.lerp(fit, WALK_FOV, inside);
+  } else camera.fov = WALK_FOV;
+  camera.aspect = aspect;
+  camera.position.set(pose.x, vantage.y, pose.z);
+  camera.rotation.set(pose.pitch, pose.yaw, 0);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+}
+
+// ---- the portal
+//
+// Across the room the canvas is a painting: the museum's photograph of it, in the room's light. Come
+// nearer and the photograph gives way to the garden painted from the same spot, still flat (it is drawn
+// from where he stood, whatever you do). Nearer still and the eye it is drawn from slides over to yours:
+// the picture opens, and by the time you are at the frame it is a hole in the wall.
+
+const hw = CANVAS_W / 2, hh = CANVAS_H / 2;
+const easel = new THREE.PerspectiveCamera();
+easel.matrixAutoUpdate = false;
+const painted = new THREE.WebGLRenderTarget(512, Math.round(512 / VANTAGE.aspect), { samples: 4 });
+painted.texture.generateMipmaps = false;
+room.uniforms.uGarden.value = painted.texture;
+
+const tmp = { r: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(), n: new THREE.Vector3(), eye: new THREE.Vector3(), to: new THREE.Vector3() };
+/** His view, seen through the canvas from an eye part of the way from where he stood (0) to where you are (1). */
+function aimEasel(you: THREE.Vector3, open: number) {
+  // his picture plane leaned back with his gaze; a canvas on a wall is upright. It stands up as it opens.
+  const lean = (1 - open) * THREE.MathUtils.degToRad(-VANTAGE.pitch);
+  tmp.n.set(0, Math.sin(lean), Math.cos(lean));
+  tmp.u.set(0, Math.cos(lean), -Math.sin(lean));
+  tmp.eye.lerpVectors(vantage, you, open);
+  tmp.to.subVectors(CANVAS_C, tmp.eye);
+  const near = 0.05, k = near / -tmp.to.dot(tmp.n);
+  const cx = tmp.to.dot(tmp.r), cy = tmp.to.dot(tmp.u);
+  easel.projectionMatrix.makePerspective((cx - hw) * k, (cx + hw) * k, (cy + hh) * k, (cy - hh) * k, near, 200);
+  easel.projectionMatrixInverse.copy(easel.projectionMatrix).invert();
+  easel.matrix.makeBasis(tmp.r, tmp.u, tmp.n).setPosition(tmp.eye);
+  easel.matrixWorldNeedsUpdate = true;
+}
+
+// At the frame the garden is drawn straight to the screen, and no stencil says where (a stencil buffer
+// on the canvas cost the strokes a quarter of their speed). From the room: the garden first, in the
+// rectangle of the screen the opening takes, then the room over it with a hole in the wall behind the
+// frame. From the garden: the room first, each fragment kept only if the eye sees it through the canvas,
+// then the opening itself as depth alone, so that nothing of the garden behind it is drawn over the room.
+// The opening is the canvas seen from the eye; close up it is drawn a little way off, grown to cover the
+// same of the view, so that stepping through it never cuts it against the near plane.
+const opening = new THREE.BufferGeometry();
+opening.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+opening.setIndex([0, 1, 2, 0, 2, 3]);
+const lid = new THREE.Mesh(
+  opening,
+  new THREE.ShaderMaterial({
+    vertexShader: 'void main() { gl_Position = projectionMatrix * (viewMatrix * vec4(position, 1.0)); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+    colorWrite: false,
+    depthFunc: THREE.AlwaysDepth,
+    side: THREE.DoubleSide,
+  }),
+);
+lid.frustumCulled = false;
+const lidScene = new THREE.Scene();
+lidScene.add(lid);
+const corner = new THREE.Vector4();
+const viewProjection = new THREE.Matrix4();
+const size = new THREE.Vector2();
+/** Put the opening where the eye sees the canvas; give back the rectangle of the screen it takes, or null for all of it. */
+function placeOpening(eye: THREE.Vector3, d: number) {
+  const push = Math.max(0, 0.12 - Math.abs(d));
+  const grow = push > 0 ? (Math.abs(d) + push) / Math.max(Math.abs(d), 1e-3) : 1;
+  const p = opening.getAttribute('position') as THREE.BufferAttribute;
+  viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  renderer.getSize(size);
+  let x0 = 1, x1 = -1, y0 = 1, y1 = -1, whole = false;
+  [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].forEach(([x, y], i) => {
+    p.setXYZ(i, eye.x + (CANVAS_C.x + x - eye.x) * grow, eye.y + (CANVAS_C.y + y - eye.y) * grow, eye.z + (CANVAS_C.z - eye.z) * grow);
+    corner.set(p.getX(i), p.getY(i), p.getZ(i), 1).applyMatrix4(viewProjection);
+    if (corner.w < camera.near) whole = true; // a corner beside or behind the eye: no rectangle bounds it
+    x0 = Math.min(x0, corner.x / corner.w), x1 = Math.max(x1, corner.x / corner.w);
+    y0 = Math.min(y0, corner.y / corner.w), y1 = Math.max(y1, corner.y / corner.w);
+  });
+  p.needsUpdate = true;
+  if (whole) return null;
+  const px = (v: number, n: number) => THREE.MathUtils.clamp((v * 0.5 + 0.5) * n, 0, n);
+  const x = Math.floor(px(x0, size.x)) - 2, y = Math.floor(px(y0, size.y)) - 2;
+  return { x, y, w: Math.ceil(px(x1, size.x)) + 2 - x, h: Math.ceil(px(y1, size.y)) + 2 - y };
+}
+
+// ---- the years. The further in, the later (RESEARCH.md, "The walk"): the strokes of a place are of its
+// year, and the eye you look through is of the year of the place you stand in.
+const lens = createLens(renderer);
+const yearLine = document.querySelector<HTMLElement>('#year');
+let here = 0; // the year where you stand, 0 = 1899 … 1 = 1922
+function years() {
+  // none of it from the room: there the canvas is the canvas of 1899. It comes over the first three metres in.
+  const inside = studio ? 0 : THREE.MathUtils.smoothstep(through(pose), 0, 3);
+  const place = yearOfPlace(pose.x, pose.z) * inside;
+  uniforms.uIn.value = inside;
+  uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
+  here = THREE.MathUtils.clamp(year + place, 0, 1);
+  const text = !studio && through(pose) > 0 ? `Giverny ${1899 + Math.round(here * 23)}` : '';
+  if (yearLine && yearLine.textContent !== text) yearLine.textContent = text;
+}
+// His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
+// ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
+const fixedLens = query.has('lens') ? Number(query.get('lens')) : null;
+// It did not come evenly: he worked on for ten years after the diagnosis and gave in to surgery only when
+// he no longer could (the cube is that, by eye: no source gives his sight year by year from 1912 to 1922).
+const clouded = () => fixedLens ?? Math.max(0, (here - 0.3) / 0.7) ** 3;
+
+const drawing = new THREE.Vector2();
+function render() {
+  const amount = clouded();
+  draw(amount > 0.004 ? lens.frame : null);
+  if (amount > 0.004) lens.see(amount, ratio);
+}
+/** The frame, to the screen or to the lens. */
+function draw(target: THREE.WebGLRenderTarget | null) {
+  strokes.cull(camera.position);
+  renderer.setRenderTarget(target);
+  renderer.setScissorTest(false);
+  if (studio) {
+    renderer.setClearColor(ground(target));
+    renderer.clear();
+    renderer.render(gardenScene, camera);
+    return;
+  }
+  const eye = camera.position;
+  const d = eye.z - CANVAS_C.z; // in front of the canvas, or through it
+  if (!byRoom(eye.x) && d > -0.5) {
+    // on the way to the house, past the plane of the wall: the room is nowhere to be seen
+    renderer.setClearColor(ground(target));
+    renderer.clear();
+    renderer.render(gardenScene, camera);
+    return;
+  }
+  const reach = eye.distanceTo(CANVAS_C);
+  const fade = 1 - THREE.MathUtils.smoothstep(reach, 2.7, 4.3);
+  const open = d > 0 ? 1 - THREE.MathUtils.smoothstep(reach, 1.3, 2.7) : 1;
+  room.uniforms.uFade.value = fade;
+  room.uniforms.uOpen.value = open;
+  room.uniforms.uThrough.value = 0;
+
+  if (open < 1) {
+    // a painting on the wall
+    if (fade > 0) {
+      // no bigger than it is on the screen
+      renderer.getDrawingBufferSize(drawing);
+      const onScreen = (drawing.y * CANVAS_H) / (2 * reach * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      const h = THREE.MathUtils.clamp(Math.ceil(onScreen / 96) * 96, 192, drawing.y);
+      if (h !== painted.height) painted.setSize(Math.round(h * VANTAGE.aspect), h);
+      aimEasel(eye, open);
+      renderer.setRenderTarget(painted);
+      renderer.setClearColor(GROUND_STORED);
+      renderer.clear();
+      renderer.render(gardenScene, easel);
+      renderer.setRenderTarget(target);
+    }
+    room.canvas.visible = true;
+    renderer.setClearColor(0x000000);
+    renderer.clear();
+    renderer.render(roomScene, camera);
+    return;
+  }
+  // a hole in the wall: from the room the garden is in it, from the garden the room
+  room.canvas.visible = false;
+  const rect = placeOpening(eye, d);
+  renderer.setClearColor(ground(target));
+  if (d > 0) {
+    if (rect && !target) {
+      if (rect.w <= 0 || rect.h <= 0) rect.w = rect.h = 0;
+      renderer.setScissor(rect.x, rect.y, rect.w, rect.h);
+      renderer.setScissorTest(true);
+    }
+    renderer.clear();
+    if (!rect || target || rect.w > 0) renderer.render(gardenScene, camera);
+    renderer.setScissorTest(false);
+    renderer.clearDepth();
+    renderer.render(roomScene, camera);
+  } else {
+    renderer.clear();
+    room.uniforms.uThrough.value = 1;
+    room.uniforms.uEye.value.copy(eye);
+    renderer.render(roomScene, camera);
+    renderer.render(lidScene, camera);
+    renderer.render(gardenScene, camera);
+  }
+}
+
+// Resolution follows the machine. The cost of a frame is pixels (every stroke fades into the next, so
+// little is hidden and nearly all of it is shaded), and the picture is soft: it takes a lower
+// resolution well. Start sharp, step down when frames are dropped, and try a step up now and then.
+const MAX_RATIO = Math.min(window.devicePixelRatio, 2);
+const fixedRatio = query.has('ratio') ? Number(query.get('ratio')) : null;
+let ratio = fixedRatio ?? Math.min(MAX_RATIO, 1.5); // start where most machines hold, and climb from there
+let ceiling = MAX_RATIO + 0.25; // the ratio that last proved too much
+const pace = { ms: 0, frames: 0, calm: 0 };
+function adapt(dt: number) {
+  if (fixedRatio !== null || MAX_RATIO <= 1 || document.hidden || time < 2) return; // not while the page is still settling
+  pace.ms += dt * 1000;
+  if (++pace.frames < 40) return;
+  const avg = pace.ms / pace.frames;
+  pace.ms = pace.frames = 0;
+  if (avg > 21 && ratio > 1) {
+    ceiling = ratio;
+    ratio = Math.max(1, ratio - 0.25);
+    pace.calm = 0;
+    resize();
+  } else if (avg < 17.5 && ++pace.calm > 6 && ratio + 0.25 < ceiling) {
+    ratio += 0.25;
+    pace.calm = 0;
+    resize();
+  } else if (pace.calm > 60) ceiling = MAX_RATIO + 0.25; // a long calm: the load may have gone, forget the ceiling
+}
+
+function resize() {
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  renderer.getDrawingBufferSize(drawing);
+  lens.setSize(drawing.x, drawing.y);
+  placeCamera();
+}
+
+let time = 0;
+let wheel = 0; // metres still to walk, from the wheel
+function tick(dt: number) {
+  time += dt;
+  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  const step = wheel * Math.min(1, dt * 8);
+  wheel -= step;
+  if (f || s || step) {
+    const from = { x: pose.x, z: pose.z };
+    const v = 1.6 * dt;
+    pose.x += -Math.sin(pose.yaw) * (f * v + step) + Math.cos(pose.yaw) * s * v;
+    pose.z += -Math.cos(pose.yaw) * (f * v + step) - Math.sin(pose.yaw) * s * v;
+    keepIn(from);
+  }
+  if (sweep) year = 0.5 - 0.5 * Math.cos((time * Math.PI * 2) / 12);
+  uniforms.uTime.value = time;
+  uniforms.uYear.value = year;
+  uniforms.uSmudge.value = smudge;
+  placeCamera();
+  years();
+  render();
+}
+
+let last = performance.now();
+function frame(now: number) {
+  adapt((now - last) / 1000);
+  tick(Math.min(0.05, (now - last) / 1000));
+  last = now;
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener('resize', resize);
+window.addEventListener('keydown', (e) => {
+  keys.add(e.code);
+  if (e.code === 'KeyV') toVantage();
+  if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
+  if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
+  if (e.code === 'Period') smudge = Math.min(1.6, smudge + 0.1);
+  if (e.code === 'Comma') smudge = Math.max(0, smudge - 0.1);
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  wheel = THREE.MathUtils.clamp(wheel - e.deltaY * 0.004, -1.5, 1.5);
+}, { passive: false });
+let drag: { x: number; y: number } | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  drag = { x: e.clientX, y: e.clientY };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const k = THREE.MathUtils.degToRad(camera.fov) / canvas.clientHeight;
+  pose.yaw += (e.clientX - drag.x) * k;
+  pose.pitch = THREE.MathUtils.clamp(pose.pitch + (e.clientY - drag.y) * k, -1.2, 1.2);
+  drag = { x: e.clientX, y: e.clientY };
+});
+canvas.addEventListener('pointerup', () => (drag = null));
+canvas.addEventListener('pointercancel', () => (drag = null));
+
+resize();
+requestAnimationFrame(frame);
+
+// ---- the workbench (dev only): the canvas itself laid over the blockout, and hooks to step the scene
+
+if (import.meta.env.DEV) {
+  const ref = document.createElement('img');
+  ref.src = new URL('../ref/japanese-footbridge-1899-nga.jpg', import.meta.url).href;
+  ref.style.cssText = 'position:fixed;top:0;left:0;height:100vh;object-fit:contain;pointer-events:none;display:none;z-index:1';
+  document.body.append(ref);
+  let mode = 0;
+  const setRef = (m: number) => {
+    // 0 off, 1 side by side: the canvas on the left half, the scene on the right, 2 the canvas laid half over the scene
+    mode = m;
+    ref.style.display = m ? 'block' : 'none';
+    ref.style.width = m === 1 ? '50vw' : '100vw';
+    ref.style.opacity = m === 2 ? '0.5' : '1';
+    layout();
+  };
+  const layout = () => {
+    // beside the canvas, the scene is framed like the canvas
+    const side = mode === 1;
+    const w = side ? Math.min(window.innerWidth / 2, window.innerHeight * VANTAGE.aspect) : window.innerWidth;
+    const h = side ? w / VANTAGE.aspect : window.innerHeight;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    canvas.style.marginLeft = side ? `${window.innerWidth * 0.75 - w / 2}px` : '0';
+    canvas.style.marginTop = side ? `${(window.innerHeight - h) / 2}px` : '0';
+    resize();
+  };
+  if (studio) {
+    window.addEventListener('resize', layout);
+    setRef(Number(query.get('ref') ?? 0));
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyR') setRef((mode + 1) % 3);
+    });
+  }
+  Object.assign(window, {
+    day: {
+      count: garden.count,
+      /** what the last pass of the last frame cost in draw calls and strokes */
+      info: () => ({ regions: strokes.regions, calls: renderer.info.render.calls, drawn: renderer.info.render.triangles / 2 }),
+      pose,
+      toVantage,
+      setRef,
+      room: room.uniforms,
+      /** the year where you stand, 0…1 */
+      get here() { return here; },
+      set year(v: number) { year = v; },
+      get year() { return year; },
+      set ratio(v: number) { ratio = v; resize(); },
+      get ratio() { return ratio; },
+      set smudge(v: number) { smudge = v; },
+      get smudge() { return smudge; },
+      /** step the scene without waiting for frames (a hidden pane runs rAF at 3 fps) */
+      run(seconds = 1) { for (let i = 0; i < seconds * 60; i++) tick(1 / 60); },
+      /** ms per frame with the GPU forced to finish */
+      bench(n = 30) {
+        const gl = renderer.getContext();
+        const px = new Uint8Array(4);
+        const t0 = performance.now();
+        for (let i = 0; i < n; i++) { tick(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+        return (performance.now() - t0) / n;
+      },
+    },
+  });
+}

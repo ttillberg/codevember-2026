@@ -1,0 +1,218 @@
+# 29 / Portal — map
+
+A photoreal room with real Monet paintings. Walk up to one and the canvas opens: you are inside the painting, in the garden at Giverny, built from brush strokes. The further in you walk, the later it gets, and the garden goes the way Monet's eyes did.
+
+Everything below is sourced. Where sources disagree, both are given. `?` marks what no source read so far states.
+
+## 1. The eyes
+
+| year | what | source |
+| --- | --- | --- |
+| 1907–08 | first trouble with his sight; cataracts "first detected" 1908 | Hektoen |
+| 1912 | diagnosed, both eyes, right worse (age 72). He doubts it and puts off surgery | Hektoen |
+| 1914 | letter: reds look muddy, his painting is getting darker | Stanford Medicine (Marmor) |
+| c. 1914–22 | picks colours by the label on the tube and a fixed place on the palette, not by eye | Stanford Medicine |
+| 1918 | says colours have lost their intensity | Hektoen |
+| 1922 | Dr Charles Coutela: right eye light perception only, left eye 1/10 (= 6/60) | Hektoen; BJGP and Zeiss via search |
+| Jan–Feb 1923 | right eye operated, three steps (iridectomy, lens extraction, a third in February), Neuilly. Left eye never operated | Hektoen |
+| Jul 1923 | capsule clouds over, removed at home. Sees everything too yellow (xanthopsia). Objects curve, double vision | Hektoen |
+| summer 1924 | blue replaces yellow as the cast | Hektoen |
+| 1924–25 | Dr Jacques Mawas, tinted Zeiss lenses: finally usable | Hektoen; BJGP via search |
+| 5 Dec 1926 | dies at Giverny | Wikipedia |
+
+Two different things, do not mix them up:
+
+- **What he saw** (Marmor 2006, Arch Ophthalmol 124:1764–69, a Photoshop blur + filter simulation): blurred, dark, a murky yellow-brown. The lens yellows and eats the blue end. No published blur or filter numbers in what was read.
+- **What he painted**: more reds and browns, softened then lost edges, darker, "significantly more abstract". Colour chosen from memory of the tube, so it overshoots.
+
+Disagreements: onset 1907 / detected 1908 / diagnosed 1912 (one source gives all three); "ten years of complaints" (Stanford) against sixteen (Hektoen). Stanford says he returned to his old style after surgery and threw out much of the decade's work; Hektoen has him still struggling into 1925. Not read: BJGP full text, Marmor's paper itself.
+
+## 2. The garden
+
+- Two parts. **Clos Normand**: the flower garden in front of the house, about 1 ha, sloping south from the house down to the road. **Water garden**: across the road (Chemin du Roy) and the railway.
+- House: pink render, green shutters (grey when he arrived, painted green the first year).
+- **Grande Allée**: the central path of the Clos Normand, under iron arches of climbing roses, nasturtiums creeping over the path in summer. Length `?`.
+- The **Japanese bridge lies on the axis of the Grande Allée** (Fondation Monet). One straight line: house → allée → road and railway → bridge.
+- Water garden: plot bought 5 Feb 1893 (1,268 m²), pond dug 1893, fed by the Ru, a branch of the Epte. Enlarged 1901–02 (about three times) and again 1910. Asymmetrical, all curves.
+- Bridge: built by a local craftsman, beech, painted **green**, not red. Wisteria over it later, year `?`. Span `?`.
+- Planting: weeping willows, bamboo (1906), ginkgo, maple, tree peonies, rhododendron, azalea. Water lilies from Latour-Marliac hybrids (believed).
+- Moved in 29 Apr 1883, bought the house 17 Nov 1890. Big studio for the Grandes Décorations: permit 5 Jul 1915, 23 × 12 × 15 m. About 250 water lily paintings; the eight Orangerie panels opened 16 May 1927.
+
+More, for the way to the house:
+
+- The bridge: 1895, "at the pond's western end" (FAMSF), "at the neck of the pond" (artnet), on the same axis as the main garden path (the Met). Julie Manet saw "a green bridge which looks rather Japanese" (Wikipedia). The trellis for the wisteria came later: 1903 (NGA) or 1904 (NGV). It is on none of the 1899 canvases and on all the late ones.
+- The pond: enlarged 1901–02 on land bought south of the Ru (about three times), final shape 1910 (four times the first).
+- Between the gardens: "the east–west running street of Chemin du Roy, on the other side of which ran a railway line" (Wikipedia). So from the pond it is the railway first, then the road. "At the time of Monet it was necessary to cross the railway and the road" (giverny.org). Which line, and what gates: `?`.
+- The allée: bordered with pines (giverny.org; "cypress and spruce", Fondation). "Monet had the pines cut down, keeping only the two yews closest to the house to please Alice." Iron arches with climbing roses; "at the end of the summer nasturtiums invade the soil in the central alley". How many arches, how wide, how high: `?`.
+- The house: "long two-storey slate-roofed farmhouse", pink render, shutters painted green the first year (they were grey). "Other rose trees cover the balustrade along the house." The ground slopes "gently down from the house to the road": by how much `?`.
+
+**The plan** is OpenStreetMap's, as the garden is today (the pond after both enlargements), read in metres. Along the line of the Grande Allée, from the north end of the bridge:
+
+| metres | what |
+| --- | --- |
+| 0 | north end of the Japanese bridge (the bridge itself is mapped 13.4 m long; the canvas gives 8.4 m of deck) |
+| 7.6 | fence of the water garden |
+| 12.9 | Chemin du Roy, mapped as one way with `railway=abandoned` |
+| 17.3 | wall of the Clos Normand |
+| 20.3 – 76.9 | the Grande Allée, 56.7 m |
+| 89 | front of the house, 40.2 m long, from 14 m west of the line to 26 m east of it |
+
+The allée's line meets the bridge exactly at its north end, and the bridge runs on 21° off it: "on the axis" is nearly true. The Clos Normand reaches 55 m west of the line and 70 m east.
+
+**Which way he faced** in 1899 no source read says. The bridge is at the western end, the pond lies east of it, and on the canvas the water is between him and the bridge with a bank a metre behind it: so he stood east of the bridge and looked west, and the house is to his right. Inferred, `?`.
+
+## 3. The paintings
+
+He painted the same bridge from the same bank twenty years apart. That pair is the standard illustration of the disease, and it is the spine of this day.
+
+| work | year | where | file on Commons |
+| --- | --- | --- | --- |
+| The Japanese Footbridge | 1899 | National Gallery of Art, Washington | CC0, 4000 × 3225. In `ref/` |
+| Bridge over a Pond of Water Lilies | 1899 | The Met, 92.7 × 73.7 cm | CC0, 2966 × 3722 |
+| Weeping Willow | 1918–19 | several, one at Marmottan | PD. In `ref/`: `Claude Monet Weeping Willow.jpg`, 3600 × 2991 (which of the canvases, the file does not say) |
+| Path under the Rose Arches | 1920–22 | Musée Marmottan Monet | PD. In `ref/`: inv. 5104, 2839 × 2998, a visitor's photograph |
+| The Japanese Footbridge | 1920–22 | MoMA | PD, 3132 × 2388 |
+| Le Pont japonais (W1913 …) | 1918–24 | Musée Marmottan Monet | PD, 2048 × 1013 and smaller |
+| The Artist's House Seen from the Rose Garden | 1922–24 | Musée Marmottan Monet, four of them (5086, 5087, 5103, 5108) | PD. In `ref/`: inv. 5086, 3365 × 2955, a visitor's photograph |
+
+1899: eighteen views of the bridge begun, twelve finished that summer (the Met). Monet died in 1926, the works are public domain everywhere; prefer the museums' own CC0 files, the Marmottan ones are visitors' photographs.
+
+## 4. The walk
+
+Distance into the garden is the year. It is a field in the world, not a global dial: turn round and the way you came is still sharp.
+
+Built as: each place in the year of its canvases.
+
+| where | metres from the bridge | year | the canvases | the strokes (what he painted) | the lens (what he saw) |
+| --- | --- | --- | --- | --- | --- |
+| the room | | now | | none: a room, a frame, the real canvas | clear |
+| through the frame, his bank | | 1899 | The Japanese Footbridge, 1899 | small, dense, ordered by form. Greens, violets, the bridge green | clear |
+| the water | | 1903–08 | the Nymphéas shown at Durand-Ruel in 1909 (48 canvases; 1903–08, NGV; 1905–08, Christie's) | larger, looser, still along the form | clear |
+| the bridge | 0 | 1908 | | the same | first haze |
+| under the willows | 4 | 1918–19 | Weeping Willow | long, ropy, dark. The tubes | blur, yellow-brown |
+| the railway, the road | 8–17 | 1919–20 | none | the same | the same |
+| the Grande Allée | 20–77 | 1920–22 | Path under the Rose Arches | big, direction falls apart. Reds, oranges, ochres | heavy blur, brown |
+| the house | 89 | 1922 | The Artist's House Seen from the Rose Garden, 1922–24 | strokes as large as the things. Form gone | the left eye at 1/10 |
+| (maybe) one step more | | 1923–24 | | the same garden, sharp again but wrong: yellow, then blue, bent | xanthopsia, then the blue cast |
+
+He painted nothing between the pond and the willows in those years, so ten years go by in the four metres from the foot of the bridge: green on one side of the trees, brown on the other. After that it is 1919 to 1922 for eighty-five metres. The other way to lay it (tried first, one table to change: `STATIONS` in `garden.ts`) is by his eyes, a year to every four metres: the fence 1908, the gate 1912, half way up the allée 1918. That one worsens evenly and passes the willows twelve years before he painted them.
+
+So that the last eighty-five metres still go somewhere, two things were made steeper toward the end, both by eye: the lens (the cube of the way from 1906 to 1922: a half at the willows, two thirds at the gate, all of it at the house), and how far a stroke turns and drifts off its form (the fourth power of the year: the willows of 1918 still hang, the house of 1922 is any way up).
+
+Each stretch is painted in the colours of its own canvas, read off it (`W`, `R`, `H` in `garden.ts`; the files are in `ref/`):
+
+- **Weeping Willow, 1918–19.** A red-brown trunk that twists, pink where the light is on it, boughs arching over; the leaves fall in long ropes that are never straight, yellow-green where the light is and blue-green to dark blue where it is not; dark ground with yellow lights and a few pale flecks.
+- **Path under the Rose Arches, 1920–22** (Marmottan 5104). Arcs one inside the other. Crimson, maroon and violet, dark blue on the left and red on the right; long pale grey-green drags that follow the arches over; salmon dabs for the roses; the path orange and ochre; green at the bottom corners; a light at the end.
+- **The Artist's House Seen from the Rose Garden, 1922–24** (Marmottan 5086, one of four, the yellow one). Sky and wall are one yellow; the roof and its chimneys are red; a great round bush of red and orange with green and a little teal in it.
+
+**Curved marks** (`process/29-0059`, `29-0060`, the canvases over the scene). A late mark is not a straight drag: the wrist turns as it goes. So a stroke on the way home is a curve in space: it carries the way its ends turn (`bend` in `garden.ts`), and the vertex shader lays it along that curve, an arc, an S, or between, with a wobble of under one to one and a half waves on top. Drawn facing the eye, it shows as much of its bend as lies across it, none edge on, so it does not flip as you walk round it. A bent stroke is a strip of twelve segments instead of one quad; they are kept in regions of their own, so the pond is not touched.
+
+- **The allée is now the canvas's tunnel.** Fifteen arches, 3.8 m apart instead of eight at 7.5, the roses over the top reaching from one to the next, and a roof of them the length of the allée: looking up there is no sky, as there is none on the canvas. Every mark on an arch is long and turns with it, its ends toward the middle of the arch as far as the arch itself turns over its length, so the arches read as arcs one inside the other. At the feet they sweep in toward the way and out again instead of standing as posts.
+- **The colour of an arch is by where on it**, as on the canvas: the crown mauve, maroon and violet with grey-green in it, the left side dark blue, the red only low on the right. The pale grey-green drags along the arches are longer and more of them. The path is laid across, in arcs, orange and ochre over a warm dark.
+- **What still differs:** his marks are worked into each other, wet; these lie apart, each one whole. The light at the end of his tunnel is a pale blur; here it is the house, and late it is lost in the lens anyway. The willow and the house curl too, but have not been set against their canvases for form.
+
+The willow can only be seen from close to, since it stands in the trees that close the pond. The house is seen from the allée, not from the rose garden to one side.
+
+## 5. The garden's shaders
+
+Meier, *Painterly Rendering for Animation* (SIGGRAPH 96), whose test scene is a Monet haystack. Strokes are particles stuck to the surfaces, so nothing swims when the camera moves (no "shower door"). Each has a seed, so its jitter is the same every frame. She paints in layers: dark underpainting, colour, detail, a sparse highlight layer.
+
+What changes for real time:
+
+- Attributes live **on the particle**, not in screen-space reference pictures: no extra passes, no texture reads in the vertex shader, no popping.
+- Oil is opaque: **alpha test + depth write**, no sorting. Layers are drawn in order with a small depth bias.
+- Blockout geometry (pond, banks, bridge, the wall of trees, sky) is never drawn. It only exists to scatter particles on.
+
+Per particle: `position`, `tangent` (stroke direction along the form: down the willow, along the rail, flat on the water), `color`, `layer`, `seed`.
+
+Built: `src/stroke.vert.glsl`, `src/stroke.frag.glsl`, `src/garden.ts`.
+
+- **Vertex.** The year of the place decides: whether the stroke is laid at all (Meier's "skip": highlights die first, then detail, then half the colour), how far it turns off the form's direction (±15° in 1899, ±55° at the end), its size (×2.7 long, ×2.3 wide), how far it drifts off the thing it describes, and its colour.
+- **The late palette** is by thing, not by chance: he still knows what he is painting, so the bridge goes to madder and vermilion, the leaves to dull viridian, ochre and orange, and light things stay lighter than dark ones. The masses hold after the greens are gone, as in the MoMA bridge.
+- **Fragment.** A flat brush: full where it lands, ragged where it lifts, tracks of the bristles along it that are also the height of the paint, lit from the upper left. Two colours on one brush. Late strokes bend and are loaded thick. All the noise is one 64 px texture, three fetches.
+- **The weave** is his canvas, projected into the garden from where he stood (one matrix, `uCanvas`). Thin paint only catches the tops of the threads, so every edge breaks up into the weave, as on the canvas. From the vantage point it is a canvas; walk in and it stays on the things, no "shower door".
+- **Wet into wet** (`uSmudge`, 1.2 of 1.6): a stroke has no edge, it fades into what it was laid on: most where it lifts, less where it lands, least across, so a thin smear stays a smear. Still no blending and no sorting: the fade is alpha to coverage, spread over the samples of a pixel with a little grain. Strokes are laid a third larger to make up for what fades.
+- **No two strokes the same size.** Most are small, a few are three times that (a cubed random on the length, the width half following it). The leaves and the water all the way, the bridge hardly: carpentry keeps its width.
+- **The pond is narrow at this end.** The reeds at the edges of the canvas are not bushes in the water: the banks come in from both sides to the feet of the bridge and open out again toward where he stood (`bankX`). Reeds along the edge, each mass with its dark dragged onto the water, rough land behind up to the trees. Tussocks under the arch have round heads (tall in the middle, bent over at the rim) and stay under the deck.
+- **Under everything** a warm dark (umber, maroon, dark violet, deep green): on the canvas the greens are laid over brown, and it shows between them.
+- **Cost.** Measured in headed Chrome on an M2 Pro, GPU forced to finish each frame (the workbench pane is no use for this: hidden it throttles, and the machine is shared, so runs vary by a factor of two; these are the best of three). 685,000 strokes at 2880 × 1800: 25–30 ms a frame at first, 15 ms now.
+  - The garden is cut into 3 m regions, each its own instanced mesh (`strokes.ts`): three culls what is outside the view, 9.5 → 3.4 ms of vertex work looking away, and about 200,000 strokes fewer from the vantage point.
+  - Where the time goes, with every stroke made a plain opaque quad as the floor: 1.6 ms for an empty frame, 3 ms geometry, 2 ms the ground layer, 9 ms shading the paint layers. Wet into wet is that last one. A stroke fades over its whole length, so it covers three of a pixel's four samples at best, and alpha to coverage always leaves the same sample open: the pixel is not closed until something near opaque arrives, deep down, and everything on the way is shaded. That is also the look (the underpainting coming up through the paint), so it stays.
+  - What could go without touching the picture: regions near to far and, within one, strokes front to back as seen from the vantage point (25 → 20 ms); depth test `<` instead of `<=`, so of two strokes lying at one depth on the water only the first is shaded; the quad cut down to where the mark has paint, since the fade ends short of it (→ 17 ms); out of the fragment shader as soon as the outline says there is no paint (→ 15 ms). The ground layer is drawn last of all.
+  - Tried and left out, because they change the picture: closing each pixel at random in proportion to alpha (12 ms, but it is true "over" blending: crisper, the brown under the greens goes, edges get a dither); letting the heart of a stroke reach full cover (`body × 1.2`, 13.7 ms, slightly brighter and less hazy). Both are there to take if more is needed.
+  - Cost is now a fixed part plus pixels: 15 / 10 / 8 / 6 ms at 2 / 1.5 / 1.25 / 1 × a 1440 × 900 window. The resolution follows the machine (`adapt` in `main.ts`): it starts at 1.5 ×, climbs a step after a calm, up to 2 ×, and steps down when frames are dropped. Live it climbs to 2 × and stays (12 ms a frame).
+  - Known, and older than this: late (year 0.6) the smears of the rafts end in hard vertical cuts.
+- **The pond is laid out on the canvas, not on a plan.** He painted islands of pads that are round on the picture, in bands down it. So the rafts are a field in canvas coordinates (`raft(u, v)`), dropped onto the water along his line of sight (`onWater`). Pads, shadows, flowers and the brown of the near bank across the bottom are all placed that way; they hold as things in the pond when you walk in.
+
+**The lens** (`src/lens.ts`): one pass over the finished frame. This is the eye; the strokes are the painting. Kept apart so each can be tuned against its own evidence (Marmor's simulation for the lens, the canvases for the strokes).
+
+- **Three things a cataract does.** It scatters: light from every point is thrown wide, a veil that lifts the darks and drowns contrast before any edge is lost (glare is the early complaint). It blurs. It yellows, then browns, taking the short end of the spectrum first. Marmor simulated the last two.
+- **Built as** the frame mixed with a narrow blur of itself, then with a wide one, then a little colour taken out, then a multiply: a sharp core with wide skirts, not a camera out of focus. The two blurs are one dual Kawase chain (Bjørge 2015). Light is added up as light (values squared going in, rooted coming out).
+- **When.** Clear until 1906 (0.3 of the way from 1899 to 1922), then rising to the left eye of 1922, slowly at first (the cube of the way there). First the veil, then the edges, the brown all along.
+- **Not from numbers.** No source read gives Marmor's blur or filter values, so the amounts are set by eye against his description: blurred, dark, a murky yellow-brown. A literal 1/10 (letters of 50 arc minutes, strokes of 10) would be a blur of about 3 CSS pixels in this field of view; the wide blur here is several times that, and stands for the scatter, which acuity does not measure. The right eye (light and dark only) is not shown.
+- **Cost:** 2 to 3 ms at 2880 × 1800, nothing when the lens is clear (the frame then goes straight to the screen). `?lens=0.6` fixes it whatever the year: the garden of 1899 through a later eye, which is Marmor's picture.
+
+**The years.** Every stroke carries the year of its place (`yearOfPlace`, `pondYear`, `STATIONS` in `garden.ts`; the table in section 4). Two rules keep it honest. From the room it is 1899 everywhere, because that is the canvas on the wall, and the years come in over the first three metres. And no place is seen more than five years ahead of where you stand. Behind you it is still as it was. The year where you stand is written under the title. The sky is on none of the canvases: it is given one year (1906) wherever it hangs, a little warm and never red.
+
+**The way to the house** (`axis` in `garden.ts`): a blockout, on the plan of section 2. A gravel path from the foot of the bridge through a gap in the trees (outside the canvas: from where he stood the same strokes are laid as before; the few beyond 16 m, in its top corners, are 3 % smaller), two willows over it, a hedge and a gate, ballast and two rails, the road, a low wall with a railing and a gate, the allée with eight rose arches, borders, nasturtiums on the gravel, trees in the grass, the two yews, forty metres of pink house with green shutters under slate. What changed in the shaders for it:
+
+- **Strokes stop growing at 16 m from where he stood.** They are sized for his canvas; beyond the trees nothing is on it, and at three times the size the way home was slabs.
+- **The tubes not before 1912.** Until then the strokes only grow and loosen (he complains of his colours in 1914). Round the pond, which now ends at 1909, the bridge stays green. What is light and warm (gravel, render, sky) goes to yellow and flesh with white in it, not to red.
+- **Close to, a stroke is no longer than a third of the way to it.** Up against a canvas a picture comes apart into its marks. Without it everything within a few metres was one stroke filling the view. It does mean a stroke shrinks as you walk up to it.
+- **Gravel lies on the ground**, as the strokes of the water lie on the water.
+- **A stroke can be in the colours of its own canvas.** The late palette in the shader (`late`) was set against the MoMA bridge and turns everything to the same reds and oranges; the three canvases of the way home have three palettes. A stroke laid there has its year given negative, and its colour is left alone. What the year still does to it: size, direction, drift, whether it is laid.
+- **The ground of a mass lies inside it.** Round the pond everything is a thin surface, and a ground stroke lies under the paint on the same surface. A rose arch or the head of a tree is a volume: a ground stroke out among the leaves stands in front of them, and they are large. So it is put at the heart of the arch, inside the head, at the back of the border, and it no longer drifts with the year.
+- **The marks are finer** than the first blockout had them, and there are more: on the canvases a stroke is about a twelfth of the picture long and a tenth of that wide.
+- **Cost** (headless, 2880 × 1800, best of three: the pond is 16.5 ms): 10.6 to 18 ms along the way, 20.7 at the foot of the bridge looking into the willow and 20.8 looking back down the allée from near its top. The curves cost there: before them both were 16 to 17. 1.1 million strokes in all, 470,000 of them on the way. From more than 55 m only the ground layer of the pond is drawn.
+- **Found on the way:** the toned ground was cleared almost black when the frame went through the lens (a clear colour is taken for sRGB and written linear into a render target). Fixed.
+
+## 6. The portal
+
+Built (`main.ts`, `room.ts`).
+
+- **Where the canvas hangs.** The canvas is the picture plane of his view: 81.3 cm high, and his angle of view is 27.4°, so it stands 1.67 m from his eye, on the axis of his gaze. The room is built round that point in the garden's own coordinates. Stand there and the garden behind the canvas is 1 : 1.
+- **He looked down, a wall does not lean.** His gaze was pitched 10.5° down, so his picture plane leaned back by as much; a canvas on a wall is upright. The same view cut by an upright plane is not a rectangle (9 % wider at the bottom). So the plane the garden is projected through leans with him while the picture is flat, and stands up as it opens. The garden itself never tilts: the ground stays level under you.
+- **Three states, by distance to the canvas.**
+  - Beyond 4.3 m: the NGA photograph, lit by the room, a little gloss where the paint is thick. The garden is not drawn at all.
+  - 4.3 → 2.7 m: the photograph gives way to the garden, painted into a texture from his eye through his plane. Flat: walk sideways and nothing in it moves. The texture is no bigger than the canvas is on the screen.
+  - 2.7 → 1.3 m: the eye it is painted from slides from his to yours, the plane stands up, and the light on it goes from the room's to the garden's own. This is the opening.
+  - Inside 1.3 m: no texture. The garden is drawn straight to the screen in the rectangle the opening takes, then the room over it with a hole in the wall behind the frame. Through the canvas, the other way round: the room first, each fragment kept only if the eye sees it through the canvas, then the garden.
+- **One set of coordinates.** The room stands in the garden's, and the way to the house runs past it to the north, across the plane of the wall the canvas hangs on. So which side of the canvas you are on only counts within 8 m of the room (`byRoom` in `main.ts`); further off it is all garden, and past the plane of the wall the room is not drawn.
+- **No stencil.** The first version marked the opening in a stencil buffer. A stencil attachment on the canvas cost the strokes a quarter of their speed everywhere (17 → 21 ms), so it went.
+- **Crossing.** Close to the plane the opening is drawn a little way off and grown to cover the same of the view, so the near plane never cuts it. The frame is a doorway 73 cm wide; the only way back is the way you came.
+- **The room** is a gallery with a laylight, after no one museum. Walls the dark violet-grey the Musée d'Orsay repainted its Impressionist rooms in 2011, so that the pictures are the lightest things in the room. The floor is 20 cm under the garden's ground: the eye keeps his height through the frame, which makes it 1.7 m in the room, with the canvas hung at 1.4 m.
+- **Cost** (M2 Pro, 2880 × 1800, a fresh browser for every measurement: several pages in one inflate each other and crash it): the room alone 6 ms; at 3 m, with the garden in its texture, 12 ms; inside, the same as the garden alone, 15 ms. The room's light per pixel was 10 ms before it was put in a table.
+
+## 7. Open
+
+- Which other canvases hang in the room (the late Japanese Bridges would show where the walk ends).
+- The willow and the house against their canvases for form, as the allée has been: a willow that can be seen whole, the house from the rose garden.
+- The trellis on the bridge (1903–04): it should be there when you look back from later years.
+- What tells you the way on is round the north end of the bridge.
+- The ten years in four metres at the willows: as built it is a wall. Nothing he painted lies between.
+- Whether the walk ends in the dark of 1922 or goes one step past the surgery.
+- How the visitor moves: free walk, or a rail with look-around.
+- A scaled plan of the garden.
+
+## Sources
+
+- Hektoen International, Monet and his cataracts: https://hekint.org/2017/01/24/monet-and-his-cataracts/
+- Stanford Medicine Magazine, Picture imperfect (Marmor): https://sm.stanford.edu/archive/stanmed/2007summer/marmor.html
+- BJGP, The effect of cataracts and cataract surgery on Claude Monet: https://bjgp.org/content/65/634/254
+- ZEISS, The vision of Claude Monet: https://www.zeiss.com/vision-care/us/eye-health-and-care/understanding-vision/the-vision-of-monet.html
+- Fondation Claude Monet, the water lily pond: https://claudemonetgiverny.fr/en/decouvrir/water-lily-pond/
+- giverny.org, the gardens: https://www.giverny.org/gardens/fcm/visitgb.htm
+- Wikipedia, Fondation Monet in Giverny: https://en.wikipedia.org/wiki/Fondation_Monet_in_Giverny
+- France Today, How Monet's garden grew: https://francetoday.com/culture/art_and_design/how-monet-s-garden-grew/
+- The Met, Bridge over a Pond of Water Lilies: https://www.metmuseum.org/art/collection/search/437127
+- National Gallery of Art, The Japanese Footbridge: https://www.nga.gov/artworks/74796-japanese-footbridge
+- OpenStreetMap, Giverny (the plan; © OpenStreetMap contributors, ODbL): https://www.openstreetmap.org/#map=18/49.0750/1.5337
+- FAMSF, Monet: The Late Years, A Painter's Garden: https://insights.famsf.org/late-monet/
+- NGA, An Eye for Art, Claude Monet (trellis 1903): https://www.nga.gov/content/dam/ngaweb/Education/learning-resources/an-eye-for-art/AnEyeforArt-ClaudeMonet.pdf
+- NGV, Monet timeline (pergola 1904): https://www.ngv.vic.gov.au/monet-timeline/lightboxesweb/20-6.php
+- NGV, Monet timeline (the Nymphéas of 1909): https://ngv.vic.gov.au/monet-timeline/lightboxesweb/23-1.php
+- Art Institute of Chicago, Water Lilies, 1906 (cat. 44): https://publications.artic.edu/node/135621
+- Art Institute of Chicago, Water Lily Pond, 1900 (cat. 37): https://publications.artic.edu/node/135613
+- Fondation Claude Monet, the Clos Normand: https://claudemonetgiverny.fr/en/decouvrir/clos-normand/
+- Meier, Painterly Rendering for Animation, 1996: https://www.cs.princeton.edu/courses/archive/fall00/cs597b/papers/meier96.pdf
+- madblade/brush-renderer: https://github.com/madblade/brush-renderer

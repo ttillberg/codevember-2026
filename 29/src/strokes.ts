@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+import { VANTAGE, type Strokes } from './garden';
+import vertexShader from './stroke.vert.glsl?raw';
+import fragmentShader from './stroke.frag.glsl?raw';
+
+function noiseTexture() {
+  const n = 64;
+  const data = new Uint8Array(n * n * 4);
+  let a = 1899;
+  for (let i = 0; i < data.length; i++) {
+    a = (Math.imul(a, 1664525) + 1013904223) | 0;
+    data[i] = (a >>> 24) & 255;
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// The garden is cut into regions, each its own instanced mesh, so that:
+// - what is outside the view is never sent (three culls each region by its bounding sphere);
+// - regions are drawn near to far, and within one the strokes front to back as seen from where he stood:
+//   strokes are opaque, so what lies under them is rejected by depth before it is shaded;
+// - the ground layer, big strokes that are almost wholly painted over, is drawn last of all.
+const CELL = 3; // metres, round the pond
+const MID_CELL = 8; // on the way to the house, where the strokes are few and large
+const FAR_CELL = 60; // for the sky
+const FADE = 55; // metres: how far off the small strokes round the pond are still drawn
+const GROUND_LAYER = 0;
+
+/** The strokes of the garden: instanced quads, opaque, depth-tested, one mesh per region. */
+export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
+  // his view, as a camera: it lays the weave of his canvas into the garden
+  const easel = new THREE.PerspectiveCamera(VANTAGE.fov, VANTAGE.aspect, 0.1, 200);
+  easel.rotation.order = 'YXZ';
+  easel.position.copy(vantage);
+  easel.rotation.set(THREE.MathUtils.degToRad(VANTAGE.pitch), 0, 0);
+  easel.updateMatrixWorld();
+  const canvasMatrix = new THREE.Matrix4().multiplyMatrices(easel.projectionMatrix, easel.matrixWorldInverse);
+
+  const material = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader,
+    fragmentShader,
+    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 1.2 }, uNear: { value: 0.3 } },
+    depthFunc: THREE.LessDepth, // of two strokes at one depth (the water is flat) the first drawn stays, the other is not shaded
+    side: THREE.DoubleSide,
+    alphaToCoverage: true, // the soft edge of a stroke, without blending and without sorting
+  });
+
+  // which region each stroke is in
+  const n = s.count;
+  const region = new Int32Array(n);
+  const ids = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    const x = s.pos[i * 3], y = s.pos[i * 3 + 1], z = s.pos[i * 3 + 2];
+    const c = y > 16 ? FAR_CELL : Math.hypot(x, z - 4) < 22 ? CELL : MID_CELL;
+    const ground = s.params[i * 4 + 1] === GROUND_LAYER ? 'g' : 'p';
+    const bent = s.bend[i * 3] || s.bend[i * 3 + 1] || s.bend[i * 3 + 2] ? 'b' : '';
+    const key = `${ground}${bent}${c}:${Math.floor(x / c)},${Math.floor(y / c)},${Math.floor(z / c)}`;
+    let id = ids.get(key);
+    if (id === undefined) ids.set(key, (id = ids.size));
+    region[i] = id;
+  }
+  // by region, and within one front to back as he saw it: the depth the vertex shader gives a stroke
+  // from the vantage point, with the step toward the eye that each layer gets (0.0004 in clip space)
+  const depth = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = Math.max(0.05, Math.hypot(s.pos[i * 3] - vantage.x, s.pos[i * 3 + 1] - vantage.y, s.pos[i * 3 + 2] - vantage.z));
+    depth[i] = -0.1 / d - 0.0004 * s.params[i * 4 + 1];
+  }
+  const order = Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => region[a] - region[b] || depth[a] - depth[b]);
+  const sorted = (src: Float32Array, k: number) => {
+    const out = new Float32Array(n * k);
+    for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) out[i * k + j] = src[order[i] * k + j];
+    return out;
+  };
+  const data = { iPos: sorted(s.pos, 3), iTan: sorted(s.tan, 3), iCol: sorted(s.col, 3), iCol2: sorted(s.col2, 3), iSize: sorted(s.size, 3), iParams: sorted(s.params, 4), iBend: sorted(s.bend, 3) };
+  const width: Record<keyof typeof data, number> = { iPos: 3, iTan: 3, iCol: 3, iCol2: 3, iSize: 3, iParams: 4, iBend: 3 };
+
+  const quad = new THREE.PlaneGeometry(2, 2);
+  // a bent stroke is a strip of twelve segments along its length, so that it can follow its curve
+  const strip = new THREE.PlaneGeometry(2, 2, 12, 1);
+  const small: { mesh: THREE.Mesh; at: THREE.Vector3 }[] = [];
+  const group = new THREE.Group();
+  for (let start = 0; start < n; ) {
+    const id = region[order[start]];
+    let end = start;
+    while (end < n && region[order[end]] === id) end++;
+    const geo = new THREE.InstancedBufferGeometry();
+    const k0 = order[start];
+    const shape = s.bend[k0 * 3] || s.bend[k0 * 3 + 1] || s.bend[k0 * 3 + 2] ? strip : quad;
+    geo.index = shape.index;
+    geo.setAttribute('position', shape.getAttribute('position'));
+    for (const name of Object.keys(data) as (keyof typeof data)[]) {
+      const k = width[name];
+      geo.setAttribute(name, new THREE.InstancedBufferAttribute(data[name].subarray(start * k, end * k), k));
+    }
+    geo.instanceCount = end - start;
+    // its bounds, with room for the strokes themselves and for how far they stray late
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    for (let i = start; i < end; i++) box.expandByPoint(p.fromArray(data.iPos, i * 3));
+    geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    p.fromArray(data.iPos, start * 3);
+    geo.boundingSphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 ? 1 : 3;
+    const mesh = new THREE.Mesh(geo, material);
+    const ground = data.iParams[start * 4 + 1] === GROUND_LAYER;
+    mesh.renderOrder = ground ? 1 : 0; // the ground last
+    // round the pond the strokes are small and many: from up by the house they are a few pixels of the
+    // view, behind two walls and a row of trees. Past this distance only their ground is drawn.
+    if (!ground && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22) small.push({ mesh, at: geo.boundingSphere.center });
+    group.add(mesh);
+    start = end;
+  }
+  /** Leave out what is too far off to be made out. Call once a frame, before drawing. */
+  const cull = (eye: THREE.Vector3) => {
+    for (const s of small) s.mesh.visible = s.at.distanceToSquared(eye) < FADE * FADE;
+  };
+  return { group, material, uniforms: material.uniforms, regions: group.children.length, cull };
+}

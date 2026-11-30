@@ -132,6 +132,17 @@
       ],
       "port": 5120,
       "url": "http://localhost:5120"
+    },
+    {
+      "name": "29",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "29",
+        "dev"
+      ],
+      "port": 5129,
+      "url": "http://localhost:5129"
     }
   ]
 }
