@@ -652,9 +652,10 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
               const dy = wy - state.pointerY;
               const d2 = dx * dx + dy * dy;
               if (d2 < 0.24) {
-                const wPtr = Math.exp(-d2 / 0.048) * state.pointerHeat;
-                meltSource += wPtr * 0.82 * meltSpeedMul;
-                wetMem[idx] = Math.min(1.0, wetMem[idx] + wPtr * 1.8 * subDt);
+                const wPtr = Math.exp(-d2 / 0.056) * state.pointerHeat;
+                // Smooth continuous meltwater feed (thick visible syrup tongues without CFL saturation!)
+                meltSource += wPtr * 0.56 * meltSpeedMul;
+                wetMem[idx] = Math.min(1.0, wetMem[idx] + wPtr * 1.6 * subDt);
               }
             }
           }
@@ -678,8 +679,9 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     // 2. Nonlinear viscous gravity lubrication flow (Huppert roll-wave shock fronts: q ∝ max(0, h - h_pin)^2.3!)
     //    + surface-tension lateral cohesion & micro-roughness fingering!
     const hPinBase = 0.21;
-    const gravCoeff = 3.35 * (0.85 + state.melt * 0.80);
-    const latDiffCoeff = 0.32;
+    const gravCoeff = 3.25 * (0.85 + state.melt * 0.78);
+    const latDiffCoeff = 0.30;
+    const vertDiffCoeff = 0.04;
     const steerCoeff = 0.68;
 
     for (let iv = 0; iv < FILM_V; iv++) {
@@ -688,6 +690,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
       const gravSlope = 0.45 + 0.55 * smoothstep(1.0, 0.76, v);
       const row = iv * FILM_U;
       const rowD = (iv - 1) * FILM_U;
+      const rowU = (iv < FILM_V - 1 ? iv + 1 : iv) * FILM_U;
 
       for (let iu = 0; iu < FILM_U; iu++) {
         const idx = row + iu;
@@ -702,11 +705,13 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         const hPin = hPinBase * (0.72 + 0.52 * rough[idx]) * (1.0 - wMem * 0.45);
         const excess = hC - hPin;
 
-        // A) Nonlinear downhill viscous lobe flux (creates distinct bulging sticky glaze fronts & viscous tongues!)
+        // A) CFL-safe nonlinear downhill viscous roll-wave flux: steep cohesive dropping glaze lips
+        //    with qDown <= min(0.24*hC, 0.34*excess) so fronts stay sharp & distinct with zero 2-row flicker!
         if (excess > 0) {
-          const mobility = Math.pow(excess, 2.30) * (0.52 + 0.98 * (1.0 - rough[idx])) * (1.0 + wMem * 0.90);
+          const mobility = Math.pow(Math.min(excess, 1.20), 2.15) * (0.54 + 0.96 * (1.0 - rough[idx])) * (1.0 + wMem * 0.88);
           let qDown = gravCoeff * gravSlope * mobility * subDt;
-          qDown = Math.min(qDown, hC * 0.44);
+          const cflCap = Math.min(hC * 0.24, excess * 0.34);
+          if (qDown > cflCap) qDown = cflCap;
 
           hNext[idx] -= qDown;
 
@@ -733,12 +738,14 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
           }
         }
 
-        // B) Smooth lateral capillary leveling / spreading so lobes stay cohesive, thick, and liquid-smooth!
+        // B) Smooth 2D capillary leveling (lateral + vertical) so syrup waves flow silky-smooth with zero sawtooth!
         const lapU = h[row + iuL] + h[row + iuR] - 2.0 * hC;
+        const hDown = iv > 0 ? h[rowD + iu] : hC;
+        const lapV = h[rowU + iu] + hDown - 2.0 * hC;
         // Only spread where wet enough (keeps dry/frost edges crisp like `frame_0065 -> 0069`!)
         const spreadFactor = smoothstep(0.06, 0.32, hC);
-        const dLat = clamp(latDiffCoeff * spreadFactor * lapU * subDt, -hC * 0.18, 0.18);
-        hNext[idx] += dLat;
+        const dCap = clamp((latDiffCoeff * lapU + vertDiffCoeff * lapV) * spreadFactor * subDt, -hC * 0.12, 0.12);
+        hNext[idx] += dCap;
       }
     }
 

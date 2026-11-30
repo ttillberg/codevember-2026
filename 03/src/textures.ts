@@ -7,8 +7,8 @@ const IS_COMPACT_TEX =
   typeof window !== 'undefined' &&
   (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 820);
 
-export const CARVE_TEX_W = IS_COMPACT_TEX ? 384 : 512;
-export const CARVE_TEX_H = IS_COMPACT_TEX ? 384 : 512;
+export const CARVE_TEX_W = IS_COMPACT_TEX ? 768 : 1024;
+export const CARVE_TEX_H = IS_COMPACT_TEX ? 144 : 192;
 
 let cachedNorasLogoImg: HTMLImageElement | null = null;
 const norasLogoWaiters: Array<(img: HTMLImageElement) => void> = [];
@@ -445,20 +445,18 @@ export function createWoodTextures(seed = 311): WoodTextures {
     softCanvas.height = ch;
     const bCtx = softCanvas.getContext('2d')!;
 
-    const sc = cw / 512;
-    const pad = Math.round(16 * sc);
-    const drawSize = cw - pad * 2;
+    const sc = cw / 1024;
 
     const paintLogo = (ctx: CanvasRenderingContext2D, blurPx: number) => {
       ctx.clearRect(0, 0, cw, ch);
       ctx.save();
       ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
-      ctx.drawImage(logoImg, pad, pad, drawSize, drawSize);
+      ctx.drawImage(logoImg, 0, 0, cw, ch);
       ctx.restore();
     };
 
-    paintLogo(sCtx, 1.15 * sc);
-    paintLogo(bCtx, 3.6 * sc);
+    paintLogo(sCtx, 1.1 * sc);
+    paintLogo(bCtx, 3.4 * sc);
 
     const sData = sCtx.getImageData(0, 0, cw, ch).data;
     const bData = bCtx.getImageData(0, 0, cw, ch).data;

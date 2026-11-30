@@ -760,6 +760,7 @@ let stationaryFrostAccum = 0;
 let pendingPointerMove = false;
 let pendingPointerX = 0;
 let pendingPointerY = 0;
+let lastPointerType = 'mouse';
 
 const CUSTOMIZE_PREVIEW_MELT = 0.105;
 
@@ -1009,6 +1010,8 @@ function updatePointerWorld(clientX: number, clientY: number) {
   if (activeGrabPointerId !== null && fruitAssembly) {
     fruitAssembly.moveGrab(raycaster, meltState);
     pointerActive = false;
+    tiltTargetX = 0;
+    tiltTargetY = 0;
     syncPointerCursor();
     return;
   }
@@ -1093,13 +1096,24 @@ function updatePointerWorld(clientX: number, clientY: number) {
     meltState.pointerY = iceHits[0].point.y;
     meltState.pointerZ = iceHits[0].point.z;
     pointerActive = true;
+    tiltTargetX = 0;
+    tiltTargetY = 0;
   } else if (inSafeZone) {
     meltState.pointerX = hitPoint.x;
     meltState.pointerY = hitPoint.y;
     meltState.pointerZ = _camPlaneNorm.z * POPSICLE.halfDepth;
     pointerActive = true;
+    tiltTargetX = 0;
+    tiltTargetY = 0;
   } else {
     pointerActive = false;
+    // Only tilt the view gently when moving a mouse/pen pointer OUTSIDE the ice cream (never while hovering or melting!)
+    if (lastPointerType !== 'touch' && !pointerPressed) {
+      updatePointerTiltTarget(clientX, clientY);
+    } else {
+      tiltTargetX = 0;
+      tiltTargetY = 0;
+    }
   }
 }
 
@@ -1148,9 +1162,7 @@ function updatePointerTiltTarget(clientX: number, clientY: number) {
 
 // Coalesce high-frequency pointermove events (240–1000Hz mice) to once per animation frame!
 canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerType !== 'touch') {
-    updatePointerTiltTarget(e.clientX, e.clientY);
-  }
+  lastPointerType = e.pointerType;
   if (activeGrabPointerId !== null && e.pointerId !== activeGrabPointerId) return;
   if (meltDragPointerId !== null && e.pointerId !== meltDragPointerId) return;
   pendingPointerX = e.clientX;
@@ -1158,10 +1170,11 @@ canvas.addEventListener('pointermove', (e) => {
   pendingPointerMove = true;
 });
 
-// Pure melt & loose-berry grab interaction (no drag-to-rotate; pointer subtly tilts the view instead!)
+// Pure melt & loose-berry grab interaction (no drag-to-rotate; pointer subtly tilts only when outside the ice cream!)
 canvas.addEventListener(
   'pointerdown',
   (e) => {
+    lastPointerType = e.pointerType;
     if (e.pointerType === 'touch') {
       activeTouchIds.add(e.pointerId);
       if (activeGrabPointerId !== null) return;
@@ -1204,7 +1217,8 @@ canvas.addEventListener(
 
     if (e.button === 0) {
       if (activeGrabPointerId !== null) return;
-      updatePointerTiltTarget(e.clientX, e.clientY);
+      tiltTargetX = 0;
+      tiltTargetY = 0;
       updatePointerRay(e.clientX, e.clientY);
       if (fruitAssembly && meltDragPointerId === null && !pointerPressed) {
         const iceHitDist =
@@ -2548,7 +2562,7 @@ function tick(now: number) {
       advanceAmbientMelt(dtMelt, pointerGlobalBoost);
 
       if (warmingActive) {
-        // Throttled (~10Hz) permanent frost-thaw & surface wetting right under the cursor (zero bounce-back on release!)
+        // Throttled (~10Hz) permanent frost-thaw right under the cursor (liquidFilm.update handles smooth continuous wetting!)
         stationaryFrostAccum += dtMelt;
         if (stationaryFrostAccum >= 0.09 && pointerHitU !== null && pointerHitV !== null) {
           stationaryFrostAccum = 0;
@@ -2567,10 +2581,6 @@ function tick(now: number) {
               const s = samples[i];
               waterDrops.spawnFrostMeltDrops(s.u, s.v, s.melted, liquidFilm);
             }
-          }
-          // Permanently wet the liquid-film memory once melting has started (or locally where frost is already wiped!)
-          if (meltState.melt >= FROST_CLEAR_MELT) {
-            liquidFilm.deposit(pointerHitU, pointerHitV, pointerPressed ? 0.14 : 0.06, pointerPressed ? 3 : 2);
           }
         }
         // Deposit progressive localized ice-carving warmth once frost has cleared and melting starts!

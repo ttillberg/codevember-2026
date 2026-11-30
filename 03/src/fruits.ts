@@ -2388,7 +2388,7 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
     clearcoatRoughness: 0.12,
     envMapIntensity: 0.62,
   });
-  stickMat.customProgramCacheKey = () => 'wood-stick-v5';
+  stickMat.customProgramCacheKey = () => 'wood-stick-v6';
   const carveStepX = (2.0 / CARVE_TEX_W).toFixed(7);
   const carveStepY = (2.0 / CARVE_TEX_H).toFixed(7);
   stickMat.onBeforeCompile = (shader) => {
@@ -2483,21 +2483,21 @@ export function createFruitAssembly(seed: number, recipe: PopsicleRecipe = DEFAU
           vec3 targetStain = mix(dampStainedWood, deepStickyTip, wasSubmerged * (0.28 + 0.22 * revealedUpper));
           diffuseColor.rgb = mix(diffuseColor.rgb, targetStain, soakFront * (0.58 + 0.38 * fullSoak));
 
-          // Hidden carved Nora's Paletas heart emblem upright on the front upper birch shaft (revealed as it melts!)
+          // Hidden carved NORAS ♥ PALETAS pill emblem concentrically at the top of the front birch shaft!
           // Single 5-tap pass shared directly with lights_fragment_end (halves uCarveMap texture bandwidth!)
           float frontFace = smoothstep(0.45, 0.78, vStickWorldNormal.z);
           sSharedFrontFace = frontFace;
-          vec2 carveUv = vec2((vStickWorldPos.x + 0.088) / 0.176, (vStickWorldPos.y + 0.01) / 0.176);
+          vec2 carveUv = vec2((vStickWorldPos.y + 0.3331) / 0.8448, (-vStickWorldPos.x + 0.0792) / 0.1584);
           if (frontFace > 0.01 && carveUv.x > 0.005 && carveUv.x < 0.995 && carveUv.y > 0.005 && carveUv.y < 0.995) {
             vec2 cTex = texture2D(uCarveMap, carveUv).rg;
             float depth = cTex.r * frontFace;
             float halo = cTex.g * frontFace;
             if (halo > 0.01 || depth > 0.01) {
               vec2 cStep = vec2(${carveStepX}, ${carveStepY});
-              float cUp = texture2D(uCarveMap, carveUv + vec2(0.0, cStep.y)).r;
-              float cDn = texture2D(uCarveMap, carveUv - vec2(0.0, cStep.y)).r;
-              float cLt = texture2D(uCarveMap, carveUv - vec2(cStep.x, 0.0)).r;
-              float cRt = texture2D(uCarveMap, carveUv + vec2(cStep.x, 0.0)).r;
+              float cUp = texture2D(uCarveMap, carveUv + vec2(cStep.x, 0.0)).r;
+              float cDn = texture2D(uCarveMap, carveUv - vec2(cStep.x, 0.0)).r;
+              float cLt = texture2D(uCarveMap, carveUv + vec2(0.0, cStep.y)).r;
+              float cRt = texture2D(uCarveMap, carveUv - vec2(0.0, cStep.y)).r;
               // Screen-space light comes from upper-left (-X, +Y): upper-left groove wall sits in shadow, lower-right catches warm rim!
               float bevelShade = ((cDn - cUp) * 0.72 + (cLt - cRt) * 0.68) * frontFace;
               sSharedCarveGx = cLt - cRt;

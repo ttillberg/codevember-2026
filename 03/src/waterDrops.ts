@@ -5036,7 +5036,7 @@ export function createWaterDropSystem(
 
         const breath = 0.90 + 0.10 * Math.sin(state.time * bp.freq + bp.phase);
         let effScale = bp.baseScale * (0.45 + 0.55 * activeIceScale) * bloom * breath;
-        if (effScale < 0.08) continue;
+        if (effScale < 0.02) continue;
 
         const pearlBulbR = 0.028 * effScale;
         const collarHalfW = pearlBulbR * 1.48;
@@ -5044,7 +5044,7 @@ export function createWaterDropSystem(
         const maxSafeX = scan.flatEdgeAbsX - collarHalfW * 1.12 - 0.012;
         const availSpan = maxSafeX - minSafeX;
         const spanFade = smoothstep(bp.minSpan - 0.015, bp.minSpan + 0.045, availSpan);
-        if (availSpan <= 0.002 || spanFade <= 0.02) continue;
+        if (availSpan <= 0.002 || spanFade <= 0.01) continue;
         effScale *= spanFade;
 
         const absX = minSafeX + bp.slotFrac * availSpan;
@@ -5072,7 +5072,9 @@ export function createWaterDropSystem(
           }
         }
         effScale *= mergeFade;
-        if (effScale < 0.08) continue;
+        // Smooth taper to zero instead of a hard 0.08 cutoff so tiny pearls never blink on/off!
+        effScale *= smoothstep(0.03, 0.14, effScale);
+        if (effScale < 0.015) continue;
 
         const sx = effScale;
         const sy = effScale * bp.elong;
