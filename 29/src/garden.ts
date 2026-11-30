@@ -36,7 +36,7 @@ export interface Strokes {
 
 export const GROUND = 0, COLOUR = 1, DETAIL = 2, LIGHT = 3;
 /** The things the garden is made of, whose strokes are worked into each other; every mass (a tree, a bush, a yew) is one of its own, from 100 on. */
-const GROUP = { trees: 1, banks: 2, water: 3, bridge: 4, willow: 5, way: 6, arches: 7, beds: 10, house: 13, sky: 14, flowers: 15, path: 16 };
+const GROUP = { trees: 1, banks: 2, water: 3, bridge: 4, willow: 5, way: 6, arches: 7, beds: 10, house: 13, sky: 14, flowers: 15, path: 16, pads: 17 };
 let nextMass = 100;
 /**
  * `flat` for a stroke lying on the water that was drawn out toward his eye, as far as the water is
@@ -92,7 +92,7 @@ const ss = (x: number, a: number, b: number) => {
 const TURN = (21.2 * Math.PI) / 180;
 const DX = Math.cos(TURN), DZ = Math.sin(TURN);
 /** The pillar of roses on the canvas of the house, at the top of the way (t, l): placed from where he stood. */
-const PILLAR = [83.1, 0.64];
+const PILLAR = [83.1, 1.4]; // (to the side of the way, so that walking up it you pass it)
 export const AXIS = { x: 4.2, z: 0, fence: 7.6, rails: [9.8, 11.2], road: [13.2, 17.0], wall: 17.3, allee: [20.3, 76.9], house: 89, front: [-14.3, 25.8] };
 /** metres along the axis from the north foot of the bridge, and to the east of it */
 const along = (x: number, z: number) => (x - AXIS.x) * DX + (z - AXIS.z) * DZ;
@@ -465,6 +465,23 @@ function onWater(u: number, v: number): V3 | null {
   return p[2] < WATER.z1 && (p[0] < bankX(-1, p[2]) - 0.1 || p[0] > bankX(1, p[2]) + 0.1) ? null : p;
 }
 
+// The canvas itself (its photograph, main.ts hands it over before the garden is painted): the water and
+// the pads take their colour from it where they lie on it, and out past its edges from the nearest of it.
+let canvas1899: { w: number; h: number; px: Uint8ClampedArray } | null = null;
+export function useCanvas1899(image: { w: number; h: number; px: Uint8ClampedArray }) {
+  canvas1899 = image;
+}
+/** The colour of the 1899 canvas at (u right, v down, 0…1), and how far to trust it (less off the canvas). */
+function painted(u: number, v: number): [RGB, number] | null {
+  if (!canvas1899) return null;
+  const { w, h, px } = canvas1899;
+  const off = Math.max(0, -u, u - 1, -v, v - 1);
+  const x = Math.min(w - 1, Math.max(0, Math.round(Math.min(0.985, Math.max(0.015, u)) * (w - 1))));
+  const y = Math.min(h - 1, Math.max(0, Math.round(Math.min(0.975, Math.max(0.02, v)) * (h - 1))));
+  const o = (y * w + x) * 4;
+  return [[px[o] / 255, px[o + 1] / 255, px[o + 2] / 255], 0.75 * Math.max(0.35, 1 - off * 1.5)];
+}
+
 /** The rafts lie in bands down the canvas, with open water between: read off it. */
 const RAFT_BANDS: [number, number][] = [[0.43, 0.022], [0.525, 0.03], [0.665, 0.045], [0.80, 0.05], [0.975, 0.05]]; // v, half height
 /** How much raft there is at a point of the canvas, about 0…1: islands, wider than they are tall, thickest in the bands. */
@@ -502,6 +519,8 @@ function water(b: Brush) {
       continue;
     }
     let c = column < 0.42 ? mix(P.waterDark, P.waterMid, column / 0.42) : mix(P.waterMid, P.waterLight, Math.min(1, (column - 0.42) / 0.45));
+    const seen = painted(u, v); // (the canvas there: most of it, with the column's own light and dark kept)
+    if (seen) c = mix(c, mix(seen[0], c, Math.min(0.3, Math.max(0, 0.12 + (column - 0.5) * 0.3))), seen[1] * 0.85);
     // under the far bank the water is the dark of the bank; in the middle of the pond it holds the light
     c = mix(c, P.deepGreen, 0.55 * Math.exp(-(((v - 0.4) / 0.05) ** 2)));
     c = mix(c, P.waterYellow, 0.22 * Math.exp(-(((v - 0.62) / 0.12) ** 2)));
@@ -533,6 +552,7 @@ function water(b: Brush) {
     p[1] = lift;
     b.dab(p, [1, 0, (r() - 0.5) * 0.08], c, c2, len, thick * f, layer, SEEN_FROM_HIM, 0.006);
   };
+  b.group = GROUP.pads; // (worked into each other, not into the water: a pad keeps its edge)
   for (let i = 0; i < area * 34000; i++) {
     const u = U0 + r() * (U1 - U0), v = V0 + r() * (V1 - V0);
     const m = raft(u, v);
@@ -540,13 +560,16 @@ function water(b: Brush) {
     if (m < -0.16 || r() > (m < 0 ? 0.035 + (m + 0.16) * 0.5 : 0.22 + m * 3)) continue;
     const big = 0.6 + (v - 0.4) * 1.5; // pads are bigger toward the eye, as he painted them
     const tone = fbm(u * 3 + 20, v * 5 + 3) + (r() - 0.5) * 0.35 + (v - 0.62) * 0.5; // an island is of one colour, more or less; the far ones lilac
-    const base = pick(tone, [P.padLilac, 0.34], [P.mint, 0.48], [P.padPale, 0.6], [P.padTeal, 0.72], [P.padGreen, 1]);
+    let base = pick(tone, [P.padLilac, 0.34], [P.mint, 0.48], [P.padPale, 0.6], [P.padTeal, 0.72], [P.padGreen, 1]);
+    // the pad's own colour where it lies on the canvas: mint, lilac, pink, pale blue-green, not a grey-white
+    const seen = painted(u, v);
+    if (seen) base = mix(base, seen[0], seen[1]);
     const len = (0.09 + r() * 0.1) * big;
     if (r() < 0.6) smear(u + (r() - 0.5) * 0.004, v + 0.0055 * big, r() < 0.65 ? P.violet : P.darkViolet, P.waterDark, len * 0.9, 0.016 * big, COLOUR, 0.006);
     const smears = 2 + (r() < 0.4 ? 1 : 0);
     for (let k = 0; k < smears; k++) {
-      const c = mix(base, r() < 0.3 ? P.padWhite : P.padGreen, r() * 0.55);
-      smear(u + (r() - 0.5) * 0.006 * big, v - (k / smears - 0.35) * 0.007 * big, k === smears - 1 ? mix(c, P.padWhite, 0.5) : c, r() < 0.5 ? P.padLilac : P.mint, len * (0.7 + r() * 0.5), 0.02 * big, DETAIL);
+      const c = mix(base, r() < 0.3 ? P.padWhite : P.padGreen, r() * (seen ? 0.25 : 0.55));
+      smear(u + (r() - 0.5) * 0.006 * big, v - (k / smears - 0.35) * 0.007 * big, k === smears - 1 ? mix(c, P.padWhite, seen ? 0.2 : 0.5) : c, r() < 0.5 ? mix(base, P.padLilac, 0.5) : mix(base, P.mint, 0.5), len * (0.7 + r() * 0.5), 0.02 * big, DETAIL);
     }
   }
 

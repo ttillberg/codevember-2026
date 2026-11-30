@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { AXIS_YAW, groundAt, onAxis, paintGarden, placeOf, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, groundAt, onAxis, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
 import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM, studioWall } from './room';
@@ -25,6 +26,19 @@ const camera = new THREE.PerspectiveCamera(VANTAGE.fov, 1, 0.05, 200);
 camera.rotation.order = 'YXZ';
 
 const vantage = new THREE.Vector3(...VANTAGE.eye);
+// the 1899 canvas's photograph, read before the garden is painted: the water and the pads take their colour from it
+async function pixelsOf(url: string) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(img, 0, 0);
+  return { w: c.width, h: c.height, px: ctx.getImageData(0, 0, c.width, c.height).data };
+}
+useCanvas1899(await pixelsOf(footbridgeThumb));
 const garden = paintGarden();
 const strokes = strokeMeshes(garden, vantage);
 const gardenScene = new THREE.Scene();
@@ -551,7 +565,7 @@ if (import.meta.env.DEV) {
       keys,
       /** the eye's walk this frame */
       get stride() { return stride; },
-      get gait() { return { walking: gait.walking, pausing: gait.pausing }; },
+      get gait() { return { walking: gait.walking }; },
       toVantage,
       setRef,
       room: room.uniforms,

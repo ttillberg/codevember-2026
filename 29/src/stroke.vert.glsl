@@ -124,7 +124,9 @@ void main() {
   // (up to 16 m: beyond that nothing is on his canvas, and the way to the house is not sized by it)
   float canvas = clamp(distance(p, uVantage) / 10.0, 0.25, 1.6);
   vec2 grow = mix(vec2(1.0), vec2(2.7, 2.3), smoothstep(0.0, 1.0, t));
-  vec2 size = iSize.xy * canvas * (0.75 + 0.5 * h2) * grow * (1.0 + (layer > 0.5 ? 0.32 : 0.0) * uSmudge) * uSize;
+  // (how wet is set by eye at the house; early it is less than half that: the pond's marks keep their edges)
+  float wetness = uSmudge * mix(0.4, 1.0, t);
+  vec2 size = iSize.xy * canvas * (0.75 + 0.5 * h2) * grow * (1.0 + (layer > 0.5 ? 0.32 : 0.0) * wetness) * uSize;
   if (tip > 0.5) size = vec2(1.0, 0.85) * 0.5 * (size.x + size.y); // a dab is about as long as it is wide
   // Close to, a stroke is no longer than a third of the way to it: up against a canvas the picture comes
   // apart into its marks, with the ground between them. (Not what lies flat, not the ground itself.)
@@ -140,7 +142,7 @@ void main() {
   // the mark fades out short of its quad (see the fragment shader: wet, softEnd, softSide): do not send
   // the part of it where there is no paint. Late the stroke bends, and needs its whole width.
   // (a ground stroke does not fade, and a blob is cut to its circle in the fragment shader)
-  float wet = layer > 0.5 && layer < 2.5 ? uSmudge * (1.0 - 0.75 * t) : 0.0;
+  float wet = layer > 0.5 && layer < 2.5 ? wetness * (1.0 - 0.75 * t) : 0.0;
   vec2 lo = -vec2(1.0 - 0.125 * wet, t > 0.0 ? 1.0 : 0.98 - 0.075 * wet);
   vec2 hi = vec2(1.0 - 0.2 * wet, -lo.y);
   vec2 uv = mix(lo, hi, position.xy * 0.5 + 0.5);
@@ -191,8 +193,8 @@ void main() {
   if (h3 > keep) clip = vec4(2.0, 2.0, 2.0, 1.0);    // never laid
 
   // no two loads of the brush are the same: a little lighter or darker, a little off in hue
-  float value = 1.0 + (h4 - 0.5) * 0.16 / (1.0 + 0.5 * uSmudge);
-  vec3 hue = (vec3(h1, h2, h3) - 0.5) * 0.07 / (1.0 + uSmudge);     // worked together, the loads even out
+  float value = 1.0 + (h4 - 0.5) * 0.16 / (1.0 + 0.5 * wetness);
+  vec3 hue = (vec3(h1, h2, h3) - 0.5) * 0.07 / (1.0 + wetness);     // worked together, the loads even out
   // (a stroke with its year given negative is already in the colours of its own late canvas)
   vCol = iSize.z < 0.0 ? iCol * value + hue : late(iCol * value + hue, t, seed);
   vCol2 = iSize.z < 0.0 ? iCol2 * value - hue : late(iCol2 * value - hue, t, seed + 0.37);

@@ -71,7 +71,8 @@ void main() {
   // where it lifts. Nothing is blended (oil covers, and nothing is sorted): the fade is spread over
   // the samples of each pixel, and a little grain hides the steps.
   // late he no longer works the paint together: it is laid on thick and left
-  float wet = uSmudge * (1.0 - ground) * (1.0 - 0.7 * impasto) * (1.0 - 0.75 * vYear);
+  // (how wet is set by eye at the house; early it is less than half that, the pond's marks keep their edges)
+  float wet = uSmudge * mix(0.4, 1.0, vYear) * (1.0 - ground) * (1.0 - 0.7 * impasto) * (1.0 - 0.75 * vYear);
   // it fades most where the brush lifts, less where it lands, least across: a thin smear stays a smear
   float softEnd = max(fwidth(dEnd) + 1e-4, wet * (along > 0.0 ? 0.8 : 0.5));
   float softSide = max(fwidth(dSide) + 1e-4, wet * 0.3);
