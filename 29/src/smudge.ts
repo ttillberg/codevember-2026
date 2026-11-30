@@ -23,6 +23,7 @@ uniform float uAmount;
 uniform float uFill;        // the ground between strokes filled from the paint round it (0 or 1)
 uniform float uTol;         // how far off a neighbour may be and still count, as a part of the distance
 uniform float uBump;        // how much the relief of the paint catches the light, after it is worked together
+uniform float uLumps;       // how much the lumps on top of it all catch it (stroke.frag.glsl), late: apart from the bump
 in vec2 vUv;
 out vec4 outColor;
 // eight taps in a disc, turned a different way at every pixel
@@ -67,11 +68,15 @@ void main() {
   vec2 t = uTexel;
   vec4 gx0 = texture(uGroup, vUv - vec2(t.x, 0.0)), gx1 = texture(uGroup, vUv + vec2(t.x, 0.0));
   vec4 gy0 = texture(uGroup, vUv - vec2(0.0, t.y)), gy1 = texture(uGroup, vUv + vec2(0.0, t.y));
-  float h = g0.z;
-  float hx0 = abs(gx0.x - g0.x) < 0.5 ? gx0.z : h, hx1 = abs(gx1.x - g0.x) < 0.5 ? gx1.z : h;
-  float hy0 = abs(gy0.x - g0.x) < 0.5 ? gy0.z : h, hy1 = abs(gy1.x - g0.x) < 0.5 ? gy1.z : h;
-  vec2 slope = vec2(hx1 - hx0, hy1 - hy0) * 0.5;
-  float lit = clamp(dot(slope, vec2(-0.55, 0.83)) * uBump, -0.35, 0.35);
+  // the relief of each thing's marks (neighbours of another thing taken as level), with its own strength
+  float hx0 = abs(gx0.x - g0.x) < 0.5 ? gx0.z : g0.z, hx1 = abs(gx1.x - g0.x) < 0.5 ? gx1.z : g0.z;
+  float hy0 = abs(gy0.x - g0.x) < 0.5 ? gy0.z : g0.z, hy1 = abs(gy1.x - g0.x) < 0.5 ? gy1.z : g0.z;
+  vec2 marks = vec2(hx1 - hx0, hy1 - hy0) * 0.5;
+  // and the lumps on top of it all, with theirs: they go over the edges between things, as the paint was
+  // laid over them, so they count everywhere
+  vec2 lumps = vec2(gx1.w - gx0.w, gy1.w - gy0.w) * 0.5;
+  const vec2 LIGHT = vec2(-0.55, 0.83);
+  float lit = clamp(dot(marks, LIGHT) * uBump + dot(lumps, LIGHT) * uLumps, -0.45, 0.45);
   c *= 1.0 + lit;
   c += max(lit, 0.0) * 0.12;                                // a little sheen on the tops
   outColor = vec4(c, 1.0);
@@ -91,7 +96,8 @@ export function createSmudge(renderer: THREE.WebGLRenderer) {
     uAmount: { value: 1 },
     uFill: { value: 1 },
     uTol: { value: 0.5 },
-    uBump: { value: 3 },
+    uBump: { value: 1.5 },
+    uLumps: { value: 4.5 }, // (as it was with the bump at 1.5 over it)
   };
   const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);

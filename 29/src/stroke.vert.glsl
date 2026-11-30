@@ -32,6 +32,8 @@ out float vYear;
 out float vLayer;
 out vec2 vCanvas;         // where on his canvas this bit of paint is, −1…1
 out float vBent;          // 1 for a stroke laid along a curve
+out float vTip;           // 1 for a dab
+out vec3 vWorld;          // where the paint is in the garden: for the lumps that lie on top of it all
 flat out float vGroup;
 out float vDepth;         // metres from the eye, along the view
 
@@ -84,7 +86,8 @@ void main() {
   float seed = iParams.x;
   float layer = iParams.y;
   float flatK = iParams.z;
-  float sway = iParams.w;
+  float sway = abs(iParams.w);
+  float tip = step(iParams.w, -1e-6);                  // a dab, put on with the tip (garden.ts, Brush.dabbing)
   float h1 = hash(seed * 91.7 + 0.3);
   float h2 = hash(seed * 17.3 + 3.1);
   float h3 = hash(seed * 53.9 + 7.7);
@@ -121,6 +124,7 @@ void main() {
   float canvas = clamp(distance(p, uVantage) / 10.0, 0.25, 1.6);
   vec2 grow = mix(vec2(1.0), vec2(2.7, 2.3), smoothstep(0.0, 1.0, t));
   vec2 size = iSize.xy * canvas * (0.75 + 0.5 * h2) * grow * (1.0 + (layer > 0.5 ? 0.32 : 0.0) * uSmudge) * uSize;
+  if (tip > 0.5) size = vec2(1.0, 0.85) * 0.5 * (size.x + size.y); // a dab is about as long as it is wide
   // Close to, a stroke is no longer than a third of the way to it: up against a canvas the picture comes
   // apart into its marks, with the ground between them. (Not what lies flat, not the ground itself.)
   if (flatK < 0.5) size *= min(1.0, uNear * distance(cameraPosition, p) / max(size.x, 1e-4));
@@ -174,6 +178,7 @@ void main() {
     world.xz = p.xz + (dc * a * clamp(fc / fv, 0.08, 4.0) + side) * lod;
   }
   vec4 viewPos = viewMatrix * vec4(world, 1.0);
+  vWorld = world;
   vDepth = -viewPos.z;
   vGroup = iGroup;
   vec4 clip = projectionMatrix * viewPos;
@@ -210,5 +215,6 @@ void main() {
   vSeed = seed;
   vYear = t;
   vBent = bent;
+  vTip = tip;
   gl_Position = clip;
 }

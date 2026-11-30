@@ -8,7 +8,7 @@
 type U = { value: number };
 export interface DebugTargets {
   wet: { on: boolean; from: number; to: number; amount: number };
-  smudge: { uFill: U; uTol: U; uBump: U };
+  smudge: { uFill: U; uTol: U; uBump: U; uLumps: U };
   paint: { uSize: U; uNear: U; uSway: U; uTrace: U };
   wetness: number;
   year: number;
@@ -95,10 +95,11 @@ export function debugPanel(t: DebugTargets) {
   slider('Amount', 'smudge.amount', () => t.wet.amount, (v) => (t.wet.amount = v), 0, 1, 0.01);
   slider('Depth tol.', 'smudge.tol', () => t.smudge.uTol.value, (v) => (t.smudge.uTol.value = v), 0.01, 0.6, 0.01);
   slider('Bump', 'smudge.bump', () => t.smudge.uBump.value, (v) => (t.smudge.uBump.value = v), 0, 10, 0.1);
+  slider('Lumps', 'smudge.lumps', () => t.smudge.uLumps.value, (v) => (t.smudge.uLumps.value = v), 0, 10, 0.1);
   check('Fill the gaps', 'smudge.fill', () => t.smudge.uFill.value > 0.5, (v) => (t.smudge.uFill.value = v ? 1 : 0));
 
   add(el, 'h4', { textContent: 'Paint' });
-  slider('Wet', 'paint.wet', () => t.wetness, (v) => (t.wetness = v), 0, 1.6, 0.01);
+  slider('Wet', 'paint.wet', () => t.wetness, (v) => (t.wetness = v), 0, 2, 0.01);
   slider('Year + ', 'paint.year', () => t.year, (v) => (t.year = v), 0, 1, 0.01);
   slider('Lens (−1 auto)', 'paint.lens', () => t.lens ?? -0.01, (v) => (t.lens = v < 0 ? null : v), -0.01, 1, 0.01);
   slider('Stroke size', 'paint.size', () => t.paint.uSize.value, (v) => (t.paint.uSize.value = v), 0.3, 2, 0.01);

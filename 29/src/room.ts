@@ -329,3 +329,62 @@ export function buildRoom(photo: THREE.Texture, noise: THREE.Texture) {
   add(bench(), 5);
   return { group, canvas, uniforms: shared, materials };
 }
+
+/**
+ * The wall the canvas is in, seen from the garden: not the gallery's, but the white wall of his last studio at
+ * Giverny (built 1915 for the Nymphéas, Henri Manuel's photograph): plaster, lighter toward the top under the
+ * glass roof, a greyer dado, a moulding along the top, the wires the great canvases were hung from. Turn round
+ * in the garden and the picture you came through hangs in it. Only its garden side is drawn (from the room,
+ * and from where he stood, it is not seen), and it writes no thing for the smudge pass.
+ */
+export function studioWall(noise: THREE.Texture) {
+  const W = 8, TOP = 7, BOTTOM = -0.3;
+  const shape = new THREE.Shape();
+  shape.moveTo(-W, BOTTOM).lineTo(W, BOTTOM).lineTo(W, TOP).lineTo(-W, TOP).closePath();
+  const hole = new THREE.Path();
+  const hw = CANVAS_W / 2, hh = CANVAS_H / 2, cy = CANVAS_C.y;
+  hole.moveTo(-hw, cy - hh).lineTo(-hw, cy + hh).lineTo(hw, cy + hh).lineTo(hw, cy - hh).closePath();
+  shape.holes.push(hole);
+  const geometry = new THREE.ShapeGeometry(shape);
+  geometry.rotateY(Math.PI); // facing the garden (−z)
+  geometry.translate(CANVAS_C.x, 0, CANVAS_C.z - 0.02);
+  const material = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uNoise: { value: noise } },
+    vertexShader: /* glsl */ `
+      out vec3 vWorld;
+      void main() { vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uNoise;
+      in vec3 vWorld;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outGroup;
+      void main() {
+        float y = vWorld.y, x = vWorld.x;
+        vec3 plaster = vec3(0.87, 0.85, 0.8);
+        // the light from the glass roof: lighter toward the top, warm, falling off to the floor
+        vec3 c = plaster * (0.68 + 0.32 * smoothstep(-0.3, 6.8, y));
+        // the plaster: a faint mottle, a finer grain
+        float m = texture(uNoise, vec2(x, y) * 0.23).r * 0.6 + texture(uNoise, vec2(x, y) * 1.9).g * 0.4;
+        c *= 0.95 + 0.08 * m;
+        // a greyer dado below a rail, and the moulding along the top
+        if (y < 1.0) c *= 0.88;
+        c *= 1.0 - 0.25 * smoothstep(0.03, 0.0, abs(y - 1.0));
+        c *= 1.0 - 0.3 * smoothstep(0.12, 0.0, abs(y - 6.75));
+        // the wires, hanging down from the top to where the great canvases were hung
+        for (int i = 0; i < 4; i++) {
+          float wx = float[4](-6.1, -3.3, 3.6, 6.4)[i];
+          float w = smoothstep(0.018, 0.0, abs(x - wx)) * step(2.3, y) * step(y, 6.7);
+          c = mix(c, vec3(0.32, 0.3, 0.28), w * 0.8);
+        }
+        // the shadow round the opening, where the stretcher stands off the wall
+        float dx = abs(x - ${CANVAS_C.x.toFixed(3)}) - ${hw.toFixed(3)}, dy = abs(y - ${cy.toFixed(3)}) - ${hh.toFixed(3)};
+        c *= 1.0 - 0.3 * smoothstep(0.12, 0.0, max(dx, dy)) * step(0.0, max(dx, dy));
+        outColor = vec4(c, 1.0);
+        outGroup = vec4(0.0);
+      }`,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = -1;
+  return mesh;
+}

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AXIS_YAW, groundAt, onAxis, paintGarden, placeOf, VANTAGE, walkable, yearOfPlace } from './garden';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
-import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM } from './room';
+import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM, studioWall } from './room';
 import { createGait, type Stride } from './walk';
 import { createTimeline } from './timeline';
 import { createPreview } from './preview';
@@ -29,6 +29,8 @@ const garden = paintGarden();
 const strokes = strokeMeshes(garden, vantage);
 const gardenScene = new THREE.Scene();
 gardenScene.add(strokes.group);
+// turn round in the garden: the canvas hangs in the white wall of his studio (room.ts)
+if (!studio) gardenScene.add(studioWall(strokes.uniforms.uNoise.value));
 const uniforms = strokes.uniforms;
 
 const photo = new THREE.TextureLoader().load(new URL('../ref/japanese-footbridge-1899-nga.jpg', import.meta.url).href);
@@ -48,7 +50,7 @@ const gait = createGait();
 let stride: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
 let lift = 0; // the ground under you over the level of the banks: the deck of the bridge
 let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
-let smudge = Number(query.get('smudge') ?? 1.14); // wet into wet, 0…1.6
+let smudge = Number(query.get('smudge') ?? 2); // wet into wet, 0…2
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
 const wade = query.has('wade'); // stepping into the canvas holds you back until it has opened
 
@@ -245,8 +247,8 @@ function years() {
 let fixedLens: number | null = query.has('lens') ? Number(query.get('lens')) : null;
 // It did not come evenly: he worked on for ten years after the diagnosis and gave in to surgery only when
 // he no longer could (the cube is that, by eye: no source gives his sight year by year from 1912 to 1922).
-// And only a tenth of it at most (set by eye in ?debug): the walk is to be seen, the lens is felt.
-const LENS_MAX = 0.1;
+// And only a quarter of it at most (set by eye in ?debug): the walk is to be seen, the lens is felt.
+const LENS_MAX = 0.27;
 const clouded = () => fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) ** 3;
 
 // The timeline: his canvases as the stations of a line, and you on it (not in the workbench's ?garden). M hides it, and it stays hidden next time.
@@ -278,11 +280,11 @@ if (timeline && preview) {
 }
 
 const drawing = new THREE.Vector2();
-// Wet into wet: each thing's strokes worked into each other (smudge.ts), some nine centimetres in the
-// garden, a little less late (late he laid the paint on thick and left it; set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
+// Wet into wet: each thing's strokes worked into each other (smudge.ts), a centimetre in 1899, six by 1922
+// (set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
 const smudger = createSmudge(renderer);
 /** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
-const wet = { on: !query.has('dry'), from: 0.091, to: 0.086, amount: 0.63 }; // (set by eye in ?debug)
+const wet = { on: !query.has('dry'), from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
 function render() {
   const amount = clouded();
   const out = amount > 0.004 ? lens.frame : null;

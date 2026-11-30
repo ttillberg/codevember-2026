@@ -24,6 +24,8 @@ in float vYear;
 in float vLayer;
 in vec2 vCanvas;
 in float vBent;    // laid along a curve already (stroke.vert.glsl): no more bend here
+in float vTip;     // a dab, put on with the tip: round and thick, as a flower or a light
+in vec3 vWorld;
 flat in float vGroup;
 in float vDepth;
 
@@ -40,14 +42,18 @@ void main() {
   float along = vUv.x;
   float across = (vUv.y + bend * (along * along - 0.45)) * (1.0 + abs(bend) * 0.9);
   vec2 s = vec2(vSeed * 37.0, vSeed * 91.0);
-  float ground = step(vLayer, 0.5), impasto = step(2.5, vLayer);
+  float ground = step(vLayer, 0.5), impasto = max(step(2.5, vLayer), vTip);
 
   // most of what is shaded is painted over: get out of the corners of the quad before anything is fetched
   if (abs(across) > 1.0 || (impasto > 0.5 && along * along + across * across > 1.0)) discard;
 
-  // the tracks of the bristles run the length of the stroke: stretched noise, a fat octave and a fine one
-  vec4 fat = texture(uNoise, vec2(across * 0.045 + s.x, along * 0.006 + s.y));
-  vec4 fine = texture(uNoise, vec2(across * 0.17 + s.y, along * 0.014 + s.x));
+  // the tracks of the bristles run the length of the stroke: stretched noise, a fat octave and a fine one.
+  // In a dab they are not straight: the tip is twisted as it is put down, so they turn round the middle,
+  // this way or that, more toward the edge.
+  float twist = impasto * (1.4 + fract(vSeed * 9.1) * 1.6) * (fract(vSeed * 4.3) < 0.5 ? -1.0 : 1.0) * length(vec2(along, across));
+  vec2 tq = mat2(cos(twist), sin(twist), -sin(twist), cos(twist)) * vec2(along, across);
+  vec4 fat = texture(uNoise, vec2(tq.y * 0.045 + s.x, tq.x * 0.006 + s.y));
+  vec4 fine = texture(uNoise, vec2(tq.y * 0.17 + s.y, tq.x * 0.014 + s.x));
   float bristle = fat.r * 0.6 + fine.r * 0.4;
 
   // the outline of the mark: full where the brush lands, lifting off bristle by bristle
@@ -56,7 +62,7 @@ void main() {
   float dEnd = along > 0.0 ? along - endB : -along - endA;
   float dSide = abs(across) - (0.86 + 0.12 * fat.b);
   // a flower or a light is put on with the tip: a blob, not a drag
-  float dBlob = length(vec2(along, across)) - (0.70 + 0.30 * fat.a);
+  float dBlob = length(vec2(along, across)) - (0.70 + 0.30 * fat.a) - 0.1 * sin(atan(across, along) * (3.0 + floor(fract(vSeed * 6.7) * 3.0)) + vSeed * 17.0);
   dEnd = mix(dEnd, dBlob, impasto);
   dSide = mix(dSide, dBlob, impasto);
 
@@ -103,6 +109,13 @@ void main() {
   // relief: the paint itself, the ridge it leaves along its sides, and the threads under it
   float ridge = smoothstep(0.55, 0.85, abs(across)) * (1.0 - smoothstep(0.85, 1.0, abs(across)));
   float height = paint + 0.35 * ridge * load + 0.10 * weave * seen;
+  // A dab is not smooth: the paint is pushed up in lumps, pulled into peaks where the tip lifted off, and
+  // turned round the middle by the twist of the brush. (Flowers, lights and the dabs round the house.)
+  vec2 q = vec2(along, across);
+  float lump = texture(uNoise, q * 0.07 + s * 1.3).r * 0.65 + texture(uNoise, q * 0.19 + s.yx).g * 0.35;
+  float swirl = sin(atan(across, along) * (2.0 + floor(fract(vSeed * 13.1) * 3.0)) + length(q) * 5.0 + vSeed * 40.0);
+  float peak = smoothstep(0.35, 0.0, length(q - vec2(fract(vSeed * 7.7) - 0.5, fract(vSeed * 3.3) - 0.5) * 0.9));
+  height += impasto * ((lump - 0.5) * 0.9 + 0.22 * swirl * length(q) + 0.35 * peak);
   // and for the smudge pass, which lights it again after the paint is worked together (smudge.ts): the
   // same relief, with the grooves the bristles leave along the stroke cut deeper
   float relief = height + 0.45 * (bristle - 0.5) * (1.0 - ground) + 0.2 * (fine.r - 0.5);
@@ -122,5 +135,12 @@ void main() {
     } else col = own(vGroup + 0.5) * (0.8 + 0.2 * body);
   }
   outColor = vec4(col, alpha);
-  outGroup = vec4(vGroup, vDepth, relief, 1.0);
+  // The lumps on top of it all: late the paint stands up in lumps that are not the marks, lying over them
+  // where they fall, a few centimetres to a hand across, anchored to the garden so they stay put as you move.
+  // Written for the smudge pass, which lights them over the worked paint (smudge.ts).
+  vec3 lw = vWorld * 0.16;
+  float ln = (texture(uNoise, lw.xy).r + texture(uNoise, lw.zy + 0.37).g + texture(uNoise, lw.xz + 0.71).b) / 3.0;
+  float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
+  float lumps = (smoothstep(0.5, 0.78, ln) * 0.8 + (ln2 - 0.5) * 0.35) * smoothstep(0.35, 0.95, vYear);
+  outGroup = vec4(vGroup, vDepth, relief, lumps);
 }
