@@ -481,7 +481,8 @@ const LOD = {
 // And the body itself has levels, the same bee built four times (model/bee.py: whole, low, tiny, speck), the same
 // targets in each, the geometry swapped under the same meshes by those same pixels: whole while it has hairs, then
 // 4 000 triangles, then 670, then 124. Tufts only on the whole one: they were grown on it. ?level=2 holds one.
-let quality = [1, 2, 4].includes(Number(query.get('q'))) ? Number(query.get('q')) : Number(stored('bee-q')) || 4;
+// The hive starts at 2 (a crowd is seen small, and 4 spent 25 frames a second on an M2); the one bee at what was last set.
+let quality = [1, 2, 4].includes(Number(query.get('q'))) ? Number(query.get('q')) : crowd ? 2 : Number(stored('bee-q')) || 4;
 const FILES = ['bee.glb', 'bee-low.glb', 'bee-tiny.glb', 'bee-speck.glb'];
 const BODY_LOD = [240, 90, 28]; // pixels to a cm under which the next sparser is enough
 const BODY_NAME = ['whole', 'low', 'tiny', 'speck'];
@@ -650,12 +651,12 @@ function shellMaterial(skin: THREE.Mesh) {
           // than the dots are wide, so it is dots in rows. The hair is made as much thicker as the surface is turned
           // from us, and the dots run into one another: strands.
           float seen = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
-          float thick = 0.5 * (1.0 - 0.8 * reach * reach) * (1.0 + 1.6 * seen * seen);
+          float thick = 0.5 * (1.0 - 0.8 * reach * reach * (1.0 - seen)) * (1.0 + 3.2 * seen * seen);   // (tips keep their width at the edge: thin ones were the loose dots)
           diffuseColor.a = 0.5 + (thick - across) * 2.0;
           vec3 tone = vTone * vec3(0.93 + 0.19 * r1, 0.74 + 0.38 * r1, 0.5 + 0.5 * r1);
           // (the pale hairs and the pale tips are what shows at the edge of a body as a string of pearls: less of
           // them where the surface is turned from us)
-          if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65 * (1.0 - 0.8 * seen));
+          if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65 * (1.0 - seen));
           float k = smoothstep(0.0, 0.5, reach), pale = vCoat.y * reach * reach * (1.0 - 0.7 * seen);
           diffuseColor.rgb = mix(tone * vec3(0.2, 0.11, 0.045), tone * (1.0 + vec3(0.15, 0.25, 0.5) * pale) + 0.04 * pale, k);
           diffuseColor.rgb = beeGrade(diffuseColor.rgb) * mix(vAo, 1.0, 0.5 * reach);   // a tip sees more light than its root
@@ -945,7 +946,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             varying vec3 vRest0, vTone;
             uniform sampler2D uCoat, uPlush;${GRADE}
             uniform float uBare;
-            float beeRelief = 0.0, beeHair = 0.0, beeDust = 0.0, beeGlow = 0.0, beeGrain = 0.5;
+            float beeRelief = 0.0, beeHair = 0.0, beeDust = 0.0, beeGlow = 0.0, beeGrain = 0.5, beeScutum = 0.0;
             float bh1(float n) { return fract(sin(n * 91.345) * 47453.5453); }
             float bh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
             float bn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(bh1(i), bh1(i + 1.0), f); }
@@ -1002,7 +1003,12 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               if (vPlate.x < 2.5 && vRest0.y > 0.1 && abs(vRest0.z) < 0.28) {
                 vec3 grain = floor(vRest0 * 330.0);
                 float speck = bh2(grain.xy + grain.z * 17.0);
-                beeDust = step(0.94, speck) * (1.0 - coated);
+                // the bare middle of the back (the scutum): polished shell the colour of a dark bottle, green in it
+                beeScutum = (1.0 - smoothstep(0.12, 0.4, vCoat.x)) * (1.0 - 0.8 * coated);
+                // dark bottle green, with patches of dark ochre in it, finely grained
+                float ochre = smoothstep(0.38, 0.72, bn3(vRest0 * 38.0) * 0.65 + bn3(vRest0 * 150.0) * 0.35);
+                diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.006, 0.02, 0.013), vec3(0.15, 0.095, 0.02), 0.75 * ochre), 0.9 * beeScutum);
+                beeDust = step(0.94, speck) * (1.0 - coated) * (1.0 - beeScutum);   // (none on the bare middle: polished, no specks)
                 diffuseColor.rgb += beeDust * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(speck * 91.0)) * 0.6;
               }
             }
@@ -1031,7 +1037,9 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             }`)
           .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
             material.roughness = mix(mix(material.roughness + (beeGrain - 0.45) * 0.4, 1.0, max(vHairy, beeHair * 0.8)), 0.15, beeDust);
-            material.clearcoat *= 1.0 - max(vHairy, beeHair);`)
+            material.roughness = mix(material.roughness, 0.22, beeScutum);
+            material.clearcoat *= 1.0 - max(vHairy, beeHair);
+            material.clearcoat = mix(material.clearcoat, 1.0, beeScutum);`)
           // for the fluff pass: the painted plush is fur as well, most of the way
           .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + 0.7 * beeGlow;' : '#include <dithering_fragment>');
       };
@@ -1624,7 +1632,8 @@ function draw() {
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight; // the canvas is half the window beside a reference
   if (!w || !h) return; // a window not shown yet has no size, and a camera with no aspect is lost for good
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // the hive is drawn at 1.5 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(query.get('dpr')) || (crowd ? 1.5 : 2)));
   renderer.setSize(w, h, false);
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   post?.resize(size.x, size.y);
@@ -1642,7 +1651,7 @@ function cost(t: number) {
   // Shells further apart than a few pixels are not fur but balloons round the body. So the coat is as long as its
   // shells can cover at the spacing the one bee uses (LOD.shell.step pixels), for the bees near the camera (about
   // one and a half times as large as the middle of the picture): short close up, up to its full length far off.
-  shellU.uLong.value = THREE.MathUtils.clamp((HIVE_SHELLS * LOD.shell.step) / (px * 1.5), 0.04, HAIR.length);
+  shellU.uLong.value = THREE.MathUtils.clamp((HIVE_SHELLS * LOD.shell.step * 0.25) / (px * 1.5), 0.04, HAIR.length); // (a quarter of the spacing the one bee has: the layers showed close up)
   frames++;
   if (t - since < 1000) return;
   const [low, tiny, speck, hair] = hive!.counts;

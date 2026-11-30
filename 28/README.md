@@ -195,6 +195,8 @@ pnpm -C 28 dev                                                             # htt
   ball's bees stay.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
+- The hive starts at quality 2 (ten heroes, the levels at half the size) and draws at 1.5 pixels to a pixel at most: at 4 and
+  2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
   second in ms, so a hitch shows even when the average is fine.
 - The inner ball is close under the outer (0.8 of its radius), with two in ten of the bees. They are seen far off through the
