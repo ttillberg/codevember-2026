@@ -195,12 +195,12 @@ pnpm -C 28 dev                                                             # htt
   ball's bees stay.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
-- The hive starts at quality 2 (ten heroes, the levels at half the size) and draws at 1.5 pixels to a pixel at most: at 4 and
+- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.5 pixels to a pixel at most: at 4 and
   2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
   second in ms, so a hitch shows even when the average is fine.
-- The inner ball is close under the outer (0.8 of its radius), with two in ten of the bees. They are seen far off through the
-  tubes, in the dark, so they are always the sparsest body (`speck`), never a hero, never a coat of shells.
+- The inner ball is close under the outer (0.8 of its radius), with two in ten of the bees. They are seen through the
+  tubes, in the dark, and are never a hero; their body is by size like the others', so one the camera comes near has its coat.
 - The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`
   none; it stops when paused, and the hand can still take over).
 - The hive hums (`src/buzz.ts`, made with Web Audio, no sample): eight sawtooth voices around 230 Hz, the wing beat, each

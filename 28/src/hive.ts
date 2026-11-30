@@ -33,6 +33,7 @@ export type Hive = {
   row(i: number): Float32Array;
   matrix(i: number, out: THREE.Matrix4): THREE.Matrix4;
   hide(i: number, on: boolean): void;
+  info(i: number): { lv: number; layer: number; hero: boolean; air: number }; // (for looking: its level, ball, whether a hero, whether in the air)
 };
 type State = 'walk' | 'pause' | 'inspect' | 'fan';
 
@@ -354,6 +355,15 @@ export function makeHive(
     b.f.addScaledVector(b.P, -b.f.dot(b.P) / (rk * rk)).normalize();
   }
 
+  // One bee (?hive=1) is for looking at: on the big ball, where the camera starts, facing up, standing still
+  if (count === 1) {
+    const b = bees[0];
+    b.P.set(0.3, 0.5, 4.2).normalize().multiplyScalar(R);
+    b.f.set(0, 1, 0).addScaledVector(b.P, -b.P.y / R / R).normalize();
+    b.pace = 0;
+    b.until = 1e9;
+  }
+
   let t = 0;
   const cells = new Map<number, number[]>();
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), s = new THREE.Vector3();
@@ -672,14 +682,15 @@ export function makeHive(
       if (view.force >= 1) b.lv = Math.min(3, view.force);
       else if (cam) {
         const d = b.wp.distanceTo(cam.position);
-        const spent = (view.height / (2 * tanHalf * Math.max(d, 0.05))) * view.quality / 4;
+        // (a bee of the inner ball is seen through the cells, a bare lot of them nearer than the outer ones look: it is
+        // taken for twice the size, or the ones in the holes have no coat and show their painted ground as blotches)
+        const spent = (view.height / (2 * tanHalf * Math.max(d, 0.05))) * view.quality / 4 * (b.layer > 0 ? 2 : 1);
         if (b.lv === 0) b.lv = spent >= BOUND[0] ? 1 : spent >= BOUND[1] ? 2 : 3;
         else {
           while (b.lv > 1 && spent > BOUND[b.lv - 2] * 1.08) b.lv--;
           while (b.lv < 3 && spent < BOUND[b.lv - 1] * 0.92) b.lv++;
         }
       } else if (b.lv === 0) b.lv = 2;
-      if (b.layer > 0 && view.force < 1) b.lv = 3; // (the inner ball's bees are seen far off, through the tubes, in the dark: the sparsest)
       // (a level whose geometry has not come yet is the nearest that has)
       let use = b.lv;
       while (use > 1 && !have[use - 1]) use--;
@@ -800,5 +811,6 @@ export function makeHive(
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
+    info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air }),
   };
 }

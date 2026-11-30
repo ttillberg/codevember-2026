@@ -14,14 +14,14 @@ const query = new URLSearchParams(location.search);
 // The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
 const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 2000;
 // ?turn=N: how fast the ball turns, as a turntable (OrbitControls' autoRotate, 6 degrees a second at 1; 0.5 is a turn in two minutes; 0 for none)
-const TURN = Number(query.get('turn') ?? 0.5);
+const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, for looking at, holds still)
 // What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
 const tune = {
   dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
   ssao: Number(query.get('ssao') ?? (crowd ? 1 : 0)), // dark in creases
   look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
   focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
-  dim: 1, // how dark what is far from the hive goes
+  dim: crowd === 1 ? 0 : 1, // how dark what is far from the hive goes (one bee: not at all)
   debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
 };
 const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 2)) || 1)); // ?balls=1: one ball, not two, one inside the other
@@ -54,7 +54,7 @@ if (buzz) {
     if (e.code === 'KeyM' && !(e.target instanceof HTMLInputElement)) toggle();
   });
 }
-// ?pause, the space bar, or the bench's button: everything holds still, and can still be looked round
+// ?pause, the space bar or p, or the bench's button: everything holds still, and can still be looked round
 let paused = query.has('pause');
 const pauseButtons: HTMLButtonElement[] = [];
 function pause(on = !paused) {
@@ -69,7 +69,7 @@ function pauseButton() {
   return b;
 }
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || e.target instanceof HTMLInputElement) return;
+  if ((e.code !== 'Space' && e.code !== 'KeyP') || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
   e.preventDefault();
   pause();
 });
@@ -221,6 +221,15 @@ const GRADE = `
   vec3 beeGrade(vec3 c) {
     return mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, uGrade.x) * uGrade.y * mix(vec3(1.0), vec3(1.1, 0.84, 0.5), uGrade.z);
   }
+  // The back of the thorax, from where it is (the same formula as in model/bee.py, evaluated per pixel so its edge is
+  // round and not the zigzag of the mesh): 0 off it, 1 on it; its bare middle (the scutum); and the narrow ring just
+  // outside that, where the fur is black at the root.
+  float beeBack(vec3 p) {
+    float b = clamp(((p.y - 0.01) / 0.225 + 0.2) / 0.5, 0.0, 1.0) * clamp((1.05 - abs(p.z / 0.255 - 0.05)) / 0.4, 0.0, 1.0);
+    return b * b * (3.0 - 2.0 * b);
+  }
+  float beeCore(vec3 p) { float c = clamp((beeBack(p) - 0.6) / 0.35, 0.0, 1.0); return c * c * (3.0 - 2.0 * c); }
+  float beeRing(vec3 p) { return smoothstep(0.25, 0.6, beeBack(p)) * (1.0 - beeCore(p)) * smoothstep(-0.12, -0.05, p.z); }
   // how much the hair lights itself (light let in among it): all of it with the light on, a third with it off
   float beeSelf() { return 0.35 + 0.65 * clamp(uGlow / 0.8, 0.0, 1.0); }
   // light through hair at the edge of the coat
@@ -450,7 +459,7 @@ function tuftSheet() {
 // vertices: so for the triangle one stands on, each target is read as the turn and move it gives that triangle,
 // and it is given the same. They are grouped by which targets move their ground, a mesh a group, so the thorax's
 // (most of them) carry no targets at all.
-const HAIR = { length: 0.17, plush: 2600, fine: 1800, tufts: 1500 }; // cm at _FUR 1 in plush; hairs, and tufts, per cm2
+const HAIR = { length: 0.12, plush: 2600, fine: 1800, tufts: 1500 }; // cm at _FUR 1 in plush; hairs, and tufts, per cm2
 const hairs: { mesh: THREE.Mesh; names: string[]; strands: number }[] = [];
 const PER = 18; // indices to a strand: three bits, two triangles each
 
@@ -507,7 +516,7 @@ function wear(meshes: Record<string, THREE.Mesh>, want: number) {
     if (g) meshes[name].geometry = g;
   }
 }
-const shellU = { uShells: { value: 8 }, uLong: { value: 0.2 }, uCell: { value: 0.012 }, uShow: { value: 0 } }; // uLong: cm, the longest
+const shellU = { uShells: { value: 8 }, uLong: { value: 0.1 }, uCell: { value: 0.012 }, uShow: { value: 0 } }; // uLong: cm, the longest
 let shells: THREE.InstancedMesh | undefined;
 const HIVE_SHELLS = Math.max(1, Math.min(10, Math.floor(Number(query.get('shells'))) || 3)); // to a bee in the crowd (?shells=N)
 const wing: { mesh?: THREE.Mesh; near?: THREE.Material; far?: THREE.Material } = {};
@@ -551,7 +560,7 @@ function detail() {
     // they come as the hairs go (by what is spent), and go only where the bee really is too small to show them
     const show = (1 - THREE.MathUtils.smoothstep(eff, full, near)) * THREE.MathUtils.smoothstep(px, gone, low);
     layers = show > 0 ? THREE.MathUtils.clamp(Math.round((HAIR.length * eff) / step), 3, most) : 0;
-    shells.count = Math.max(1, layers);
+    shells.count = Math.max(1, query.has('shells') ? Math.min(layers, HIVE_SHELLS) : layers); // (?shells=N: only the inner N are drawn, the outer ones go, the rest stay where they are)
     shells.visible = layers > 0;
     shellU.uShells.value = Math.max(1, layers);
     shellU.uShow.value = show;
@@ -625,7 +634,7 @@ function shellMaterial(skin: THREE.Mesh) {
         vUp = (float(gl_InstanceID % int(uShells)) + 1.0) / uShells;   // in a crowd, bee after bee, each its shells
         vRest0 = position; vTone = _furcol; vCoat = vec2(_fur, _soft); vAo = _ao;
         {
-          float len = uLong * _fur * mix(0.55, 1.0, _soft);
+          float len = uLong * max(_fur, 0.45 * smoothstep(0.03, 0.1, _fur)) * mix(0.55, 1.0, _soft);   // (short fur is at least a short coat: the plush ground shows through it as blobs)
           vec3 lie = _comb * mix(1.0, 0.4, _soft);
           lie -= objectNormal * dot(lie, objectNormal);
           transformed += objectNormal * (vUp * len - 0.004) + lie * ((0.35 * vUp + 0.6 * vUp * vUp) * len)
@@ -643,7 +652,7 @@ function shellMaterial(skin: THREE.Mesh) {
         {
           vec3 c = vRest0 / uCell, cell = floor(c);
           float r1 = sh3(cell), r2 = sh3(cell + 17.0), r3 = sh3(cell + 31.0), r4 = sh3(cell + 47.0);
-          float even = 1.0 - smoothstep(0.5, 0.9, vCoat.x);       // short hair is a pile, all of a length
+          float even = max(0.85, 1.0 - smoothstep(0.5, 0.9, vCoat.x));       // the coat is all of a length
           float reach = vUp / mix(mix(0.45, 0.82, even), 1.0, r2);  // 0 at this hair's root, 1 at its tip
           if (r3 > uShow || reach > 1.0) discard;
           float across = length(fract(c) - 0.5 - (vec3(r1, r2, r4) - 0.5) * 0.4);
@@ -651,15 +660,17 @@ function shellMaterial(skin: THREE.Mesh) {
           // than the dots are wide, so it is dots in rows. The hair is made as much thicker as the surface is turned
           // from us, and the dots run into one another: strands.
           float seen = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
-          float thick = 0.5 * (1.0 - 0.8 * reach * reach * (1.0 - seen)) * (1.0 + 3.2 * seen * seen);   // (tips keep their width at the edge: thin ones were the loose dots)
+          float thick = 0.5 * (1.0 - 0.5 * reach * reach * (1.0 - seen)) * (1.0 + 2.2 * seen * seen);   // (tips keep their width at the edge: thin ones were the loose dots)
           diffuseColor.a = 0.5 + (thick - across) * 2.0;
           vec3 tone = vTone * vec3(0.93 + 0.19 * r1, 0.74 + 0.38 * r1, 0.5 + 0.5 * r1);
           // (the pale hairs and the pale tips are what shows at the edge of a body as a string of pearls: less of
           // them where the surface is turned from us)
           if (r4 > 0.875) tone = mix(tone, vec3(1.2, 1.15, 1.0) * (tone.r + tone.g + tone.b) * 0.45, 0.65 * (1.0 - seen));
-          float k = smoothstep(0.0, 0.5, reach), pale = vCoat.y * reach * reach * (1.0 - 0.7 * seen);
+          // (dark in the depth of the coat, bright only at the tips)
+          float k = smoothstep(0.1, 1.0, reach), pale = vCoat.y * reach * reach * (1.0 - 0.7 * seen);
           diffuseColor.rgb = mix(tone * vec3(0.2, 0.11, 0.045), tone * (1.0 + vec3(0.15, 0.25, 0.5) * pale) + 0.04 * pale, k);
-          diffuseColor.rgb = beeGrade(diffuseColor.rgb) * mix(vAo, 1.0, 0.5 * reach);   // a tip sees more light than its root
+          diffuseColor.rgb *= 1.0 - 0.9 * beeRing(vRest0); // (the black ring round the back's bare middle)
+          diffuseColor.rgb = beeGrade(diffuseColor.rgb) * mix(vAo, 1.0, 0.5 * reach) * mix(0.6, 1.0, smoothstep(0.15, 0.8, reach));   // a tip sees more light than its root; the first layer is the darkest
         }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 * beeSelf() + beeRim(diffuseColor.rgb, normal, vViewPosition);')
       .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
@@ -676,6 +687,14 @@ function shellsOn(skin: THREE.Mesh) {
   shells.frustumCulled = false;
   shells.visible = false;
   skin.add(shells);
+}
+
+/** the black ring round the bare middle of the thorax's back, 0 to 1 (the same formula as beeRing in the shaders) */
+function backRing(p: THREE.Vector3) {
+  const sm = (x: number) => x * x * (3 - 2 * x), cl = (x: number) => Math.min(1, Math.max(0, x));
+  const back = sm(cl(((p.y - 0.01) / 0.225 + 0.2) / 0.5) * cl((1.05 - Math.abs(p.z / 0.255 - 0.05)) / 0.4));
+  const core = sm(cl((back - 0.6) / 0.35));
+  return sm(cl((back - 0.25) / 0.35)) * (1 - core) * THREE.MathUtils.smoothstep(p.z, -0.12, -0.05);
 }
 
 function hairOn(skin: THREE.Mesh) {
@@ -754,15 +773,15 @@ function hairOn(skin: THREE.Mesh) {
       comb.addScaledVector(N, -comb.dot(N));
       const long = rand();
       // short hair is a pile, all of a length and standing tidy; only the long plush is ragged
-      const even = 1 - THREE.MathUtils.smoothstep(furHere, 0.5, 0.9);
+      const even = Math.max(0.85, 1 - THREE.MathUtils.smoothstep(furHere, 0.5, 0.9)); // (a bee's coat is even all over: hair of a length lying one way, not ragged)
       // a painted tuft is the body of the coat: shorter than the longest hairs, and it keeps its line
       const length = HAIR.length * furHere * THREE.MathUtils.lerp(0.55, 1, softHere) * THREE.MathUtils.lerp(tuft ? 0.5 + 0.35 * long : 0.55 + 0.75 * long * long, 0.85 + 0.25 * long, even);
       // its own way, and the way of its tuft: the hairs of a tuft draw together towards their tips
-      const wander = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar((0.5 + 1.1 * softHere) * (tuft ? 0.5 : 1) * (1 - 0.6 * even));
+      const wander = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar((0.5 + 1.1 * softHere) * (tuft ? 0.5 : 1) * (1 - 0.9 * even));
       const cx = Math.floor(P.x / 0.06), cy = Math.floor(P.y / 0.06), cz = Math.floor(P.z / 0.06);
       const mid = new THREE.Vector3(cx + 0.25 + 0.5 * cellRand(cx, cy, cz, 1), cy + 0.25 + 0.5 * cellRand(cx, cy, cz, 2), cz + 0.25 + 0.5 * cellRand(cx, cy, cz, 3))
         .multiplyScalar(0.06).sub(P);
-      mid.addScaledVector(N, -mid.dot(N)).multiplyScalar(softHere * (0.4 + 0.45 * cellRand(cx, cy, cz, 4)));
+      mid.addScaledVector(N, -mid.dot(N)).multiplyScalar(softHere * (0.4 + 0.45 * cellRand(cx, cy, cz, 4)) * 0.4);
 
       const pts = TS.map((t) => P.clone().addScaledVector(N, t * length - 0.004)
         .addScaledVector(comb, (0.35 * t + 0.6 * t * t) * length).addScaledVector(wander, t * t * length * 0.45)
@@ -774,6 +793,8 @@ function hairOn(skin: THREE.Mesh) {
       const side = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5), spin = rand() * 6.28, twist = (rand() - 0.5) * (tuft ? 1.2 : 6);
       const half = tuft ? THREE.MathUtils.lerp(0.016, 0.026, rand()) : THREE.MathUtils.lerp(0.0016, 0.0028, rand()) * THREE.MathUtils.lerp(0.75, 1.3, softHere);
       const tile = Math.floor(rand() * TUFTS);
+      // black round the bare middle of the back, where the fur starts to grow
+      const ring = 1 - 0.9 * backRing(P);
       const base = group.pos.length / 3;
       const lit = N.clone().addScaledVector(wander, 0.4).normalize();
       TS.forEach((t, i) => {
@@ -781,16 +802,16 @@ function hairOn(skin: THREE.Mesh) {
         const U = along.clone().cross(side).normalize(), V = along.clone().cross(U);
         const out = U.multiplyScalar(Math.cos(spin + twist * t)).addScaledVector(V, Math.sin(spin + twist * t)).multiplyScalar(half * (tuft ? 1 : WIDTH[i]));
         // a hair carries the scale from root to tip in its own colours; a tuft's is in its picture
-        const k = tuft ? 1 : THREE.MathUtils.smoothstep(t, 0, 0.5), pale = softHere * t * t;
-        const cr = THREE.MathUtils.lerp(tone.x * 0.2, tone.x * (1 + 0.15 * pale) + 0.04 * pale, k);
-        const cg = THREE.MathUtils.lerp(tone.y * 0.11, tone.y * (1 + 0.25 * pale) + 0.04 * pale, k);
-        const cb = THREE.MathUtils.lerp(tone.z * 0.045, tone.z * (1 + 0.5 * pale) + 0.04 * pale, k);
+        const k = tuft ? 1 : THREE.MathUtils.smoothstep(t, 0, 0.8), pale = softHere * t * t;
+        const cr = THREE.MathUtils.lerp(tone.x * 0.1, tone.x * (1 + 0.15 * pale) + 0.04 * pale, k);
+        const cg = THREE.MathUtils.lerp(tone.y * 0.055, tone.y * (1 + 0.25 * pale) + 0.04 * pale, k);
+        const cb = THREE.MathUtils.lerp(tone.z * 0.022, tone.z * (1 + 0.5 * pale) + 0.04 * pale, k);
         for (const sgn of [-1, 1]) {
           const p = pts[i].clone().addScaledVector(out, sgn);
           group.pos.push(p.x, p.y, p.z);
           group.out.push(out.x * sgn, out.y * sgn, out.z * sgn);
           group.nor.push(lit.x, lit.y, lit.z);
-          const sky = THREE.MathUtils.lerp(aoHere, 1, 0.6 * t); // its tip sees more light than its root
+          const sky = THREE.MathUtils.lerp(aoHere, 1, 0.6 * t) * THREE.MathUtils.lerp(ring, 1, t); // its tip sees more light than its root
           group.col.push(cr * sky, cg * sky, cb * sky);
           if (tuft) group.uv.push((tile + (sgn < 0 ? 0.04 : 0.96)) / TUFTS, t);
           turns.forEach(({ to, turn }, j) => {
@@ -997,6 +1018,8 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               // is not only what shows between them but the pale of their tips as well
               vec3 lit = mix(ground.rgb, vec3(1.1, 1.04, 0.95), 0.75 * uBare);
               diffuseColor.rgb = mix(diffuseColor.rgb, beeGrade(vTone * lit), coated);
+              // round the bare middle of the back the fur is black at its root: a dark ring the fur grows out of
+              if (vPlate.x < 2.5) diffuseColor.rgb *= 1.0 - 0.9 * beeRing(vRest0);
               beeHair = coated * mix(0.6, 1.0, ground.a);
               beeRelief = ground.a * coated * 0.0012;
               beeGlow = coated;
@@ -1004,12 +1027,17 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
                 vec3 grain = floor(vRest0 * 330.0);
                 float speck = bh2(grain.xy + grain.z * 17.0);
                 // the bare middle of the back (the scutum): polished shell the colour of a dark bottle, green in it
-                beeScutum = (1.0 - smoothstep(0.12, 0.4, vCoat.x)) * (1.0 - 0.8 * coated);
+                beeScutum = beeCore(vRest0);
                 // dark bottle green, with patches of dark ochre in it, finely grained
                 float ochre = smoothstep(0.38, 0.72, bn3(vRest0 * 38.0) * 0.65 + bn3(vRest0 * 150.0) * 0.35);
                 diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.006, 0.02, 0.013), vec3(0.15, 0.095, 0.02), 0.75 * ochre), 0.9 * beeScutum);
                 beeDust = step(0.94, speck) * (1.0 - coated) * (1.0 - beeScutum);   // (none on the bare middle: polished, no specks)
                 diffuseColor.rgb += beeDust * mix(vec3(0.5, 0.42, 0.08), vec3(0.1, 0.36, 0.18), bh1(speck * 91.0)) * 0.6;
+              }
+              // the skull, bare between the eyes: black polished shell
+              if (vPlate.x > 2.5) {
+                beeScutum = (1.0 - smoothstep(0.12, 0.4, vCoat.x)) * (1.0 - 0.8 * coated);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.006, 0.005), 0.95 * beeScutum);
               }
             }
             diffuseColor.rgb *= vAo;      // the baked shade
@@ -1017,7 +1045,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             // the relief and in how rough it is, wherever hair does not cover it (and gone where a pit would be
             // smaller than a pixel).
             beeGrain = bn3(vRest0 * 85.0) * 0.6 + bn3(vRest0 * 210.0) * 0.4;
-            beeRelief += (1.0 - beeHair) * (beeGrain - 0.5) * 0.0011 * (1.0 - clamp(length(fwidth(vRest0)) * 85.0, 0.0, 1.0));
+            beeRelief += (1.0 - beeHair) * (beeGrain - 0.5) * 0.0011 * (1.0 + 2.5 * beeScutum) * (1.0 - clamp(length(fwidth(vRest0)) * 85.0, 0.0, 1.0));
             // and here and there a pit catches the light, green or gold, on the plates and the head as on the back
             if (vPlate.x > 0.5) {
               vec3 pitAt = floor(vRest0 * 300.0);
@@ -1060,7 +1088,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     bare.value = coat ? 0.75 : 1; // (most of the crowd has no shells over its ground: the ground is its coat)
     hive = makeHive(Object.entries(part).map(([name, mesh]) => ({
       name, geometry: mesh.geometry, material: mesh === wing.mesh ? wing.far! : (mesh.material as THREE.Material), names,
-    })), crowd, coat, balls, Number(query.get('radius')) || undefined);
+    })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : undefined)); // (one bee: on the ball a crowd of 2000 has)
     scene.add(hive.group);
     // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
     // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
@@ -1645,13 +1673,16 @@ function resize() {
 let frames = 0, since = 0;
 function cost(t: number) {
   // a hair in the shells is never finer than a few pixels, however far the crowd is
-  const px = canvas.height / (2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  // (from the camera to the bees nearest it, on the ball's face: not to the middle of the ball, 14 cm further, or the
+  // coat of a bee close up was cut for a crowd far away: dots a bee's width, flat on it like scales)
+  const near = Math.max(camera.position.distanceTo(controls.target) - hive!.radius, 0.5);
+  const px = canvas.height / (2 * near * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   shellU.uCell.value = Math.max(0.011, LOD.shell.cell / px);
   spread.value = FLUFF * THREE.MathUtils.clamp(0.016 * px, 1.5, 5);
   // Shells further apart than a few pixels are not fur but balloons round the body. So the coat is as long as its
   // shells can cover at the spacing the one bee uses (LOD.shell.step pixels), for the bees near the camera (about
   // one and a half times as large as the middle of the picture): short close up, up to its full length far off.
-  shellU.uLong.value = THREE.MathUtils.clamp((HIVE_SHELLS * LOD.shell.step * 0.25) / (px * 1.5), 0.04, HAIR.length); // (a quarter of the spacing the one bee has: the layers showed close up)
+  shellU.uLong.value = THREE.MathUtils.clamp((HIVE_SHELLS * LOD.shell.step * 0.8) / (px * 1.5), 0.05, HAIR.length); // (half the spacing the one bee has, never under 0.03 cm: shorter than that and the coat is under a pixel from the usual distance)
   frames++;
   if (t - since < 1000) return;
   const [low, tiny, speck, hair] = hive!.counts;
@@ -1685,8 +1716,8 @@ function frame(t: number) {
   if (hive) {
     // what each bee wears is by where the camera is, which has moved even if they have not
     hive.view.camera = camera;
-    hive.view.height = canvas.height;
-    hive.view.quality = quality;
+    hive.view.height = canvas.clientHeight * Math.min(window.devicePixelRatio, 2); // (what a 2x screen shows: the levels do not change with the pixel ratio the hive is drawn at)
+    hive.view.quality = 4; // (the crowd's bodies and coats are by size alone: at 2 the bees near the camera lost their fur. The quality is for the heroes)
     hive.view.force = held;
     // who is a hero is settled before the crowd is filled: a bee let go after it was filled would be in neither for a frame
     if (heroTick++ % 6 === 0) chooseHeroes();
