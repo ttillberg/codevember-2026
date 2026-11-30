@@ -790,8 +790,9 @@ function foliage(b: Brush) {
     const rad = 7.6 + noise(u * 6, y * 0.4) * 1.8 + y * 0.22;
     return [Math.sin(a) * rad, y, 4 - Math.cos(a) * rad];
   };
-  // the crowns: the wall is not cut off level, it rises and falls in rounded heads, 7 to 12 m
-  const crownAt = (u: number) => 7 + 5 * fbm(u * 4.5 + 11, 2.3) + 1.2 * Math.sin(u * 23 + 1.3) * fbm(u * 9, 7);
+  // the crowns: the wall is not cut off level, it rises and falls in rounded heads, 11 to 19 m
+  // (11 to 19 m: from in the garden they stand over you; on his canvas only their feet are in the picture)
+  const crownAt = (u: number) => 11 + 7 * fbm(u * 4.5 + 11, 2.3) + 1.6 * Math.sin(u * 23 + 1.3) * fbm(u * 9, 7);
   // (looked up from a table: the loop below is 900 000 points, most of them left out, and the crown was
   // four noises each, a quarter of the time it takes to paint the garden)
   const CROWNS = 4096, crowns = Float32Array.from({ length: CROWNS + 1 }, (_, i) => crownAt((i / CROWNS) * 2 - 1));
@@ -799,7 +800,7 @@ function foliage(b: Brush) {
     const f = (u + 1) * 0.5 * CROWNS, i = Math.min(CROWNS - 1, Math.floor(f));
     return crowns[i] + (crowns[i + 1] - crowns[i]) * (f - i);
   };
-  for (let i = 0; i < 900000; i++) {
+  for (let i = 0; i < 1300000; i++) { // (more of them for the height)
     const u = r() * 2 - 1, y = r() * r() * crown(u);
     const p = wall(u, y);
     const s = scaleAt(p);
@@ -917,7 +918,7 @@ const H = {
 const D: V3 = [DX, 0, DZ], E: V3 = [-DZ, 0, DX]; // along the axis, and across it (to the right, going up)
 
 /** The two weeping willows over the way out of the pond: where they stand on the axis (t, l), and how far their ropes reach. */
-const WILLOWS: [number, number, number][] = [[4.6, -2.3, 5], [6.2, 3.6, 4.2]];
+const WILLOWS: [number, number, number][] = [[4.6, -2.3, 6], [6.2, 3.6, 5]];
 /** The gap the path leaves in the trees and on the bank, and the room the willows stand in. */
 function gap(p: V3) {
   const t = along(p[0], p[2]), sl = aside(p[0], p[2]), l = Math.abs(sl);
@@ -1169,7 +1170,7 @@ function axis(b: Brush) {
   // the light is from the south-west, behind you and to the left as you go up
   const SUN = Math.atan2(-DZ - DX * 0.6, -DX + DZ * 0.6);
   b.group = GROUP.willow;
-  for (const [[t, l, rad], high] of WILLOWS.map((w, i) => [w, [11, 9.8][i]] as const)) willow(at(t, l, 0.12), high, rad, SUN);
+  for (const [[t, l, rad], high] of WILLOWS.map((w, i) => [w, [17, 15][i]] as const)) willow(at(t, l, 0.12), high, rad, SUN);
   b.group = GROUP.way;
 
   // ---- a mass round a point: the head of a tree, a yew, a rose bush
