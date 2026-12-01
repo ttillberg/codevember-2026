@@ -494,6 +494,9 @@ export function useCanvas1899(image: { w: number; h: number; px: Uint8ClampedArr
   canvas1899 = image;
 }
 /** The colour of the 1899 canvas at (u right, v down, 0…1), and how far to trust it (less off the canvas). */
+// (laid a little richer than it is: fine marks of different hues side by side, worked into each other, come
+// out greyer than any one of them, and the water read olive and grey against his. Measured side by side, J)
+const RICHER = 1.2;
 function painted(u: number, v: number): [RGB, number] | null {
   if (!canvas1899) return null;
   const { w, h, px } = canvas1899;
@@ -501,7 +504,10 @@ function painted(u: number, v: number): [RGB, number] | null {
   const x = Math.min(w - 1, Math.max(0, Math.round(Math.min(0.985, Math.max(0.015, u)) * (w - 1))));
   const y = Math.min(h - 1, Math.max(0, Math.round(Math.min(0.975, Math.max(0.02, v)) * (h - 1))));
   const o = (y * w + x) * 4;
-  return [[px[o] / 255, px[o + 1] / 255, px[o + 2] / 255], 0.75 * Math.max(0.35, 1 - off * 1.5)];
+  const c: RGB = [px[o] / 255, px[o + 1] / 255, px[o + 2] / 255];
+  const l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  const rich = c.map((x) => Math.min(1, Math.max(0, l + (x - l) * RICHER))) as RGB;
+  return [rich, Math.max(0.3, 1 - off * 1.5) * (off > 0 ? 0.75 : 1)];
 }
 
 /** The rafts lie in bands down the canvas, with open water between: read off it. */
@@ -541,22 +547,27 @@ function water(b: Brush) {
       continue;
     }
     let c = column < 0.42 ? mix(P.waterDark, P.waterMid, column / 0.42) : mix(P.waterMid, P.waterLight, Math.min(1, (column - 0.42) / 0.45));
-    const seen = painted(u, v); // (the canvas there: most of it, with the column's own light and dark kept)
-    if (seen) c = mix(c, mix(seen[0], c, Math.min(0.3, Math.max(0, 0.12 + (column - 0.5) * 0.3))), seen[1] * 0.85);
+    const seen = painted(u, v); // (the canvas there: on it all of it, with a little of the column's own light and dark)
+    const own = 1 - (seen ? seen[1] : 0); // how much of the palette's water is left: none on the canvas, more off it
+    if (seen) c = mix(c, mix(seen[0], c, Math.min(0.15, Math.max(0, 0.06 + (column - 0.5) * 0.15))), seen[1]);
     // under the far bank the water is the dark of the bank; in the middle of the pond it holds the light
-    c = mix(c, P.deepGreen, 0.55 * Math.exp(-(((v - 0.4) / 0.05) ** 2)));
-    c = mix(c, P.waterYellow, 0.22 * Math.exp(-(((v - 0.62) / 0.12) ** 2)));
+    // (the canvas has both: these are for the water off it)
+    c = mix(c, P.deepGreen, 0.55 * own * Math.exp(-(((v - 0.4) / 0.05) ** 2)));
+    c = mix(c, P.waterYellow, 0.22 * own * Math.exp(-(((v - 0.62) / 0.12) ** 2)));
     // the brown of the near bank lying across the bottom of the picture, and the bit of sky under it
     const arc = Math.exp(-(((v - (0.985 - 0.13 * u)) / 0.022) ** 2)) * (u > 0.22 ? 1 : 0);
     const skyBit = Math.exp(-(((u - 0.5) / 0.1) ** 2) - ((v - 0.985) / 0.02) ** 2);
     if (kind < 0.84) {
       const tint = r();
-      if (tint < 0.12) c = mix(c, P.waterTeal, 0.6);
-      else if (tint < 0.2) c = mix(c, P.waterBrown, 0.6);
-      else if (tint < 0.26) c = mix(c, P.violet, 0.5);
+      const tinted = 0.25 + 0.75 * own; // (on the canvas only a touch: its own colour is there already)
+      if (tint < 0.12) c = mix(c, P.waterTeal, 0.6 * tinted);
+      else if (tint < 0.2) c = mix(c, P.waterBrown, 0.6 * tinted);
+      else if (tint < 0.26) c = mix(c, P.violet, 0.5 * tinted);
       if (r() < arc) c = mix(P.russet, P.umber, r());
       if (r() < skyBit) c = mix(P.waterBlue, P.violet, r() * 0.6);
-      b.dab(p, toEye, c, r() < 0.5 ? mix(c, P.waterYellow, 0.3) : mix(c, P.waterTeal, 0.35), (0.05 + r() * 0.05) * near * f, 0.05, COLOUR, REFLECTION, 0.012);
+      // (the second colour on the brush is half of what is seen of a mark: off the canvas the palette's, on it
+      // the canvas's own, a touch warmer or cooler. Grey-teal there turned his greens to olive)
+      b.dab(p, toEye, c, r() < 0.5 ? mix(c, P.waterYellow, 0.06 + 0.24 * own) : mix(c, P.waterTeal, 0.06 + 0.29 * own), (0.05 + r() * 0.05) * near * f, 0.05, COLOUR, REFLECTION, 0.012);
     } else {
       // the lights in the columns: thin bright drags, and a blue or a yellow now and then
       if (column < 0.5 && r() < 0.85) continue;
@@ -587,11 +598,15 @@ function water(b: Brush) {
     const seen = painted(u, v);
     if (seen) base = mix(base, seen[0], seen[1]);
     const len = (0.09 + r() * 0.1) * big;
-    if (r() < 0.6) smear(u + (r() - 0.5) * 0.004, v + 0.0055 * big, r() < 0.65 ? P.violet : P.darkViolet, P.waterDark, len * 0.9, 0.016 * big, COLOUR, 0.006);
+    // (on the canvas fewer, and of the pad's own colour in part: a violet line under every pad hatched them grey)
+    const shade = seen ? 0.4 : 0.6;
+    if (r() < shade) smear(u + (r() - 0.5) * 0.004, v + 0.0055 * big, mix(r() < 0.65 ? P.violet : P.darkViolet, base, seen ? 0.35 : 0), P.waterDark, len * 0.9, 0.016 * big, COLOUR, 0.006);
     const smears = 2 + (r() < 0.4 ? 1 : 0);
     for (let k = 0; k < smears; k++) {
-      const c = mix(base, r() < 0.3 ? P.padWhite : P.padGreen, r() * (seen ? 0.25 : 0.55));
-      smear(u + (r() - 0.5) * 0.006 * big, v - (k / smears - 0.35) * 0.007 * big, k === smears - 1 ? mix(c, P.padWhite, seen ? 0.2 : 0.5) : c, r() < 0.5 ? mix(base, P.padLilac, 0.5) : mix(base, P.mint, 0.5), len * (0.7 + r() * 0.5), 0.02 * big, DETAIL);
+      const c = mix(base, r() < 0.3 ? P.padWhite : P.padGreen, r() * (seen ? 0.12 : 0.55));
+      // (on the canvas its own pad, lighter on top: lilac and mint mixed in by half greyed them all)
+      const on = seen ? seen[1] : 0;
+      smear(u + (r() - 0.5) * 0.006 * big, v - (k / smears - 0.35) * 0.007 * big, k === smears - 1 ? mix(c, P.padWhite, 0.5 - 0.38 * on) : c, mix(base, r() < 0.5 ? P.padLilac : P.mint, 0.5 - 0.35 * on), len * (0.7 + r() * 0.5), 0.02 * big, DETAIL);
     }
   }
 
