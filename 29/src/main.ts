@@ -759,6 +759,8 @@ if (import.meta.env.DEV) {
       toVantage,
       setRef,
       room: room.uniforms,
+      /** the strokes' uniforms (uTrace 3: a colour per thing) */
+      strokes: uniforms,
       /** the year where you stand, 0…1 */
       get here() { return here; },
       set year(v: number) { year = v; },

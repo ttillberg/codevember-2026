@@ -3,7 +3,7 @@
 // place, a direction along the form, two colours and a layer.
 //
 // Metres. x right, y up, z toward the painter. Water at y = 0, the bridge crosses at z = 0.
-// Measured off the canvas: rail 0.95 m over the deck, posts 1.45 m apart, the arch drops 0.41 m in 3 m,
+// Measured off the canvas: rail 0.92 m over the deck, posts 1.45 m apart, the arch drops 0.41 m in 3 m,
 // far edge of the water 1 m behind the bridge, the nearest water 3.3 m from the eye.
 
 import { BAKED } from './baked';
@@ -382,7 +382,9 @@ const scaleAt = (p: V3) => Math.min(3, Math.max(0.25, dist(p) / 10));
 
 // ---- the bridge
 
-const BRIDGE = { half: 4.2, apexTop: 0.92, deck: 0.17, drop: 0.41 / 9, width: 1.0, rails: [0.95, 0.83, 0.48], posts: [-3.95, -2.5, -1.07, 0.38, 1.82, 3.27] };
+// (fitted to the photograph side by side, J: the deck 0.88 m over the water at the top of the arch and
+// 10 cm thick, a dark line under it; the rails thin. Before, it stood 7 cm higher, twice as thick and as broad)
+const BRIDGE = { half: 4.2, apexTop: 0.88, deck: 0.1, drop: 0.41 / 9, width: 1.0, rails: [0.92, 0.8, 0.45], posts: [-3.95, -2.5, -1.07, 0.38, 1.82, 3.27] };
 const deckTop = (x: number) => BRIDGE.apexTop - BRIDGE.drop * x * x;
 const deckSlope = (x: number) => -2 * BRIDGE.drop * x;
 
@@ -399,12 +401,12 @@ function bridge(b: Brush) {
     const tone = (c: RGB) => mul(c, dim);
     // the rails: long drags of the body colour, a lilac-white one along the top, dark teal under
     BRIDGE.rails.forEach((h, i) => {
-      const thick = i === 0 ? 0.075 : 0.055;
+      const thick = i === 0 ? 0.04 : 0.032;
       for (let x = -BRIDGE.half; x < BRIDGE.half; x += 0.03) {
         const xx = x + (r() - 0.5) * 0.04;
         const y = deckTop(xx) + h;
         const t = along(xx);
-        if (r() < 0.25) b.dab([xx, y, z], t, tone(P.bridgeShade), tone(P.bridgeShade), 0.3, thick * 1.1, GROUND);
+        if (r() < 0.25) b.dab([xx, y, z], t, tone(P.bridgeShade), tone(P.bridgeShade), 0.3, thick * 0.8, GROUND);
         b.dab([xx, y + (r() - 0.5) * thick * 0.4, z], t, tone(mix(P.bridge, P.bridgeShade, r() * 0.5)), tone(r() < 0.14 ? P.bridgeLilac : P.bridgeLight), 0.22 + r() * 0.2, thick * 0.7, COLOUR);
         if (r() < 0.45) b.dab([xx, y + thick * 0.36, z], t, tone(r() < 0.15 ? P.bridgeLilac : P.bridgeLight), tone(P.bridgeLight), 0.16 + r() * 0.14, thick * 0.3, DETAIL);
         if (r() < 0.35) b.dab([xx, y - thick * 0.4, z], t, tone(P.bridgeShade), tone(P.darkViolet), 0.18, thick * 0.3, DETAIL);
@@ -427,10 +429,10 @@ function bridge(b: Brush) {
       const xx = x + (r() - 0.5) * 0.03;
       const top = deckTop(xx);
       const t = along(xx);
-      if (r() < 0.3) b.dab([xx, top - BRIDGE.deck * 0.5, z], t, tone(P.bridgeShade), tone(P.darkViolet), 0.34, BRIDGE.deck * 1.1, GROUND);
+      if (r() < 0.3) b.dab([xx, top - BRIDGE.deck * 0.5, z], t, tone(P.bridgeShade), tone(P.darkViolet), 0.34, BRIDGE.deck * 0.9, GROUND);
       b.dab([xx, top - BRIDGE.deck * (0.15 + r() * 0.7), z], t, tone(mix(P.bridgeShade, P.bridge, r())), tone(r() < 0.15 ? P.bridgeLilac : P.bridge), 0.24 + r() * 0.2, 0.045, COLOUR);
       if (r() < 0.4) b.dab([xx, top - 0.012, z], t, tone(P.bridgeLight), tone(P.bridgeLilac), 0.2, 0.026, DETAIL);
-      if (r() < 0.45) b.dab([xx, top - BRIDGE.deck - 0.02, z], t, r() < 0.5 ? P.bridgeUnder : P.maroon, P.darkViolet, 0.22, 0.04, COLOUR);
+      if (r() < 0.45) b.dab([xx, top - BRIDGE.deck - 0.01, z], t, r() < 0.5 ? P.bridgeUnder : P.maroon, P.darkViolet, 0.22, 0.03, COLOUR);
     }
   }
   // the deck, seen only by whoever walks on it: planks laid across, the green worn down to the wood in the
@@ -452,7 +454,7 @@ function bridge(b: Brush) {
   // the underside, seen from below the arch: dark
   for (let i = 0; i < 2600; i++) {
     const x = (r() * 2 - 1) * BRIDGE.half, z = (r() - 0.5) * BRIDGE.width;
-    b.dab([x, deckTop(x) - BRIDGE.deck - 0.01, z], [1, deckSlope(x), 0], mix(P.bridgeUnder, P.leafDark, r()), P.darkViolet, 0.3, 0.12, GROUND, 0);
+    b.dab([x, deckTop(x) - BRIDGE.deck + 0.01, z], [1, deckSlope(x), 0], mix(P.bridgeUnder, P.leafDark, r()), P.darkViolet, 0.3, 0.06, GROUND, 0);
   }
 }
 
@@ -704,7 +706,8 @@ function banks(b: Brush) {
       const x = bankX(side, z);
       if (Math.abs(x) > 9) break;
       const inPicture = side < 0 ? z > 3.4 && z < 5.0 : z > 2.5 && z < 4.2;
-      const tall = side < 0 ? 0.75 + r() * 0.25 : 0.5 + r() * 0.2;
+      // (the left ones come up to the deck's edge on the canvas, not over it: the deck is seen out to the frame)
+      const tall = side < 0 ? 0.6 + r() * 0.15 : 0.5 + r() * 0.2;
       const brown = side > 0 && r() < 0.5;
       const lo = brown ? P.russet : P.deepGreen;
       const hi = brown ? P.olive : pick(r(), [P.leafMid, 0.45], [P.emerald, 0.7], [P.grassMid, 1]);
@@ -724,6 +727,9 @@ function banks(b: Brush) {
       const sc = scaleAt(p);
       if (r() > 0.2 / (sc * sc)) continue;
       const k = fbm(x * 0.8 + 3, z * 0.8);
+      // (where the bridge comes down onto the bank: under its deck, and a step either side of it, the grass stays
+      // below the deck's edge, so that the deck is seen down to the frame as on the canvas)
+      if (Math.abs(x) < BRIDGE.half + 0.3 && z > -0.8 && z < 1.5 && p[1] + 0.2 > deckTop(Math.min(BRIDGE.half, Math.abs(x))) - BRIDGE.deck) continue;
       const ground = r() < 0.25;
       // (on the left, out of his picture and seen from above as you walk down it, the dark under the grass lies
       // down in it, and is more green than brown: standing up it was a field of red bars)
@@ -735,6 +741,7 @@ function banks(b: Brush) {
       const x0 = Math.abs(bankX(side, z));
       if (x0 > 8.5) continue;
       const x = side * (x0 + 0.6 + r() * (8.8 - x0));
+      if (Math.abs(x) < BRIDGE.half + 0.8 && z > -1.2 && z < 2) continue; // (none at the feet of the bridge)
       clump(b, [x, 0.2, z], 0.6 + r() * 0.9, 0.5 + r() * 0.3, 90, P.deepGreen, r() < 0.3 ? P.olive : P.leafMid, 0.12);
     }
   }
