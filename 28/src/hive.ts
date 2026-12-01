@@ -58,7 +58,7 @@ const LEGS = ['fl', 'fr', 'ml', 'mr', 'hl', 'hr'];
 const TRIPOD = new Set(['fl', 'mr', 'hl']); // the three feet that move together
 const STRIDE = 0.95; // cm a bee covers in one turn of its legs
 const BALL_ROOM = 1.6; // cm2 of a ball to a bee: closer still, they climb over one another
-const NEAR = 1.3; // cm: closer than this to another (middle to middle), a bee gives way
+const LOOK = 0.8; // cm: closer than this to another (the gap between their bodies, not their middles), a bee gives way
 // Six small holes in the ball, one on each axis, to crawl into: a hole is HOLE_R cm across from its middle (a bee's width), and
 // a bee within HOLE_PULL of one may be drawn to it (some are). It sinks in, the ball being thick it is gone, and some while
 // later it comes up out of the same hole.
@@ -553,18 +553,21 @@ export function makeHive(
             const d = bd.length();
             if (d < 1e-4) continue;
             if (d < CROWD) baway.addScaledVector(bd, -(1 - d / CROWD) / d);
+            if (d > 2 * HALF_LENGTH * 1.2 + LOOK) continue;
+            // the gap between them, body to body (a bee is long: middle to middle says little head on)
+            const gap = d - footprint(b, bd, d) - footprint(o, bd, d);
             // not through each other: where their footprints overlap, each gives way half of it, at once
-            if (d < 2 * HALF_LENGTH * 1.2) {
-              const pen = footprint(b, bd, d) + footprint(o, bd, d) - d;
-              if (pen > 0) b.P.addScaledVector(bd, -(pen / d) * 0.5 * Math.min(1, dt * 50));
-            }
-            if (d > NEAR) continue;
-            const push = 1 - d / NEAR;
+            if (gap < 0) b.P.addScaledVector(bd, (gap / d) * 0.5 * Math.min(1, dt * 50));
+            if (gap > LOOK) continue;
             const ahead = bd.dot(b.f) / d;
-            if (ahead > 0.2) {
-              blocked += push * ahead * 1.2;
-              steer += (bd.dot(left) > 0 ? -1 : 1) * push * 1.5; // it is on my left: I go a little right (not far: it waits)
-            }
+            if (ahead < 0.1) continue;
+            // one walking off as fast as I come is followed, not given way to
+            const closing = b.speed * ahead - o.speed * (o.f.dot(bd) / d);
+            if (closing < 0.05 && gap > 0.15) continue;
+            // before they touch: slowing down to a stop, and turning off (it is on my left: I go right)
+            const push = 1 - Math.max(0, gap) / LOOK;
+            blocked += push * ahead * 1.5;
+            steer += (bd.dot(left) > 0 ? -1 : 1) * push * 2.2;
           }
         }
       }
@@ -611,7 +614,7 @@ export function makeHive(
       b.until = t + 1 + 2 * rand();
       walking = false;
     }
-    b.speed += ((walking ? b.pace * (1 - Math.min(0.75, blocked)) : 0) - b.speed) * ease(4);
+    b.speed += ((walking ? b.pace * (1 - Math.min(1, blocked)) : 0) - b.speed) * ease(6);
     b.turn += ((walking ? steer : 0) - b.turn) * ease(5);
     const a = b.turn * dt;
     b.f.multiplyScalar(Math.cos(a)).addScaledVector(left, Math.sin(a));
