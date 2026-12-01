@@ -33,7 +33,7 @@ const frac = (x: number) => x - Math.floor(x);
 // The build functions read ROT and CUR_LOD (0 close, 1 mid, 2 far).
 let ROT = 0;
 let CUR_LOD: 0 | 1 | 2 = 0;
-const FUNGI_LOD = [2.2, 5.2] as const; // full close detail < 2.2 m, mid < 5.2 m, far beyond
+const FUNGI_LOD = [1.8, 4.4] as const; // full close macro detail < 1.8 m, mid < 4.4 m, far beyond
 const WITHER = 16; // seconds from the first browning to gone
 function rotTint(t: number[]) {
   const k = Math.pow(ROT, 0.7) * 0.85;

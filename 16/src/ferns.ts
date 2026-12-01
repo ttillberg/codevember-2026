@@ -25,12 +25,12 @@ const LODS = COARSE
       { pinnae: 0, rows: 0, segs: 6, widen: 1, card: true },
     ]
   : [
-      { pinnae: 36, rows: 7, segs: 16, widen: 1, card: false },
-      { pinnae: 18, rows: 3, segs: 8, widen: 1.5, card: false },
-      { pinnae: 0, rows: 0, segs: 8, widen: 1, card: true }, // far, in the haze: the whole frond one shape
+      { pinnae: 26, rows: 4, segs: 12, widen: 1.15, card: false },
+      { pinnae: 15, rows: 2, segs: 8, widen: 1.65, card: false },
+      { pinnae: 0, rows: 0, segs: 7, widen: 1, card: true }, // far, in the haze: the whole frond one shape
     ];
-const LOD_NEAR = COARSE ? 2.5 : 4.8; // cell centre this close: full detail
-const LOD_MID = COARSE ? 6.5 : 9.5; // then the middle level up to here, the far card only beyond
+const LOD_NEAR = COARSE ? 2.5 : 3.4; // cell centre this close: full detail
+const LOD_MID = COARSE ? 6.5 : 7.6; // then the middle level up to here, the far card only beyond
 const RACHIS_SIDES = 4;
 type Lod = (typeof LODS)[number];
 

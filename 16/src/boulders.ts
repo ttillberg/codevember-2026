@@ -17,13 +17,14 @@ const coarse = COARSE;
 const CELL = 5.5;
 const RANGE = coarse ? 10 : 15;
 const DROP = RANGE + 3;
-const FROND_NEAR = coarse ? 0 : 5.5; // fronds on the ones this near (phones rely on moss shells)
-const FROND_DENSITY = coarse ? 1500 : 3500; // per square metre of moss
+const FROND_NEAR = coarse ? 0 : 3.6; // fronds on the ones this near (phones & distant boulders rely on moss shells)
+const FROND_DENSITY = coarse ? 1500 : 2000; // per square metre of moss
+const BOULDER_LOD = [3.8, 8.5] as const; // < 3.8 m close (full rock + fronds + all shells), < 8.5 m mid (4x fewer rock tris + 4 shells), far (16x fewer + 1 shell)
 const ss = THREE.MathUtils.smoothstep;
 
 interface Boulder {
   key: string; x: number; z: number; r: number; seed: number;
-  group: THREE.Group; disposables: { dispose(): void }[]; fronds: boolean;
+  group: THREE.Group; disposables: { dispose(): void }[]; lod: 0 | 1 | 2;
 }
 
 /** Build a standalone mossy woodland boulder centered at (0, 0, 0) with its flat base on y = 0. */
@@ -98,12 +99,18 @@ export function buildPreviewBoulder(
 
 export class Boulders {
   readonly root = new THREE.Group();
-  private templates: Surface[];
+  private templates: [Surface[], Surface[], Surface[]];
   private list = new Map<string, Boulder | null>();
   changed = false;
 
   constructor(private hooks: WorldHooks) {
-    this.templates = [11, 23, 37, 51].map((s) => buildRock(s, coarse ? 2 : 3, 1));
+    const seeds = [11, 23, 37, 51];
+    // 3-tier rock LOD templates: Close (linear 3), Mid (linear 2 = 4x fewer tris), Far (linear 1 = 16x fewer tris)
+    this.templates = [
+      seeds.map((s) => buildRock(s, coarse ? 2 : 3, 1)),
+      seeds.map((s) => buildRock(s, coarse ? 1 : 2, 1)),
+      seeds.map((s) => buildRock(s, 1, 1)),
+    ];
   }
 
   /** One boulder in a grid cell, or none: away from the start and from trunks, richer mossy mounds in hummock groves. */
@@ -132,9 +139,10 @@ export class Boulders {
     return { x, z, size, seed: Math.floor(r() * 1e9) };
   }
 
-  private build(key: string, s: { x: number; z: number; size: number; seed: number }, fronds: boolean): Boulder {
+  private build(key: string, s: { x: number; z: number; size: number; seed: number }, lod: 0 | 1 | 2): Boulder {
     const r = mulberry32(s.seed);
-    const T = this.templates[Math.floor(r() * this.templates.length)];
+    const tier = this.templates[lod];
+    const T = tier[Math.floor(r() * tier.length)];
     const src = T.geometry;
     const n = src.attributes.position.count;
     const hz = hummockZone(s.x, s.z);
@@ -199,10 +207,12 @@ export class Boulders {
     geo.setAttribute('speciesW2', new THREE.InterleavedBufferAttribute(ib, 1, 4));
     geo.setIndex(src.index);
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(s.x, y0, s.z), s.size * 1.5 + 0.2);
-    const count = fronds ? Math.min(34000, Math.round(mossArea * FROND_DENSITY * (1 + 0.35 * hz))) : 0;
-    const d = dressSurface(this.hooks, geo, moss, species, n, count, s.seed, frondW);
+    const wantFronds = lod === 0 && FROND_NEAR > 0;
+    const count = wantFronds ? Math.min(20000, Math.round(mossArea * FROND_DENSITY * (1 + 0.35 * hz))) : 0;
+    const shells = lod === 0 ? this.hooks.shells : lod === 1 ? Math.min(this.hooks.shells, 4) : 1;
+    const d = dressSurface(this.hooks, geo, moss, species, n, count, s.seed, frondW, shells);
     this.root.add(d.group);
-    return { key, x: s.x, z: s.z, r: s.size * 1.25, seed: s.seed, group: d.group, disposables: d.disposables, fronds };
+    return { key, x: s.x, z: s.z, r: s.size * 1.25, seed: s.seed, group: d.group, disposables: d.disposables, lod };
   }
 
   private drop(b: Boulder) {
@@ -210,7 +220,11 @@ export class Boulders {
     for (const d of b.disposables) d.dispose();
   }
 
-  /** Place one coming into range (or give a near one its fronds), take away the ones gone out. */
+  private lodFor(dist: number): 0 | 1 | 2 {
+    return dist < BOULDER_LOD[0] ? 0 : dist < BOULDER_LOD[1] ? 1 : 2;
+  }
+
+  /** Place one coming into range (or swap LOD cleanly with hysteresis), take away the ones gone out. */
   update(px: number, pz: number) {
     const i0 = Math.floor(px / CELL), k0 = Math.floor(pz / CELL);
     const R = Math.ceil(RANGE / CELL);
@@ -221,18 +235,23 @@ export class Boulders {
       const have = this.list.get(key);
       if (have === null) continue;
       if (have) {
-        // coming near: built again with its fronds
-        if (!have.fronds && Math.hypot(have.x - px, have.z - pz) < FROND_NEAR) {
+        const dist = Math.hypot(have.x - px, have.z - pz);
+        // Hysteresis (+/-0.7 m) prevents flip-flopping on LOD borders while walking
+        const want: 0 | 1 | 2 =
+          have.lod === 0 ? (dist > BOULDER_LOD[0] + 0.7 ? this.lodFor(dist) : 0)
+            : have.lod === 1 ? (dist < BOULDER_LOD[0] - 0.5 ? 0 : dist > BOULDER_LOD[1] + 0.8 ? 2 : 1)
+              : (dist < BOULDER_LOD[1] - 0.7 ? this.lodFor(dist) : 2);
+        if (want !== have.lod) {
           const s = { x: have.x, z: have.z, size: have.r / 1.25, seed: have.seed };
           this.drop(have);
-          this.list.set(key, this.build(key, s, true));
+          this.list.set(key, this.build(key, s, want));
           this.changed = done = true;
         }
         continue;
       }
       if (Math.hypot((ix + 0.5) * CELL - px, (iz + 0.5) * CELL - pz) > RANGE + CELL * 0.5) continue;
       const s = this.spot(ix, iz);
-      this.list.set(key, s ? this.build(key, s, Math.hypot(s.x - px, s.z - pz) < FROND_NEAR) : null);
+      this.list.set(key, s ? this.build(key, s, this.lodFor(Math.hypot(s.x - px, s.z - pz))) : null);
       if (s) this.changed = done = true;
     }
     for (const [key, b] of this.list) {

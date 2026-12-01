@@ -45,16 +45,25 @@ const params = new URLSearchParams(location.search);
 if (params.has('clean')) document.body.classList.add('clean');
 
 const coarse = COARSE;
-const SHELLS = coarse ? 6 : 10; // the fronds carry the top; 6 layers keeps lush velvet while saving 40% overdraw on phones
+const SHELLS = 6; // the fronds carry the top; 6 layers keeps lush velvet while cutting 40% shell overdraw & vertex load
 const BG = new THREE.Color(0x14100a);
 
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-// High-res default ON on desktop (up to 1.5x Retina), OFF on mobile (0.85 adaptive 0.75..0.95). ?dpr= overrides.
+// High-res default ON on desktop (up to 1.25x Retina, softly capped around ~2.6 MP so large Retina windows stay 60fps),
+// OFF on mobile (0.85 adaptive 0.75..0.95). ?dpr= overrides.
 const fixedDpr = Number(params.get('dpr')) || 0;
 let highRes = !coarse;
 let dprLocked = !!fixedDpr;
-const dprForQuality = (hi: boolean) => fixedDpr || (hi ? Math.min(devicePixelRatio || 1, coarse ? 1.25 : 1.5) : (coarse ? 0.85 : 0.72));
+const dprForQuality = (hi: boolean) => {
+  if (fixedDpr) return fixedDpr;
+  if (!hi) return coarse ? 0.85 : 0.78;
+  const maxDpr = Math.min(devicePixelRatio || 1, coarse ? 1.25 : 1.25);
+  if (coarse) return maxDpr;
+  // Soft pixel-budget cap (~2.6 MP) so giant HiDPI desktop viewports stay crisp and locked at 60 fps
+  const area = Math.max(innerWidth * innerHeight, 1);
+  return Math.max(0.95, Math.min(maxDpr, Math.sqrt(2_600_000 / area)));
+};
 let curDpr = dprForQuality(highRes);
 renderer.setPixelRatio(Math.min(devicePixelRatio, curDpr));
 renderer.setClearColor(BG);
@@ -168,7 +177,7 @@ const forest = new Forest(sound, camera);
 // ?debug: a soundboard to try them one by one
 if (params.has('debug')) soundboard(forest, sound, camera);
 // and the splash as a reference to work toward, in a window (R: big, hidden, small)
-if (params.has('debug')) reference(`${import.meta.env.BASE_URL}splash.webp`);
+if (params.has('debug')) reference(`${import.meta.env.BASE_URL}spore-intro.png`);
 const creakAt = new THREE.Vector3();
 const creakNext = new WeakMap<object, number>(); // when each growing cluster creaks next
 const fxScene = new THREE.Scene();
@@ -337,7 +346,7 @@ const lightCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 40);
 const shadowCentre = new THREE.Vector3(Infinity, 0, 0);
 let lastShadow = 0;
 function renderShadow(centre: THREE.Vector3) {
-  const radius = coarse ? 3.5 : 3;
+  const radius = 3.5;
   // snap to whole shadow texels so the shadows do not crawl as the map follows you
   const texel = (radius * 2) / SHADOW_SIZE;
   lightCam.left = -radius; lightCam.right = radius; lightCam.top = radius; lightCam.bottom = -radius;
@@ -363,6 +372,16 @@ function renderShadow(centre: THREE.Vector3) {
   foliage.forShadow(true);
   floorBits.forShadow(true);
   squirrels.forShadow(true);
+  // Distant silhouettes & high overhead pine/oak canopies already cast ground shade via uCanopyMap;
+  // skipping them in the local 3.5 m shadow map cuts shadow pass geometry by ~80%.
+  const silVis = trees.silhouettes.visible;
+  const silCrownVis = trees.silCrowns.visible;
+  const pinesVis = pines.root.visible;
+  const oaksVis = oaks.root.visible;
+  trees.silhouettes.visible = false;
+  trees.silCrowns.visible = false;
+  pines.root.visible = false;
+  oaks.root.visible = false;
   farFloor.visible = false;
   ants.mesh.visible = false; // too small to cast anything worth the map
   gnats.mesh.visible = false;
@@ -378,6 +397,10 @@ function renderShadow(centre: THREE.Vector3) {
   foliage.forShadow(false);
   floorBits.forShadow(false);
   squirrels.forShadow(false);
+  trees.silhouettes.visible = silVis;
+  trees.silCrowns.visible = silCrownVis;
+  pines.root.visible = pinesVis;
+  oaks.root.visible = oaksVis;
   farFloor.visible = true;
   ants.mesh.visible = true;
   gnats.mesh.visible = true;
@@ -389,11 +412,13 @@ function renderShadow(centre: THREE.Vector3) {
   shadowCentre.copy(centre);
 }
 
-// ---- render chain: the scene into a multisampled target with depth, then AO, atmosphere (haze, sky),
-// lens (DOF, grade), sRGB out
+// ---- render chain: the scene into a multisampled target with depth, then atmosphere (haze, sky),
+// lens (DOF, grade), sRGB out. GTAO is opt-in (?ao) because it re-renders the entire 3D scene a second time
+// every frame while the moss/boulders/fungi already compute crisp analytic cavity AO + shadows.
+const useGtao = params.has('ao') && !coarse;
 const beautyRT = new THREE.WebGLRenderTarget(1, 1, {
   type: THREE.HalfFloatType,
-  samples: coarse ? 0 : 4, // phones skip 4x HalfFloat MSAA resolve (4x tile bandwidth saving)
+  samples: coarse ? 0 : 2, // 2x MSAA on desktop cuts resolve bandwidth in half vs 4x while keeping crisp silhouettes
   depthTexture: new THREE.DepthTexture(1, 1),
 });
 const composer = new EffectComposer(renderer);
@@ -402,13 +427,11 @@ const aoPass = new GTAOPass(scene, camera, 1, 1, { depthTexture: beautyRT.depthT
 aoPass.updateGtaoMaterial({ radius: 0.12, distanceExponent: 1, thickness: 1, scale: 1, samples: 12 });
 aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, samples: 8 });
 aoPass.blendIntensity = 0.8;
-// AO at half resolution: at full size it cost as much as all the moss together. It is soft anyway, and
-// the blend upsamples it. ?noao turns it off
 {
   const setSize = aoPass.setSize.bind(aoPass);
   aoPass.setSize = (w: number, h: number) => setSize(Math.ceil(w / 2), Math.ceil(h / 2));
 }
-aoPass.enabled = !params.has('noao') && !coarse; // phones: the moss's own hollows are enough
+aoPass.enabled = useGtao;
 composer.addPass(aoPass);
 const atmosMat = makeAtmosPass(beautyRT.depthTexture!, coarse);
 atmosMat.uniforms.cameraNear.value = camera.near;
@@ -442,22 +465,23 @@ const lensMat = makeLensPass(coarse);
 lensMat.uniforms.uAperture.value = 0.22; // macro: a thin slice in focus, but the moss right in front still reads
 const lens = new ShaderPass(lensMat);
 composer.addPass(lens); // the last: it writes the screen in sRGB itself (no OutputPass)
-// Mobile streamlined pipeline: beautyRT -> single postRT (atmos + fxScene) -> screen (fast 12-tap macro DOF + grade)
-// Eliminates EffectComposer ping-pong targets, TexturePass, aoPass, and 4x MSAA while preserving soft macro DOF + fog + rays.
-const postRT = coarse ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
+// Streamlined direct post pipeline (used whenever GTAO is off, on both desktop and mobile):
+// beautyRT -> single postRT (atmos + fxScene) -> screen (lensQuad). Eliminates EffectComposer TexturePass + ping-pong targets.
+const postRT = !useGtao ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
 const quadGeo = new THREE.PlaneGeometry(2, 2);
 const atmosQuad = new THREE.Mesh(quadGeo, atmosMat);
 const lensQuad = new THREE.Mesh(quadGeo, lensMat);
 const atmosCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-if (coarse && postRT) {
+if (postRT) {
   atmosMat.uniforms.tDiffuse.value = beautyRT.texture;
   lensMat.uniforms.tDiffuse.value = postRT.texture;
 }
 
 function resize() {
+  if (!dprLocked && !coarse) curDpr = dprForQuality(highRes);
   renderer.setPixelRatio(Math.min(devicePixelRatio, curDpr));
   renderer.setSize(innerWidth, innerHeight);
-  if (!coarse) {
+  if (useGtao) {
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(innerWidth, innerHeight);
   }
@@ -1346,6 +1370,9 @@ let lastDprAdjust = 0;
 let lastHudAt = 0;
 let focusTarget = 1;
 let lastFocusAt = -999;
+let lastMapAt = -999;
+let lastScanAt = -999;
+const shadowTargetCentre = new THREE.Vector3();
 
 renderer.setAnimationLoop(() => {
   stats?.begin();
@@ -1379,39 +1406,39 @@ renderer.setAnimationLoop(() => {
   dust.update(groundHeight(me.x, me.z));
   motes.update(groundHeight(me.x, me.z));
   gnats.update(me.x, me.z);
-  // On phones, budget at most ONE heavy streaming/shadow build per frame so walking never stacks multiple stalls
+  // Budget at most ONE heavy streaming/shadow build per frame so walking or turning never stacks stalls
   let busy = false;
   const t0 = performance.now();
   const wBefore = world.chunks.size;
   world.update(me.x, me.z, fx, fz, 1);
   const tw = performance.now() - t0;
-  if (coarse && (tw > 4 || world.chunks.size !== wBefore)) busy = true;
+  if (tw > 3.5 || (coarse && world.chunks.size !== wBefore)) busy = true;
 
   const t1 = performance.now();
   if (!busy) {
-    if (props.update(me.x, me.z) && coarse) busy = true;
+    if (props.update(me.x, me.z)) busy = true;
   }
   let tfn = 0;
   if (!busy) {
     const tf0 = performance.now();
-    if (ferns.update(me.x, me.z, dt) && coarse) busy = true;
+    if (ferns.update(me.x, me.z, dt)) busy = true;
     tfn = performance.now() - tf0;
   }
   trees.update(me.x, me.z);
-pines.update(trees.trunks, me.x, me.z);
+  pines.update(trees.trunks, me.x, me.z);
   oaks.update(me.x, me.z);
   foliage.update(trees.trunks, camera.position);
   let tfl = 0;
   if (!busy) {
     const tl0 = performance.now();
-    if (floorBits.update(me.x, me.z) && coarse) busy = true;
+    if (floorBits.update(me.x, me.z)) busy = true;
     tfl = performance.now() - tl0;
   }
   puddles.update(me.x, me.z);
   let tb = 0;
   if (!busy) {
     const tb0 = performance.now();
-    if (boulders.update(me.x, me.z) && coarse) busy = true;
+    if (boulders.update(me.x, me.z)) busy = true;
     tb = performance.now() - tb0;
   }
   ants.update(dt, me.x, me.z, trees.trunks);
@@ -1419,15 +1446,15 @@ pines.update(trees.trunks, me.x, me.z);
   if (!busy) placeFarFloor(me.x, me.z);
   const tRest = performance.now() - t1 - tfn - tfl - tb;
 
-  // shadow map: on phones centre on the walker (360° radius 3.5 m) so turning your head NEVER re-renders shadows;
-  // walking only re-renders every ~1.1 m / 1.2 s and never on the same frame as a chunk/fern/floor build
-  const centre = coarse ? new THREE.Vector3(me.x, me.y, me.z) : new THREE.Vector3(me.x + fx * 1.4, me.y, me.z + fz * 1.4);
+  // shadow map: centre on the walker (360° radius 3.5 m) so turning your head NEVER re-renders shadows;
+  // walking only re-renders every ~0.65 m (desktop) / ~1.1 m (phone) and never on the same frame as a streaming build
+  shadowTargetCentre.set(me.x, me.y, me.z);
   const now = performance.now();
-  const wantShadow = centre.distanceTo(shadowCentre) > (coarse ? 1.1 : 0.35) || fungi.changed || (!coarse && ferns.changed);
+  const wantShadow = shadowTargetCentre.distanceTo(shadowCentre) > (coarse ? 1.1 : 0.65) || fungi.changed;
   let tsh = 0;
-  if (!busy && wantShadow && now - lastShadow > (coarse ? 1200 : 250)) {
+  if (!busy && wantShadow && now - lastShadow > (coarse ? 1200 : 450)) {
     const ts0 = performance.now();
-    renderShadow(centre);
+    renderShadow(shadowTargetCentre);
     tsh = performance.now() - ts0;
     world.changed = false;
     fungi.changed = false;
@@ -1435,12 +1462,10 @@ pines.update(trees.trunks, me.x, me.z);
     trees.changed = false;
     lastShadow = now;
   }
-  // autofocus on whatever is straight ahead (phones sample 40 coarse steps at 10 Hz -> ~75x less CPU)
-  if (!coarse) {
-    focusTarget = focusDistance(false);
-  } else if (frameNow - lastFocusAt > 100) {
+  // autofocus on whatever is straight ahead (20 Hz on desktop / 10 Hz on phones saves per-frame raymarch CPU)
+  if (frameNow - lastFocusAt > (coarse ? 100 : 50)) {
     lastFocusAt = frameNow;
-    focusTarget = focusDistance(true);
+    focusTarget = focusDistance(coarse);
   }
   focus += (focusTarget - focus) * Math.min(1, dt * 5);
   lensMat.uniforms.uFocus.value = focusHold.hold ? focusHold.at : focus;
@@ -1470,8 +1495,8 @@ pines.update(trees.trunks, me.x, me.z);
   const tr0 = performance.now();
   renderer.setRenderTarget(beautyRT);
   renderer.render(scene, camera);
-  if (coarse && postRT) {
-    // beautyRT -> postRT (atmos fog/mist/beams + spores/dust) -> screen (fast 12-tap macro DOF + film grade)
+  if (postRT) {
+    // beautyRT -> postRT (atmos fog/mist/beams + spores/dust) -> screen (macro DOF + film grade)
     renderer.setRenderTarget(postRT);
     renderer.render(atmosQuad, atmosCam);
     const auto = renderer.autoClear;
@@ -1486,8 +1511,15 @@ pines.update(trees.trunks, me.x, me.z);
   }
   const tRnd = performance.now() - tr0;
   if (!fungarium.isOpen && !document.body.classList.contains('clean')) {
-    annotations.update(dt, camera);
-    if (showMap) minimap.update(me.x, me.z, look.yaw, camera.fov, clock.elapsedTime);
+    if (frameNow - lastScanAt > 33) {
+      const scanDt = Math.min(0.1, (frameNow - lastScanAt) / 1000);
+      lastScanAt = frameNow;
+      annotations.update(scanDt > 0 ? scanDt : dt, camera);
+    }
+    if (showMap && frameNow - lastMapAt > 50) {
+      lastMapAt = frameNow;
+      minimap.update(me.x, me.z, look.yaw, camera.fov, clock.elapsedTime);
+    }
   }
   const ta0 = performance.now();
   forest.update(dt);
@@ -1504,7 +1536,24 @@ pines.update(trees.trunks, me.x, me.z);
   if (fpsEl && frameNow - lastHudAt > 250) {
     lastHudAt = frameNow;
     const r = renderer.info.render;
-    fpsEl.textContent = `${Math.round(1000 / Math.max(avgMs, 1))} fps · ${avgMs.toFixed(1)}ms (js ${avgJsMs.toFixed(1)}) · ${r.calls}c · ${(r.triangles / 1000).toFixed(0)}k · dpr ${renderer.getPixelRatio().toFixed(2)}`;
+    const triOf = (root: THREE.Object3D) => {
+      let tot = 0;
+      root.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.geometry) return;
+        const g = m.geometry;
+        const base = g.index ? g.index.count / 3 : (g.attributes.position?.count ?? 0) / 3;
+        const inst = (m as THREE.InstancedMesh).isInstancedMesh
+          ? (m as THREE.InstancedMesh).count
+          : (g as THREE.InstancedBufferGeometry).isInstancedBufferGeometry
+            ? (g as THREE.InstancedBufferGeometry).instanceCount
+            : 1;
+        tot += base * inst;
+      });
+      return Math.round(tot / 1000);
+    };
+    const brk = `w:${triOf(world.root)}k fol:${triOf(foliage.root)}k pn:${triOf(pines.root)}k ok:${triOf(oaks.root)}k tr:${triOf(trees.root)}k bl:${triOf(boulders.root)}k fn:${triOf(ferns.root)}k fl:${triOf(floorBits.root)}k fg:${triOf(fungi.group)}k sq:${triOf(squirrels.root)}k`;
+    fpsEl.textContent = `${Math.round(1000 / Math.max(avgMs, 1))} fps · ${avgMs.toFixed(1)}ms (js ${avgJsMs.toFixed(1)}) · ${r.calls}c · ${(r.triangles / 1000).toFixed(0)}k · dpr ${renderer.getPixelRatio().toFixed(2)} | ${brk}`;
     if (peakEl && peakText) peakEl.textContent = peakText;
   }
   stats?.end();

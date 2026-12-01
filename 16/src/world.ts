@@ -24,13 +24,13 @@ export {
 interface Lod { step: number; fronds: number }
 export function makeLods(coarse: boolean): Lod[] {
   return [
-    { step: coarse ? 0.025 : 0.016, fronds: coarse ? 3200 : 13000 },
-    { step: coarse ? 0.038 : 0.03, fronds: coarse ? 700 : 3000 },
+    { step: coarse ? 0.025 : 0.024, fronds: coarse ? 3200 : 4600 },
+    { step: coarse ? 0.038 : 0.038, fronds: coarse ? 700 : 800 },
     { step: 0.06, fronds: 0 },
   ];
 }
 // distance (to the chunk's nearest point) up to which each level is used; past the last, dropped. Phones see less.
-const LOD_RANGES = { fine: [2.0, 3.4, 6.0], coarse: [1.5, 2.6, 4.5] };
+const LOD_RANGES = { fine: [1.6, 3.0, 5.5], coarse: [1.5, 2.6, 4.5] };
 const LOD_HOLD = 0.35; // a chunk keeps its level this far past a boundary: no flip-flop as you turn
 
 export interface Chunk {
@@ -149,10 +149,11 @@ export function shellsForShadow(group: THREE.Object3D, on: boolean) {
 export function dressSurface(
   hooks: WorldHooks, geo: THREE.BufferGeometry, moss: Float32Array, species: Float32Array, count: number,
   frondCount: number, seed: number, frondWeight?: Float32Array, // where the fronds stand (by default, where there is moss)
+  shellCount = hooks.shells,
 ) {
   const group = new THREE.Group();
-  const shells = new THREE.InstancedMesh(geo, hooks.shellMat, hooks.shells);
-  shells.userData.shells = hooks.shells; // all its layers (the shadow pass draws only the lowest)
+  const shells = new THREE.InstancedMesh(geo, hooks.shellMat, shellCount);
+  shells.userData.shells = shellCount; // all its layers (the shadow pass draws only the lowest)
   // culled by the chunk's bounding sphere, padded for what the vertex shaders push out
   shells.boundingSphere = geo.boundingSphere ? geo.boundingSphere.clone() : null;
   group.add(shells);

@@ -342,7 +342,7 @@ export class Fungarium {
     const r = this.renderer!;
     const canvas = r.domElement;
     const stage = this.detail.querySelector<HTMLElement>('.stage')!;
-    const w = Math.round(Math.min(stage.clientWidth || 190, innerHeight * 0.36, 220));
+    const w = Math.round(Math.min(stage.clientWidth || 190, stage.clientHeight || 220, innerHeight * 0.36, 210));
     canvas.style.width = canvas.style.height = `${w}px`;
     r.setSize(w, w, false);
     this.camera.aspect = 1;

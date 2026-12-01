@@ -17,7 +17,7 @@ export interface Fronds {
 // Cached ribbon template attributes so mounting worker-built chunks does zero template rebuilding
 let cachedTpl: { pos: Float32Array; idx: Uint16Array } | null = null;
 function getRibbonTemplate() {
-  if (!cachedTpl) cachedTpl = COARSE ? ribbonTemplate(3, 1, 1, 4) : ribbonTemplate(4, 2, 1, 6);
+  if (!cachedTpl) cachedTpl = ribbonTemplate(3, 1, 1, 4);
   return cachedTpl;
 }
 
@@ -194,7 +194,7 @@ export function buildFronds(
   }
 
   // Phones use a lighter curved frond + 4-leaf rosette (16 tris instead of 24) so arches & star-moss stay natural
-  const tpl = COARSE ? ribbonTemplate(3, 1, 1, 4) : ribbonTemplate(4, 2, 1, 6);
+  const tpl = getRibbonTemplate();
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(tpl.pos, 3));
   geo.setIndex(new THREE.BufferAttribute(tpl.idx, 1));

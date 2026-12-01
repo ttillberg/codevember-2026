@@ -11,7 +11,7 @@ import { buildClimbMorphAtlas, evalClimbMorphs, MORPH_COUNT, CLIMB_STRIDE, type 
 
 const coarse = COARSE;
 const COUNT = coarse ? 1 : 3;
-const FUR_SHELLS = coarse ? 6 : 24;
+const FUR_SHELLS = coarse ? 6 : 16;
 const BONE_COUNT = 14;
 const ALERT_DIST = 4.4;
 const FLEE_DIST = 3.4;
@@ -1093,8 +1093,8 @@ export class Squirrels {
       sq.mesh.position.set(sq.x, sq.y, sq.z);
       sq.mesh.rotation.order = 'YXZ';
       sq.mesh.rotation.set(sq.pitch, sq.yaw, 0);
-      // Distance-based fur-shell LOD: distant squirrels need far fewer shells (huge mobile GPU saving)
-      sq.lodShells = dist < 3.6 ? FUR_SHELLS : dist < 6.5 ? Math.min(FUR_SHELLS, coarse ? 3 : 10) : dist < 10 ? Math.min(FUR_SHELLS, coarse ? 2 : 5) : 1;
+      // Distance-based fur-shell LOD: distant squirrels need far fewer shells
+      sq.lodShells = dist < 3.4 ? FUR_SHELLS : dist < 6.5 ? Math.min(FUR_SHELLS, coarse ? 3 : 8) : dist < 10 ? Math.min(FUR_SHELLS, coarse ? 2 : 4) : 1;
       sq.mesh.count = sq.lodShells;
       sq.mat.uniforms.uSpored.value = sq.spored;
       sq.mat.uniforms.uGrow.value = sq.sporeGrow;

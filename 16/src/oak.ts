@@ -17,8 +17,8 @@ const CELL = OAK_CELL; // one oak at most to a cell this big, and only in a clea
 const RANGE = COARSE ? 44 : 68;
 const MAX = COARSE ? 5 : 16;
 
-const OAK_NEAR = COARSE ? 0 : 16;
-const OAK_MID = COARSE ? 24 : 34;
+const OAK_NEAR = COARSE ? 0 : 9.5;
+const OAK_MID = COARSE ? 20 : 22;
 
 export type OakLod = -1 | 0 | 1 | 2; // -1 auto, 0 close, 1 mid, 2 far
 export interface Oak { x: number; z: number; turn: number; s: number }

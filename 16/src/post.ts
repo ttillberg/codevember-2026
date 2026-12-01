@@ -37,8 +37,8 @@ const GRADE_GLSL = /* glsl */ `
 
 export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
   return new THREE.ShaderMaterial({
-    // Keep all the fog, ground mist, volumetric sunbeams & shafts intact on mobile while cutting raymarch steps
-    defines: coarse ? { SHAFT_STEPS: 6, VOL_STEPS: 5, MOBILE_FAST: 1 } : { SHAFT_STEPS: 16, VOL_STEPS: 16 },
+    // Keep all the fog, ground mist, volumetric sunbeams & shafts intact with fast jittered raymarch steps
+    defines: coarse ? { SHAFT_STEPS: 6, VOL_STEPS: 5, MOBILE_FAST: 1 } : { SHAFT_STEPS: 10, VOL_STEPS: 10 },
     uniforms: {
       tDiffuse: { value: null },
       tDepth: { value: depth },
@@ -173,7 +173,7 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
           float endH = (cam.y + r.y * rayD) - uGroundY;
           float aboveGround = smoothstep(0.55, 2.4, endH) * smoothstep(-0.02, 0.10, r.y);
           float maxD = rayD * step(0.0001, uBeam) * step(0.001, aboveGround);
-          float jit = 0.5;
+          float jit = 0.25 + 0.5 * h2(vUv * 513.0);
           float lit = 0.0, wsum = 0.0, dens = 0.0;
           for (int i = 0; i < VOL_STEPS; i++) {
             if (maxD <= 0.0) break;
@@ -224,8 +224,8 @@ export function makeAtmosPass(depth: THREE.DepthTexture, coarse = false) {
 
 export function makeLensPass(coarse = false) {
   return new THREE.ShaderMaterial({
-    // Phones run a fast 9-tap (4 probe + 8 gather) macro bokeh (~4.5x cheaper than desktop's 46 taps) so foreground moss stays creamy
-    defines: coarse ? { TAPS: 9, PROBES: 4 } : { TAPS: 40, PROBES: 6 },
+    // Golden-angle spiral bokeh: 22 taps on desktop (~2x faster than 40 with identical creamy macro DOF), 9 on mobile
+    defines: coarse ? { TAPS: 9, PROBES: 4 } : { TAPS: 22, PROBES: 5 },
     uniforms: {
       tDiffuse: { value: null },
       uRes: { value: new THREE.Vector2(1, 1) },

@@ -8,20 +8,25 @@ export class Sound {
   ctx: AudioContext | null = null; // read by the forest's sounds too
   private noise: AudioBuffer | null = null;
   out: GainNode | null = null;
-  /** The mute: a gain after out, so the soundboard's master stays as it was. Remembered between visits. */
-  muted = (() => { try { return localStorage.getItem('16-muted') === '1'; } catch { return false; } })();
+  /** The mute: a gain after out, so the soundboard's master stays as it was. Sound starts on by default. */
+  muted = false;
   private hush: GainNode | null = null;
   send: AudioNode | null = null; // into the wood's reverb (forest.ts sets it), a little of each sound
   private v = new THREE.Vector3();
 
   constructor(private camera: THREE.Camera) {
     const wake = () => this.wake();
+    // Try starting immediately on load (plays right away when autoplay is permitted),
+    // and resume cleanly on the very first interaction if the browser suspended the context.
+    this.wake();
     addEventListener('pointerdown', wake, { capture: true });
     addEventListener('keydown', wake, { capture: true });
+    addEventListener('touchstart', wake, { capture: true, passive: true });
+    addEventListener('wheel', wake, { capture: true, passive: true });
   }
 
   private wake() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     const ctx = new AC();
@@ -36,11 +41,12 @@ export class Sound {
     this.out.connect(this.hush).connect(ctx.destination);
     this.ctx = ctx;
     this.noise = buf;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
   }
 
   mute(on: boolean) {
     this.muted = on;
-    try { localStorage.setItem('16-muted', on ? '1' : '0'); } catch { /* no storage */ }
+    if (!on) this.wake();
     if (this.ctx && this.hush) this.hush.gain.setTargetAtTime(on ? 0 : 1, this.ctx.currentTime, 0.05);
   }
 

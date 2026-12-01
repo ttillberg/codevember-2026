@@ -34,8 +34,8 @@ const MAX: Record<Kind, number> = {
 };
 // levels of detail for the lumps: near they were angular, 320 triangles in all. The shape is a noise of
 // the direction from the middle, so every level is the same stone. Sorted again as you move.
-const LUMP_LOD = [1.6, 4.0]; // near up to here, then mid, then far
-const LUMP_DETAIL = [coarse ? 4 : 12, coarse ? 3 : 6, coarse ? 2 : 3]; // (three's detail: 20 (d + 1)² triangles, 3,400 near, 320 far)
+const LUMP_LOD = [1.4, 3.6]; // near up to here, then mid, then far
+const LUMP_DETAIL = [coarse ? 4 : 6, coarse ? 3 : 4, coarse ? 2 : 2]; // (20*(d+1)² tris: 980 near, 500 mid, 180 far)
 const RESORT = coarse ? 1.2 : 0.35; // metres moved before the lumps are sorted into their levels again
 type Cell = Record<Kind, { m: number[]; d: number[] }>;
 export interface FloorSpot { id: string; x: number; y: number; z: number; name: string; latin: string; r: number }

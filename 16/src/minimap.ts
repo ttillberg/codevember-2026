@@ -70,7 +70,7 @@ export class Minimap {
   private hover: { x: number; y: number } | null = null;
   private pingAt = -1;
   private range = 13; // metres radius shown (scroll or click range label toggles 13 m <-> 25 m)
-  private size = 248;
+  private size = 320;
   private dpr = 1;
   private nextDraw = 0;
 
@@ -163,7 +163,7 @@ export class Minimap {
 
   private resize() {
     this.dpr = coarse ? Math.min(devicePixelRatio || 1, 1.5) : Math.min(devicePixelRatio || 1, 2);
-    this.size = innerWidth <= 640 ? 168 : 248;
+    this.size = (innerWidth <= 640 || coarse) ? 148 : 320;
     this.canvas.width = Math.round(this.size * this.dpr);
     this.canvas.height = Math.round(this.size * this.dpr);
     // Size offscreen contour canvas to 1:1 native display pixels so rotated contours stay razor-sharp
@@ -330,7 +330,7 @@ export class Minimap {
     const R = S * 0.5;
     const innerR = R - 2;
     const scale = innerR / this.range; // px per metre
-    const kScale = S / 248; // proportional UI stroke/dot scaling between 168px and 248px
+    const kScale = Math.min(1.12, S / 248); // keep hairlines & markers crisp and refined on the larger desktop radar
     // Heading-up transform: player forward is (-sin(yaw), -cos(yaw)); map screen UP is -Y
     const cy = Math.cos(yaw), sy = Math.sin(yaw);
     const toMap = (wx: number, wz: number): [number, number] => {

@@ -15,8 +15,8 @@ import { trunkFoot, trunkRadius, type Trunk } from './trees';
 import { COARSE } from './perf';
 
 const coarse = COARSE;
-const MAX_BOUGH = coarse ? 5500 : 28000, MAX_MID = coarse ? 900 : 4500;
-const MAX_LEAF = coarse ? 1500 : 6000, MAX_BIRCH_MID = coarse ? 450 : 1800, MAX_BIRCH_NEAR = coarse ? 1 : 280;
+const MAX_BOUGH = coarse ? 5500 : 18000, MAX_MID = coarse ? 900 : 1100;
+const MAX_LEAF = coarse ? 1500 : 4800, MAX_BIRCH_MID = coarse ? 450 : 520, MAX_BIRCH_NEAR = coarse ? 1 : 64;
 const HEIGHT = 30; // trees.ts
 
 export type FoliageLod = -1 | 0 | 1 | 2; // -1 auto, 0 close (3D needles), 1 mid (3D branched), 2 far (cards)
@@ -27,7 +27,8 @@ export type FoliageLod = -1 | 0 | 1 | 2; // -1 auto, 0 close (3D needles), 1 mid
  * hanging spruce curtains underneath (part = 1) cut into discrete vertical drapes in the fragment shader.
  */
 function boughGeometry() {
-  const main = new THREE.PlaneGeometry(1, 0.68, coarse ? 4 : 7, coarse ? 2 : 4);
+  // Far (> 9.5 m) conifer card: 4x2 arched upper spray + single 5x1 underside skirt (26 tris vs 112 -> 4.3x fewer tris!)
+  const main = new THREE.PlaneGeometry(1, 0.68, 4, 2);
   main.rotateX(-Math.PI / 2);
   main.translate(0.5, 0, 0);
   // gentle cross-arch & slight upward V-cupping toward outer shoots
@@ -66,12 +67,7 @@ function boughGeometry() {
       idx.push(a, b, a + 1, a + 1, b, b + 1);
     }
   };
-  if (coarse) {
-    skirt(0, 0.45, 5, 1);
-  } else {
-    skirt(0.04, 1.35, 7, 2);
-    skirt(-0.04, -1.35, 7, 2);
-  }
+  skirt(0, 0.45, 5, 1);
 
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -720,11 +716,11 @@ function boughModel(seed: number) {
 //  - LOD 0 (MODEL): individual 3D bottle-brush needles (< NEAR)
 //  - LOD 1 (MID):   3D forked woody limbs + 17 slender V-shoots + lower sub-shoots + cones (NEAR..MID)
 //  - LOD 2 (BOUGH): slender upturned J-curve card + forward-raked underside tufts (> MID)
-const NEAR = coarse ? 0 : 7.5;
-const MID = coarse ? 13.0 : 17.0;
+const NEAR = coarse ? 0 : 4.0;
+const MID = coarse ? 10.5 : 9.5;
 const FADE0 = 1.4;
-const FADE1 = 2.6;
-const MAX_NEAR = coarse ? 1 : 340;
+const FADE1 = 2.4;
+const MAX_NEAR = coarse ? 1 : 80;
 const CANOPY_SIZE = 96, CANOPY_PX = coarse ? 192 : 384; // metres, pixels: a quarter metre a pixel
 
 export class Foliage {

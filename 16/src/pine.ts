@@ -14,8 +14,10 @@ import { mulberry32 } from './noise';
 import { COARSE } from './perf';
 
 const MAX = COARSE ? 90 : 220;
-const PINE_NEAR = COARSE ? 0 : 8.5;
-const PINE_MID = COARSE ? 13 : 18.5;
+// Scots Pine crowns sit 12-19 m overhead so Mid LOD 1 (crooked limbs + bottle-brush pine sprays) is indistinguishable
+// from Close 3D needles from the forest floor while saving ~1M+ tris/frame (Preview Studio still uses full Close LOD 0).
+const PINE_NEAR = 0;
+const PINE_MID = COARSE ? 11 : 13.5;
 
 export type PineLod = -1 | 0 | 1 | 2; // -1 auto, 0 close, 1 mid, 2 far
 
@@ -545,27 +547,30 @@ function buildPineLodGeometry(skel: PineSkeleton, lod: 0 | 1 | 2, seed: number):
       u < 0.5 ? p0.clone().lerp(pMid, u * 2) : pMid.clone().lerp(pTip, (u - 0.5) * 2);
 
     if (lod === 2) {
-      // Far LOD 2: 1 central bushy V-dihedral pine spray + 6 alternating broad horizontal & domed cloudy sprays
-      pushPineSpray(p0, fwd, mainLen, lobe.rx * 0.40, mainLift, lobe.ao * 0.96, R(), 0.64);
-      for (let i = 0; i < sideStops.length; i++) {
-        const [u, sgn, spread, liftP] = sideStops[i];
+      // Far LOD 2 (> 13.5 m): 1 broad central bushy V-dihedral pine spray + 2 wide flanking sprays (~2.3x fewer tris!)
+      pushPineSpray(p0, fwd, mainLen * 1.12, lobe.rx * 0.52, mainLift, lobe.ao * 0.96, R(), 0.64);
+      const farStops: [number, number, number, number][] = [
+        [0.24, 1, 0.84, 0.12],
+        [0.36, -1, 0.82, 0.14],
+      ];
+      for (let i = 0; i < farStops.length; i++) {
+        const [u, sgn, spread, liftP] = farStops[i];
         const q0 = pointOnMain(u);
         const sDir = fwd.clone().multiplyScalar(0.76)
           .addScaledVector(side, sgn * (spread + (R() - 0.5) * 0.18))
           .addScaledVector(up, liftP + (R() - 0.5) * 0.08)
           .normalize();
-        const sLen = mainLen * (0.72 - 0.18 * u) * (0.88 + 0.26 * R());
-        const sLift = lobe.ry * (0.14 + 0.14 * R());
-        const sAo = lobe.ao * (sgn === 0 ? 1.06 : 0.88 + 0.14 * u);
-        pushPineSpray(q0, sDir, sLen, lobe.rx * (0.34 + 0.07 * (1 - u)), sLift, sAo, R(), 0.66);
+        const sLen = mainLen * (0.82 - 0.14 * u) * (0.88 + 0.24 * R());
+        const sLift = lobe.ry * (0.16 + 0.14 * R());
+        const sAo = lobe.ao * (0.90 + 0.14 * u);
+        pushPineSpray(q0, sDir, sLen, lobe.rx * 0.44, sLift, sAo, R(), 0.66);
       }
     } else if (lod === 1) {
-      // Mid LOD 1: forked woody twigs + 7 lush overlapping V-dihedral bottle-brush pine sprays + occasional pine cone
-      pushShootlet(p0, pMid, 0.011, 0.007);
-      pushShootlet(pMid, pTip, 0.007, 0.003);
-      pushPineSpray(p0, fwd, mainLen * 1.06, lobe.rx * 0.36, mainLift, lobe.ao * 0.96, R(), 0.62);
+      // Mid LOD 1 (0..13.5 m): primary woody shoot + 4 broad overlapping V-dihedral bottle-brush sprays + occasional cone
+      pushShootlet(p0, pTip, 0.010, 0.003);
+      pushPineSpray(p0, fwd, mainLen * 1.08, lobe.rx * 0.42, mainLift, lobe.ao * 0.96, R(), 0.62);
 
-      const nForks = COARSE ? 4 : sideStops.length;
+      const nForks = COARSE ? 3 : 4;
       for (let i = 0; i < nForks; i++) {
         const [u, sgn, spread, liftP] = sideStops[i];
         const q0 = pointOnMain(u);
@@ -573,18 +578,14 @@ function buildPineLodGeometry(skel: PineSkeleton, lod: 0 | 1 | 2, seed: number):
           .addScaledVector(side, sgn * (spread + (R() - 0.5) * 0.18))
           .addScaledVector(up, liftP + (R() - 0.5) * 0.09)
           .normalize();
-        const sLen = mainLen * (0.74 - 0.18 * u) * (0.88 + 0.26 * R());
+        const sLen = mainLen * (0.80 - 0.16 * u) * (0.88 + 0.24 * R());
         const sLift = lobe.ry * (0.14 + 0.14 * R());
-        const qMid = q0.clone().addScaledVector(sDir, sLen * 0.50).addScaledVector(up, sLift * 0.28);
-        const qEnd = q0.clone().addScaledVector(sDir, sLen * 0.90).addScaledVector(up, sLift * 0.85);
-        pushShootlet(q0, qMid, 0.006, 0.0035);
-        pushShootlet(qMid, qEnd, 0.0035, 0.0018);
-        const sAo = lobe.ao * (sgn === 0 ? 1.08 : 0.86 + 0.16 * u);
-        pushPineSpray(q0, sDir, sLen * 1.06, lobe.rx * (0.31 + 0.07 * (1 - u)), sLift, sAo, R(), 0.64);
+        const sAo = lobe.ao * (0.88 + 0.16 * u);
+        pushPineSpray(q0, sDir, sLen * 1.08, lobe.rx * (0.37 + 0.07 * (1 - u)), sLift, sAo, R(), 0.64);
       }
 
-      // Occasional compact oval woody Scots Pine cone tucked under outer forks (just like the photo!)
-      if (!COARSE && R() < 0.35) {
+      // Occasional compact oval woody Scots Pine cone tucked under outer forks
+      if (!COARSE && R() < 0.25) {
         const cPos = pointOnMain(0.45 + 0.25 * R()).add(v(0, -0.014, 0));
         pushPineCone(cPos, 0.056 + 0.016 * R(), 0.022 + 0.005 * R(), R());
       }
@@ -662,9 +663,19 @@ export function buildPineLods(seed = 27): PineLodGeos {
   };
 }
 
-let cachedForestPineLods: PineLodGeos[] | null = null;
-function getForestPineLods(): PineLodGeos[] {
-  if (!cachedForestPineLods) cachedForestPineLods = [27, 63, 91].map((s) => buildPineLods(s));
+let cachedForestPineLods: { far: THREE.BufferGeometry; mid: THREE.BufferGeometry; close: THREE.BufferGeometry | null }[] | null = null;
+function getForestPineLods() {
+  if (!cachedForestPineLods) {
+    // Live forest never uses 100k-tri Close LOD 0 overhead; skip building it to save ~300k tris of startup build & VRAM!
+    cachedForestPineLods = [27, 63, 91].map((s) => {
+      const skel = generatePineSkeleton(s);
+      return {
+        far: buildPineLodGeometry(skel, 2, s),
+        mid: buildPineLodGeometry(skel, 1, s),
+        close: PINE_NEAR > 0 ? buildPineLodGeometry(skel, 0, s) : null,
+      };
+    });
+  }
   return cachedForestPineLods;
 }
 
@@ -686,7 +697,7 @@ export function createPineMaterial(setup: (m: THREE.ShaderMaterial) => void, pre
  */
 export class Pines {
   readonly root = new THREE.Group();
-  private variants: { far: THREE.InstancedMesh; mid: THREE.InstancedMesh; close: THREE.InstancedMesh }[];
+  private variants: { far: THREE.InstancedMesh; mid: THREE.InstancedMesh; close: THREE.InstancedMesh | null }[];
   private placed: Trunk[] | null = null;
   private sortedAt = new THREE.Vector2(Infinity, Infinity);
 
@@ -703,7 +714,7 @@ export class Pines {
     this.variants = lodSets.map((lods) => ({
       far: make(lods.far),
       mid: make(lods.mid),
-      close: make(lods.close),
+      close: lods.close ? make(lods.close) : null,
     }));
   }
 
@@ -719,7 +730,7 @@ export class Pines {
       const hash = Math.abs(Math.imul(Math.round(t.x * 10), 0x45d9f3b) ^ Math.imul(Math.round(t.z * 10), 0x119de1f3));
       const vi = hash % this.variants.length;
       const d = Math.hypot(t.x - px, t.z - pz);
-      const lv = (PINE_NEAR > 0 && d < PINE_NEAR) ? 0 : d < PINE_MID ? 1 : 2;
+      const lv = (PINE_NEAR > 0 && this.variants[vi].close && d < PINE_NEAR) ? 0 : d < PINE_MID ? 1 : 2;
       const slot = counts[vi];
       if (slot[lv] >= MAX) continue;
       // Scale naturally from trunk's height/radius (~13.5..19.5 m tall cathedral woodland Scots Pines!)
@@ -729,15 +740,15 @@ export class Pines {
       s.set(sr, sy, sr);
       p.set(t.x, trunkFoot(t), t.z);
       m.compose(p, q, s);
-      const mesh = lv === 0 ? this.variants[vi].close : lv === 1 ? this.variants[vi].mid : this.variants[vi].far;
+      const mesh = lv === 0 ? this.variants[vi].close! : lv === 1 ? this.variants[vi].mid : this.variants[vi].far;
       mesh.setMatrixAt(slot[lv]++, m);
     }
     for (let vi = 0; vi < this.variants.length; vi++) {
       const vSet = this.variants[vi];
-      vSet.close.count = counts[vi][0];
+      if (vSet.close) { vSet.close.count = counts[vi][0]; vSet.close.instanceMatrix.needsUpdate = true; }
       vSet.mid.count = counts[vi][1];
       vSet.far.count = counts[vi][2];
-      vSet.close.instanceMatrix.needsUpdate = vSet.mid.instanceMatrix.needsUpdate = vSet.far.instanceMatrix.needsUpdate = true;
+      vSet.mid.instanceMatrix.needsUpdate = vSet.far.instanceMatrix.needsUpdate = true;
     }
   }
 }
