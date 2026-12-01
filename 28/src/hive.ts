@@ -40,6 +40,9 @@ export type Hive = {
   row(i: number): Float32Array;
   matrix(i: number, out: THREE.Matrix4): THREE.Matrix4;
   hide(i: number, on: boolean): void;
+  /** how much of a bee's coat of shells is drawn, 0 to 1 (a hero's too, its body hidden: the page fades its hair in
+   * as the shells fade out, so it does not change all at once) */
+  coat(i: number, show: number): void;
   /** the one bee the camera is on: it stays on the ground (no flying off, no going into a hole); -1 for none */
   hold(i: number): void;
   /** the script: send a bee on the ground up (it flies to its place in view.airAt), or one in the air home */
@@ -299,6 +302,7 @@ export function makeHive(
     slotOf.push(i - first);
   }
   const L = coat?.layers ?? 0;
+  const coatRow = row + 1; // (a shell's row: the bee's, and at its end how much of the coat is drawn)
 
   const group = new THREE.Group();
   // A slab: the bees of one ball. Their poses are written to its
@@ -322,11 +326,11 @@ export function makeHive(
       const shells = lv === 0 ? L : 0; // a coat of shells only on the low bees: on the smaller ones a hair is a pixel, and shells are noise
       const coatPlaces = new THREE.InstancedBufferAttribute(new Float32Array(n * shells * 16), 16);
       coatPlaces.setUsage(THREE.DynamicDrawUsage);
-      const coatWeights = new Float32Array(row * n * shells);
+      const coatWeights = new Float32Array(coatRow * n * shells);
       buckets.push({
         weights, places, coatPlaces, coatWeights, count: 0, meshes: [],
         morphs: new THREE.DataTexture(weights, row, n, THREE.RedFormat, THREE.FloatType),
-        coatMorphs: new THREE.DataTexture(coatWeights, row, Math.max(1, n * shells), THREE.RedFormat, THREE.FloatType),
+        coatMorphs: new THREE.DataTexture(coatWeights, coatRow, Math.max(1, n * shells), THREE.RedFormat, THREE.FloatType),
       });
     }
     slabs.push({ n, weights: new Float32Array(row * n), buckets });
@@ -450,7 +454,7 @@ export function makeHive(
       state: 'walk' as State, until: rand() * 6,
       size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
-      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, cool: 0, held: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, lv: 0, local: new THREE.Matrix4(),
+      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, cool: 0, held: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
       P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
       air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
       F: new THREE.Vector3(), V: new THREE.Vector3(), ou: new THREE.Vector3(), ow: new THREE.Vector3(), back: new THREE.Vector3(),
@@ -1021,10 +1025,13 @@ export function makeHive(
       if (b.mode === 2 || (b.air && (view.hideAir || bi >= view.airShown))) continue; // (in the ball; in the air, when they are not to be seen)
       if (b.hero) {
         counts[3]++;
-        continue;
+        if (b.coat <= 0 || !have[0]) continue;
       }
       // its level, by how large it is: a few per cent of give each way, or a bee at a boundary would flicker
-      if (view.force >= 1) b.lv = Math.min(3, view.force);
+      let show = 1;
+      if (b.hero) {
+        // (its level is the hero's: nothing to work out)
+      } else if (view.force >= 1) b.lv = Math.min(3, view.force);
       else if (cam) {
         const d = b.wp.distanceTo(camLocal);
         // (a bee of the inner ball is seen through the cells, a bare lot of them nearer than the outer ones look: it is
@@ -1035,7 +1042,10 @@ export function makeHive(
           while (b.lv > 1 && spent > BOUND[b.lv - 2] * 1.08) b.lv--;
           while (b.lv < 3 && spent < BOUND[b.lv - 1] * 0.92) b.lv++;
         }
+        // (the coat thins out before a bee goes to the level without one, so it never goes all at once)
+        show = THREE.MathUtils.smoothstep(spent, BOUND[0] * 1.08, BOUND[0] * 1.4);
       } else if (b.lv === 0) b.lv = 2;
+      if (b.hero) (b.lv = 1), (show = b.coat); // (a hero going or coming: only its shells, fading)
       // (a level whose geometry has not come yet is the nearest that has)
       let use = b.lv;
       while (use > 1 && !have[use - 1]) use--;
@@ -1046,11 +1056,13 @@ export function makeHive(
       const places = bucket.places.array as Float32Array;
       b.local.toArray(places, at * 16);
       for (let shell = 0; shell < (use === 1 ? L : 0); shell++) {
-        const coat = (at * L + shell) * row, plate = (at * L + shell) * 16;
+        const coat = (at * L + shell) * coatRow, plate = (at * L + shell) * 16;
         for (let k = 0; k < row; k++) bucket.coatWeights[coat + k] = from[mine + k];
+        bucket.coatWeights[coat + row] = show;
         for (let k = 0; k < 16; k++) (bucket.coatPlaces.array as Float32Array)[plate + k] = places[at * 16 + k];
       }
-      counts[use - 1]++;
+      if (b.hero) places.fill(0, at * 16, at * 16 + 16); // (a hero's body is the page's: here only its shells)
+      else counts[use - 1]++;
     }
     for (const slab of slabs) {
       for (const bucket of slab.buckets) {
@@ -1166,6 +1178,7 @@ export function makeHive(
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
+    coat: (i, show) => (bees[i].coat = show),
     lift(i) {
       const b = bees[i];
       if (!b.air && !b.mode && b.layer === 0) launch(b, true);

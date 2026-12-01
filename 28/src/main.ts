@@ -619,23 +619,29 @@ function plushFirst(g: THREE.BufferGeometry) {
 
 let cheapEye: THREE.Material | undefined;
 let cheapBody: THREE.Material | undefined; // (the chitin without its fine noise, for the sparser levels of a crowd)
-function shellMaterial(skin: THREE.Mesh) {
+/** showCol: the column of a shell's row that says how much of its coat is drawn (the hive's, fading a bee's coat), or -1 */
+function shellMaterial(skin: THREE.Mesh, showCol = -1) {
   plushFirst(skin.geometry);
   // (coverage by alpha is for drawing straight to the window: the fluff pass needs the alpha, and softens the edge itself)
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, alphaTest: 0.5, alphaToCoverage: FLUFF <= 0 });
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shellU, { uGrade: grade, uGlow: glow });
+    Object.assign(shader.uniforms, shellU, { uGrade: grade, uGlow: glow, uShowCol: { value: showCol } });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float _fur, _soft, _ao;
         attribute vec3 _furcol, _comb;
         uniform float uShells, uLong;
-        varying float vUp, vAo;
+        uniform int uShowCol;
+        varying float vUp, vAo, vShow;
         varying vec3 vRest0, vTone;
         varying vec2 vCoat;`)
       .replace('#include <project_vertex>', `
         vUp = (float(gl_InstanceID % int(uShells)) + 1.0) / uShells;   // in a crowd, bee after bee, each its shells
         vRest0 = position; vTone = _furcol; vCoat = vec2(_fur, _soft); vAo = _ao;
+        vShow = 1.0;
+        #ifdef USE_INSTANCING_MORPH
+          if (uShowCol >= 0) vShow = texelFetch(morphTexture, ivec2(uShowCol, gl_InstanceID), 0).r;
+        #endif
         {
           float len = uLong * max(_fur, 0.45 * smoothstep(0.03, 0.1, _fur)) * mix(0.55, 1.0, _soft);   // (short fur is at least a short coat: the plush ground shows through it as blobs)
           vec3 lie = _comb * mix(1.0, 0.4, _soft);
@@ -647,7 +653,7 @@ function shellMaterial(skin: THREE.Mesh) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uCell, uShow;${GRADE}
-        varying float vUp, vAo;
+        varying float vUp, vAo, vShow;
         varying vec3 vRest0, vTone;
         varying vec2 vCoat;
         float sh3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }`)
@@ -657,7 +663,7 @@ function shellMaterial(skin: THREE.Mesh) {
           float r1 = sh3(cell), r2 = sh3(cell + 17.0), r3 = sh3(cell + 31.0), r4 = sh3(cell + 47.0);
           float even = max(0.85, 1.0 - smoothstep(0.5, 0.9, vCoat.x));       // the coat is all of a length
           float reach = vUp / mix(mix(0.45, 0.82, even), 1.0, r2);  // 0 at this hair's root, 1 at its tip
-          if (r3 > uShow || reach > 1.0) discard;
+          if (r3 > uShow * vShow || reach > 1.0) discard;
           float across = length(fract(c) - 0.5 - (vec3(r1, r2, r4) - 0.5) * 0.4);
           // Seen edge on, a shell shows only the cross-section of each hair: a dot, and the shells are further apart
           // than the dots are wide, so it is dots in rows. The hair is made as much thicker as the surface is turned
@@ -1097,7 +1103,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
   if (crowd) {
     // the hive: every bee small, so the painted ground alone, and film for wings
     // and for a coat a few shells each, over the painted ground (?nofur: the ground alone)
-    const coat = body && !query.has('nofur') ? { material: shellMaterial(body), layers: HIVE_SHELLS } : undefined;
+    const coat = body && !query.has('nofur') ? { material: shellMaterial(body, names.length + 1), layers: HIVE_SHELLS } : undefined;
     shellU.uShells.value = HIVE_SHELLS;
     shellU.uShow.value = 1;
     bare.value = coat ? 0.75 : 1; // (most of the crowd has no shells over its ground: the ground is its coat)
@@ -1532,8 +1538,10 @@ canvas.addEventListener('pointerleave', () => nameAt(-1e4, -1e4));
 // nearest bees, as many as the quality allows (so many a size), are taken out of the crowd (their instance is
 // scaled to nothing) and drawn as the one bee is: the whole body, and its strands and tufts. A hero is a group of
 // the whole bee's three meshes and its hairs, put where the bee is and given its pose each frame; there are as many
-// as are needed, and one that is not any more goes back in the pool.
-type Hero = { group: THREE.Group; meshes: THREE.Mesh[]; hair: { mesh: THREE.Mesh; names: string[] }[] };
+// as are needed, and one that is not any more goes back in the pool. It does not change at once: its hairs come in
+// (so many of them drawn) as its shells in the crowd go, over HERO_FADE seconds, and the other way round as it goes back.
+type Hero = { group: THREE.Group; meshes: THREE.Mesh[]; hair: { mesh: THREE.Mesh; names: string[] }[]; fade: number; going: boolean };
+const HERO_FADE = 0.4;
 let heroBase: { body: THREE.Mesh; wing: THREE.Mesh; eye: THREE.Mesh; names: string[][] } | undefined;
 const heroPool: Hero[] = [];
 const heroes = new Map<number, Hero>();
@@ -1557,7 +1565,18 @@ function newHero(): Hero {
   for (const mesh of [body, blades, eye]) mesh.frustumCulled = false; // (a bee at the edge of the picture is posed by morphs: its rest-pose bounds are not where it is)
   group.matrixAutoUpdate = false;
   scene.add(group);
-  return { group, meshes: [body, blades, eye], hair: body.children.map((c, j) => ({ mesh: c as THREE.Mesh, names: base.names[j] })) };
+  const hero: Hero = { group, meshes: [body, blades, eye], hair: body.children.map((c, j) => ({ mesh: c as THREE.Mesh, names: base.names[j] })), fade: 0, going: false };
+  // (the heroes share their hairs' geometry: each draws its share of them, and puts the range back)
+  for (const { mesh } of hero.hair) {
+    const g = mesh.geometry, all = g.index ? g.index.count : g.getAttribute('position').count;
+    let was = 0;
+    mesh.onBeforeRender = () => {
+      was = g.drawRange.count;
+      g.drawRange.count = Math.round((Math.min(was, all) / PER) * hero.fade) * PER;
+    };
+    mesh.onAfterRender = () => void (g.drawRange.count = was);
+  }
+  return hero;
 }
 
 const heroAt: Record<string, number> = {}; // (a name's column in a row of weights; filled when the names are known)
@@ -1583,25 +1602,31 @@ function chooseHeroes() {
   }
   near.sort((a, b) => a[0] - b[0]);
   const want = new Set(near.slice(0, cap).map((n) => n[1]));
-  for (const [i, h] of heroes) {
-    if (want.has(i)) continue;
-    hive.hide(i, false);
-    h.group.visible = false;
-    heroPool.push(h);
-    heroes.delete(i);
-  }
+  for (const [i, h] of heroes) h.going = !want.has(i); // (it fades back into the crowd, see placeHeroes)
   for (const i of want) {
     if (heroes.has(i)) continue;
     const h = heroPool.pop() ?? newHero();
     h.group.visible = true;
+    h.fade = 0;
+    h.going = false;
     heroes.set(i, h);
     hive.hide(i, true);
+    hive.coat(i, 1);
   }
 }
 
-function placeHeroes() {
+function placeHeroes(dt: number) {
   if (!hive || !heroBase) return;
   for (const [i, h] of heroes) {
+    h.fade = THREE.MathUtils.clamp(h.fade + (h.going ? -dt : dt) / HERO_FADE, 0, 1);
+    hive.coat(i, 1 - h.fade);
+    if (h.going && h.fade <= 0) {
+      hive.hide(i, false);
+      h.group.visible = false;
+      heroPool.push(h);
+      heroes.delete(i);
+      continue;
+    }
     hive.matrix(i, heroMatrix);
     h.group.matrix.copy(heroMatrix); // (hive.matrix is already in the world: on the turning ball)
     h.group.matrixWorldNeedsUpdate = true;
@@ -1749,7 +1774,7 @@ function frame(t: number) {
     else hive.step(dt * slowNow); // (slowed, or held, in the dance's bullet time)
     lighting(dt);
     buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.06) / 1.4, 0, 1), lightOn.value, paused);
-    placeHeroes();
+    placeHeroes(dt);
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
   // the ball turns, not the camera (at 1, six degrees a second, as OrbitControls' turntable was)
