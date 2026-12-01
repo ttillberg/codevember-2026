@@ -2,13 +2,58 @@
 // some 230 times a second. Eight sawtooth voices a little apart in pitch, each slowly swelling and fading, through a
 // low pass (a crowd's buzz is its low part), and a rustle of filtered noise under them (feet and wings on comb).
 // It comes up with how close the camera is, goes dim and low when the light is off, and holds its breath when paused.
+// And a beat under it, 120 to the minute: a kick (a sine falling in pitch) on the beat, a hat (a tick of noise) between.
 // A browser lets a page make sound only after a touch: `start()` is called from one.
+
+/** a kick on every beat and a hat on every off beat, laid out a little ahead on the sound's own clock */
+function beat(ctx: AudioContext, out: AudioNode, bpm: number) {
+  const level = ctx.createGain();
+  level.gain.value = 1.4;
+  level.connect(out);
+  const tick = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.06), ctx.sampleRate), noise = tick.getChannelData(0);
+  for (let i = 0; i < noise.length; i++) noise[i] = Math.random() * 2 - 1;
+  const kick = (at: number) => {
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.setValueAtTime(150, at);
+    osc.frequency.exponentialRampToValueAtTime(42, at + 0.12);
+    gain.gain.setValueAtTime(1, at);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.32);
+    osc.connect(gain).connect(level);
+    osc.start(at);
+    osc.stop(at + 0.34);
+  };
+  const hat = (at: number) => {
+    const src = ctx.createBufferSource(), high = ctx.createBiquadFilter(), gain = ctx.createGain();
+    src.buffer = tick;
+    high.type = 'highpass';
+    high.frequency.value = 7000;
+    gain.gain.setValueAtTime(0.22, at);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
+    src.connect(high).connect(gain).connect(level);
+    src.start(at);
+  };
+  const every = 60 / bpm;
+  let next = ctx.currentTime + 0.1;
+  const origin = next; // (the first beat: the page's camera keeps time from it)
+  setInterval(() => {
+    if (next < ctx.currentTime) next = ctx.currentTime + 0.05; // (after a while away: on from now, not a burst of the missed ones)
+    while (next < ctx.currentTime + 0.15) {
+      kick(next);
+      hat(next + every / 2);
+      next += every;
+    }
+  }, 30);
+  return origin;
+}
 
 export function makeBuzz() {
   let ctx: AudioContext | undefined;
-  let master: GainNode, hum: GainNode, rustle: GainNode, tone: BiquadFilterNode;
+  let master: GainNode, hum: GainNode, rustle: GainNode, tone: BiquadFilterNode, music: GainNode | undefined;
+  const MUSIC = new URLSearchParams(location.search).get('music') !== '0'; // (?music=0: the synthesised beat instead)
   const voices: OscillatorNode[] = [];
   let muted = false;
+  let beatOrigin: number | undefined;
+  const BPM = Number(new URLSearchParams(location.search).get('bpm') ?? 120);
 
   function build() {
     ctx = new AudioContext();
@@ -22,6 +67,28 @@ export function makeBuzz() {
     hum = ctx.createGain();
     hum.gain.value = 0.5;
     tone.connect(hum).connect(master);
+    // Under it, music: hive-music.mp3 (made with ElevenLabs: dystopian 80s synths, no drums, 120 to the minute), looped,
+    // the dance keeping time from where it starts. Or (?music=0) a beat made here: a kick on every beat, a hat between.
+    const bpm = Number(new URLSearchParams(location.search).get('bpm') ?? 120);
+    if (MUSIC) {
+      const c = ctx, gain = (music = c.createGain());
+      gain.gain.value = 0;
+      gain.connect(c.destination);
+      fetch(`${import.meta.env.BASE_URL}hive-music.mp3`)
+        .then((r) => r.arrayBuffer())
+        .then((b) => c.decodeAudioData(b))
+        .then((buffer) => {
+          const song = c.createBufferSource();
+          song.buffer = buffer;
+          song.loop = false; // (once: the page ends with it)
+          song.connect(gain);
+          const at = c.currentTime + 0.05;
+          song.start(at);
+          beatOrigin = at;
+        })
+        .catch(() => {});
+    } else if (bpm > 0) beatOrigin = beat(ctx, master, bpm);
+    if (MUSIC) return; // (with the music, no hum and no rustle: only it)
     for (let i = 0; i < 8; i++) {
       const voice = ctx.createOscillator(), swell = ctx.createGain(), slow = ctx.createOscillator(), depth = ctx.createGain();
       voice.type = 'sawtooth';
@@ -69,12 +136,20 @@ export function makeBuzz() {
     get started() {
       return !!ctx;
     },
+    /** how many beats since the first, by the sound's own clock (what is heard, less the time to the speaker); undefined
+     * until the sound has started */
+    beats(): number | undefined {
+      if (!ctx || beatOrigin === undefined || ctx.state !== 'running') return undefined;
+      return (ctx.currentTime - (ctx.outputLatency || 0) - beatOrigin) * (BPM / 60);
+    },
     /**
      * `near`: 0 far to 1 as close as the camera goes; `light`: 0 to 1 the lamp; `held`: paused
      */
     update(near: number, light: number, held: boolean) {
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
+      music?.gain.setTargetAtTime(muted ? 0 : held ? 0.12 : 0.6, now, 0.4); // (the music at its own level, low when paused)
+      if (MUSIC) return;
       const level = muted ? 0 : held ? 0.012 : 0.03 + 0.13 * near * near;
       master.gain.setTargetAtTime(level * (0.45 + 0.55 * light), now, 0.25);
       // light off: slower and duller, the cold hive; close: more of the top, the wings themselves

@@ -1603,7 +1603,7 @@ function placeHeroes() {
   if (!hive || !heroBase) return;
   for (const [i, h] of heroes) {
     hive.matrix(i, heroMatrix);
-    h.group.matrix.multiplyMatrices(hive.group.matrixWorld, heroMatrix); // (on the turning ball)
+    h.group.matrix.copy(heroMatrix); // (hive.matrix is already in the world: on the turning ball)
     h.group.matrixWorldNeedsUpdate = true;
     poseHero(h, hive.row(i));
   }
@@ -1668,7 +1668,7 @@ const drew = { tris: 0, calls: 0 };
 function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
-    const focus = camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus;
+    const focus = choreFocus ?? Math.max(0.15, camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus);
     const done = post.render(scene, camera, { focus, dof: tune.dof, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
     drew.tris = done.tris;
     drew.calls = done.calls;
@@ -1746,15 +1746,18 @@ function frame(t: number) {
     // who is a hero is settled before the crowd is filled: a bee let go after it was filled would be in neither for a frame
     if (heroTick++ % 6 === 0) chooseHeroes();
     if (paused) hive.refresh();
-    else hive.step(dt);
+    else hive.step(dt * slowNow); // (slowed, or held, in the dance's bullet time)
     lighting(dt);
     buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.06) / 1.4, 0, 1), lightOn.value, paused);
     placeHeroes();
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
   // the ball turns, not the camera (at 1, six degrees a second, as OrbitControls' turntable was)
-  if (hive && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt;
+  if (hive && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt * slowNow;
+  slowNow += (choreSlow - slowNow) * (1 - Math.exp(-dt * 10)); // (into and out of it in a tenth of a second or so)
+  choreograph();
   controls.update();
+  choreLookAt();
   if (hive) cost(t);
   else detail();
   anatomy();
@@ -1778,6 +1781,291 @@ canvas.addEventListener('pointermove', (e) => {
   hoverRay.setFromCamera(hoverAt, camera);
   hive.scare(hoverRay.ray.origin, hoverRay.ray.direction);
 });
+
+// The camera's dance, to the beat (?bpm, 120). A step is a bar, four beats (?step=), a round four steps, on one bee on the ground;
+// the next round goes over to a bee near it. Its first two steps are a place each round the bee (above it, in front of its face, at its side, behind
+// it; nearer or further), reached quick (a third of a step). Its last two are one of:
+//   shots  two more places
+//   scan   on, steadily, low over the ball, looking a little ahead (the next round on the bee under the camera)
+//   orbit  round the bee, low, a third of a turn
+//   push   down onto it from high above, in close
+//   pull   up and away from it until the whole ball is seen
+//   chase  close behind a bee in the air as it flies
+//   crane  from low at its side up over it
+//   bullet time: the bees all but still (and, now and then, quite still), the camera half way round the bee, low
+//   globe  out and round the whole ball, a third of a turn, the bees slowed
+// By the sound's clock once it plays, so it is on the beat heard; before, by the page's. A hand on the scene (a drag, a
+// wheel) takes over, and it starts again after a while left alone. ?still for none.
+const CHORE = !!crowd && !query.has('still');
+const AT = Number(query.get('at')) || 0; // (?at=N: without the music, start N beats into the song: to look at a part of it)
+const GLIDE = Number(query.get('glide')) || 1; // (how much of a step the camera takes to get to its next place)
+const STEP = Number(query.get('step')) || 4; // beats to a step of the dance (a bar: half as many moves as at two)
+/** the places round a bee: from where (0 above, 1 in front, 2 its left, 3 behind, 4 its right) and how near (a size) */
+const SHOTS = [
+  { view: 0, size: 4 }, { view: 1, size: 6 }, { view: 2, size: 5 }, { view: 0, size: 10 },
+  { view: 3, size: 6 }, { view: 4, size: 5 }, { view: 1, size: 10 }, { view: 0, size: 2.5 },
+];
+const MOVES = ['shots', 'scan', 'orbit', 'push', 'pull', 'chase', 'crane', 'orbit', 'push', 'shots', 'bullet', 'bullet', 'globe', 'globe'] as const;
+let choreSlow = 1, slowNow = 1; // (how fast the hive's time runs: the dance slows it, for bullet time)
+const hash = (n: number, k: number) => (((Math.sin(n * k + 4.1) * 43758.5453) % 1) + 1) % 1;
+// The dance begins with a long close up (the first 80 beats of the song): the one bee, circling just above its shoulders.
+const shotOf = (beat: number) => SHOTS[Math.floor(hash(beat, 12.9898) * SHOTS.length)];
+const moveOf = (round: number) => MOVES[Math.floor(hash(round, 39.346) * MOVES.length)];
+let choreLeft = 0;
+canvas.addEventListener('pointerdown', () => (choreLeft = performance.now() + 8000));
+canvas.addEventListener('wheel', () => (choreLeft = performance.now() + 8000), { passive: true });
+let choreHeard = false, ended = false;
+let choreFirst: number | undefined; // (the round the dance began on: the intro counts from it)
+let choreRound = -1, choreBee = -1, choreBeat = -1, choreOn = false, choreMoving = false, choreUnder = false, choreFlyer = -1;
+let choreFocus: number | undefined; // (cm: where the lens is sharp: on the bee)
+const choreFrom = new THREE.Vector3(), choreLookFrom = new THREE.Vector3(), choreLook = new THREE.Vector3();
+const choreDir = new THREE.Vector3(), choreAt = new THREE.Vector3(), choreTo = new THREE.Vector3(), choreToLook = new THREE.Vector3(), choreWay = new THREE.Vector3();
+const moveFrom = new THREE.Vector3(), moveAxis = new THREE.Vector3(), flyerWas = new THREE.Vector3(), flyerWay = new THREE.Vector3(0, 0, 1);
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const choreHead = new THREE.Vector3(0, 0, 1), shake = new THREE.Vector3();
+const WORLD_UP = new THREE.Vector3(0, 1, 0), choreUp = new THREE.Vector3(0, 1, 0), choreUpFrom = new THREE.Vector3(0, 1, 0);
+function choreograph() {
+  choreOn = false;
+  choreFocus = undefined;
+  choreSlow = 1;
+  if (hive) (hive.view.hideAir = false), (hive.view.letter = null);
+  if (!CHORE || !hive || paused || performance.now() < choreLeft) return;
+  const bpm = Number(query.get('bpm') ?? 120) || 120;
+  // (a step of the dance is a bar, four beats: ?step=2 for twice as many moves)
+  const heard = buzz?.beats();
+  if ((heard !== undefined) !== choreHeard) (choreHeard = heard !== undefined), (choreFirst = undefined); // (the song began: the dance starts over with it)
+  const beats = (heard ?? ((performance.now() / 1000) * (bpm / 60) + AT) % 360) / STEP;
+  const beat = Math.floor(beats), round = Math.floor(beat / 4);
+  const song = beats * STEP;
+  choreFirst ??= round;
+  const intro = song < 80;
+  // Calm, with bursts: mostly the camera takes a new place every other step, slowly, all the way there; now and then (a
+  // round in five, after the close up and not while the letters are made) a burst, a new place on every beat, quick.
+  const lettering0 = song >= 280 && song < 340;
+  const burst = !intro && !lettering0 && hash(round, 3.31) < 0.2;
+  const key = burst ? Math.floor(song) : Math.floor(beat / 2) * 2; // (the unit the camera's places change at: a beat, or two steps)
+  const into = burst ? song - key : (beats - key) / 2, glide = burst ? 0.35 : GLIDE;
+  hive.view.hideAir = intro; // (the long close up begins with the ground alone: no bees in the air until it is over)
+  // The song, in beats (360 of them, three minutes): the close up (to 80), chaos that turns out to have an order in it (the
+  // bees in the air come into a kaleidoscope from 80 to 160, those on the ground from 120 to 200), the kaleidoscope
+  // (a new motif every 32 beats), CODEVEMBER 2026 a letter at a time in the air (280 to 340), and the end.
+  hive.view.order = THREE.MathUtils.clamp((song - 80) / 80, 0, 1) ** 2;
+  hive.view.groundOrder = THREE.MathUtils.clamp((song - 120) / 80, 0, 1) ** 2;
+  hive.view.motif = Math.floor(Math.max(0, song - 200) / 32);
+  const letterAt = Math.floor((song - 280) / 4), lettering = letterAt >= 0 && letterAt < WORDS.length;
+  if (lettering) placeLetter(WORDS[letterAt]);
+  if (song >= 360 && buzz?.beats() !== undefined && !ended) {
+    ended = true;
+    pause(true); // (the song is over: the hive holds still)
+  }
+  // no cuts: from one place to the next the camera moves, all the step long, easing in and out (?glide=0.35 for snaps)
+  const k = Math.min(1, into / glide);
+  let ease = smooth(k);
+  const R = hive.radius;
+  // a new round: over to a bee near the one it was on (the first time, one on the side it sees; after a scan, a chase or
+  // a pull, the one most under the camera); it stays put while the camera is on it
+  if (round !== choreRound || choreBee < 0 || !onGround(choreBee)) {
+    choreRound = round;
+    if (intro && choreBee >= 0 && onGround(choreBee)) {} // (the intro: the same bee)
+    else choreBee = choreUnder ? pickBee(true) : choreBee >= 0 && onGround(choreBee) ? pickNear(choreBee) : pickBee();
+    choreUnder = false;
+    hive.hold(choreBee);
+  }
+  const move = moveOf(round), moving = !intro && !burst && move !== 'shots' && beat - round * 4 >= 2;
+  const t = (beats - (round * 4 + 2)) / 2; // (0 to 1 through a move)
+  // where the camera was, and what it looked at, as the beat began: it goes from there to this beat's place
+  if (key !== choreBeat) {
+    choreBeat = key;
+    choreFrom.copy(camera.position);
+    choreLookFrom.copy(choreLook);
+    choreUpFrom.copy(choreUp);
+  }
+  if (moving && !choreMoving) {
+    // as a move begins: what it needs to know of where it starts
+    moveFrom.copy(camera.position).normalize();
+    moveAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).cross(moveFrom).normalize();
+    if (move === 'chase') choreFlyer = pickFlyer();
+    if (move === 'scan' || move === 'chase' || move === 'pull') choreUnder = true;
+  }
+  choreMoving = moving;
+  let bee = choreBee >= 0;
+  if (bee) {
+    hive.where(choreBee, choreAt).applyMatrix4(hive.group.matrixWorld);
+    choreWay.copy(hive.info(choreBee).f).transformDirection(hive.group.matrixWorld); // (its heading, in the world)
+    choreHead.copy(choreWay);
+  }
+  const up = choreDir.copy(choreAt).normalize();
+  if (lettering) {
+    // wide, square on to the ball, the letters between
+    choreTo.copy(camera.position).normalize().multiplyScalar(home * 1.05);
+    choreToLook.set(0, 0, 0);
+    choreFocus = home * 1.05 - R * 1.75;
+    bee = false;
+  } else if (intro && bee) {
+    // The long close up it begins with: round and round the bee, just above its shoulders, a turn every eight steps,
+    // looking down at its back and head. Steady: after the first step it is not re-aimed on each beat, it is on its way.
+    const a = (beats - choreFirst * 4) * ((Math.PI * 2) / 8), d = 1.7, left = moveAxis.crossVectors(up, choreWay).normalize();
+    choreTo.copy(choreAt).addScaledVector(choreWay, Math.cos(a) * d).addScaledVector(left, Math.sin(a) * d).addScaledVector(up, 1.1);
+    if (beat > choreFirst * 4) ease = 1;
+  } else if (moving && move === 'scan') {
+    const SCAN = 9, HIGH = 3; // (cm along the ball, cm over it)
+    choreTo.copy(moveFrom).applyAxisAngle(moveAxis, (t * SCAN) / R).multiplyScalar(R + HIGH);
+    choreToLook.copy(moveFrom).applyAxisAngle(moveAxis, (t * SCAN + 2.5) / R).multiplyScalar(R);
+    bee = false;
+  } else if (moving && move === 'chase' && choreFlyer >= 0) {
+    hive.where(choreFlyer, choreToLook).applyMatrix4(hive.group.matrixWorld);
+    if (choreToLook.distanceToSquared(flyerWas) > 1e-6) flyerWay.subVectors(choreToLook, flyerWas).normalize();
+    flyerWas.copy(choreToLook);
+    choreTo.copy(choreToLook).addScaledVector(flyerWay, -3.5).addScaledVector(moveFrom.copy(choreToLook).normalize(), 1.2);
+    choreFocus = choreTo.distanceTo(choreToLook);
+    bee = false;
+  } else if (bee && moving && move === 'orbit') {
+    // round it a third of a turn, low (from in front, round by its left)
+    const a = t * 2.1, d = 3.2, left = moveAxis.crossVectors(up, choreWay).normalize();
+    choreTo.copy(choreAt).addScaledVector(choreWay, Math.cos(a) * d).addScaledVector(left, Math.sin(a) * d).addScaledVector(up, d * 0.35);
+  } else if (bee && moving && move === 'push') {
+    choreTo.copy(up).multiplyScalar(R + 12 + (1.6 - 12) * smooth(t)); // (from 12 cm over it to just over it)
+  } else if (bee && moving && move === 'pull') {
+    choreTo.copy(up).multiplyScalar(R + 1.8 + (home - R - 1.8) * t * t); // (up and away, faster as it goes)
+  } else if (moving && move === 'globe') {
+    // out to where the whole ball is seen, and round it a third of a turn about an axis across the picture, slowed
+    choreSlow = 0.25;
+    const out = home * 0.9;
+    choreTo.copy(moveFrom).applyAxisAngle(moveAxis, smooth(t) * 2.1).multiplyScalar(out);
+    choreToLook.set(0, 0, 0);
+    choreFocus = out - (R + 0.8);
+    choreUnder = true;
+    bee = false;
+  } else if (bee && moving && move === 'bullet') {
+    // the hive held (a round in three quite still, the rest at a twentieth), the camera half way round the bee, low, as
+    // in the films
+    choreSlow = hash(round, 7.31) < 0.33 ? 0 : 0.05;
+    const a = -Math.PI / 2 + smooth(t) * Math.PI, d = 2.8, left = moveAxis.crossVectors(up, choreWay).normalize();
+    choreTo.copy(choreAt).addScaledVector(choreWay, Math.cos(a) * d).addScaledVector(left, Math.sin(a) * d).addScaledVector(up, d * 0.25);
+  } else if (bee && moving && move === 'crane') {
+    // from low at its side, up and over it
+    const a = smooth(t) * 1.45, d = 3, left = moveAxis.crossVectors(up, choreWay).normalize();
+    choreTo.copy(choreAt).addScaledVector(left, Math.cos(a) * d).addScaledVector(up, 0.3 + Math.sin(a) * d);
+  } else if (bee) {
+    const shot = shotOf(key), d = Math.max(1.5, (home - R) / shot.size);
+    if (shot.view === 0) choreTo.copy(up).multiplyScalar(R + d);
+    else {
+      if (shot.view === 2 || shot.view === 4) choreWay.crossVectors(up, choreWay).normalize(); // (its left)
+      if (shot.view === 3 || shot.view === 4) choreWay.negate(); // (behind it, its right)
+      choreTo.copy(choreAt).addScaledVector(choreWay, d * 0.95).addScaledVector(up, d * 0.35);
+    }
+  } else {
+    choreTo.copy(camera.position).normalize().multiplyScalar(home);
+    choreToLook.set(0, 0, 0);
+  }
+  if (bee) {
+    choreToLook.copy(choreAt);
+    if (intro) choreToLook.addScaledVector(up, 0.3); // (its shoulders)
+    choreFocus = choreTo.distanceTo(choreToLook);
+  } else if (move === 'scan' && moving) choreFocus = choreTo.distanceTo(choreToLook);
+  camera.position.lerpVectors(choreFrom, choreTo, ease);
+  choreLook.lerpVectors(choreLookFrom, choreToLook, ease);
+  // the picture's up: on a bee, the ball's up where it is (the ground level in the picture, wherever on the ball it is)
+  // (looking straight down on it, the ball's up is the way the camera looks: then its heading is up, the bee pointing up the picture)
+  const looking = choreAt.copy(choreToLook).sub(choreTo).normalize();
+  const pictureUp = bee ? (Math.abs(looking.dot(up)) > 0.9 ? choreHead : up) : WORLD_UP;
+  choreUp.lerpVectors(choreUpFrom, pictureUp, ease).normalize();
+  if (choreUp.lengthSq() < 0.5) choreUp.copy(pictureUp);
+  // close on a bee, the camera is held in a hand: a little shake, more the nearer (none from five centimetres out)
+  const near = bee && choreFocus !== undefined ? THREE.MathUtils.clamp((5 - choreFocus) / 3.5, 0, 1) : 0;
+  if (near > 0) {
+    const tt = performance.now() / 1000, amp = 0.035 * near;
+    shake.set(Math.sin(tt * 7.3) + 0.5 * Math.sin(tt * 13.1 + 1), Math.sin(tt * 6.1 + 2) + 0.5 * Math.sin(tt * 11.7), Math.sin(tt * 8.9 + 4) + 0.5 * Math.sin(tt * 15.3 + 3));
+    camera.position.addScaledVector(shake, amp);
+    choreLook.addScaledVector(shake.set(Math.sin(tt * 5.3 + 1), Math.sin(tt * 4.7 + 3), Math.sin(tt * 6.7)), amp * 0.6);
+  }
+  choreOn = true;
+}
+/** after the controls: the camera looks where the dance has it look (the bee) */
+function choreLookAt() {
+  if (!choreOn) return;
+  camera.up.copy(choreUp);
+  if (Math.abs(choreAt.copy(choreLook).sub(camera.position).normalize().dot(choreUp)) > 0.995) camera.up.copy(choreHead); // (never up along the look)
+  camera.lookAt(choreLook);
+  camera.up.copy(WORLD_UP); // (the controls keep to the world's)
+}
+function onGround(i: number) {
+  const o = hive!.info(i);
+  return o.air === 0 && !hive!.lofi(i);
+}
+/** a bee on the ground on the side of the ball the camera sees, at random; or (under) the one most under the camera */
+function pickBee(under = false) {
+  choreDir.copy(camera.position).normalize();
+  const near: number[] = [];
+  let best = -1, bestDot = -1;
+  for (let i = 0; i < hive!.count; i++) {
+    if (!onGround(i)) continue;
+    const dot = hive!.where(i, choreAt).applyMatrix4(hive!.group.matrixWorld).normalize().dot(choreDir);
+    if (dot > 0.85) near.push(i);
+    if (dot > bestDot) (bestDot = dot), (best = i);
+  }
+  if (under) return best;
+  return near.length ? near[Math.floor(Math.random() * near.length)] : -1;
+}
+/** a bee on the ground near this one (a bee's length to a few away), at random; or, none near, one anywhere it sees */
+function pickNear(from: number) {
+  hive!.where(from, choreDir).applyMatrix4(hive!.group.matrixWorld);
+  const near: number[] = [];
+  for (let i = 0; i < hive!.count; i++) {
+    if (i === from || !onGround(i)) continue;
+    const d = hive!.where(i, choreAt).applyMatrix4(hive!.group.matrixWorld).distanceTo(choreDir);
+    if (d > 1.2 && d < 5) near.push(i);
+  }
+  return near.length ? near[Math.floor(Math.random() * near.length)] : pickBee();
+}
+
+/** a bee out on its round, on the camera's side of the ball and not far out, at random */
+function pickFlyer() {
+  choreDir.copy(camera.position).normalize();
+  const near: number[] = [];
+  for (let i = 0; i < hive!.count; i++) {
+    if (hive!.info(i).air !== 1) continue;
+    hive!.where(i, choreAt).applyMatrix4(hive!.group.matrixWorld);
+    if (choreAt.length() < hive!.radius * 2.2 && choreAt.normalize().dot(choreDir) > 0.6) near.push(i);
+  }
+  const i = near.length ? near[Math.floor(Math.random() * near.length)] : -1;
+  if (i >= 0) hive!.where(i, flyerWas).applyMatrix4(hive!.group.matrixWorld);
+  return i;
+}
+
+// CODEVEMBER 2026, a letter at a time, made by the bees in the air: each letter a set of points (where a picture of it,
+// in the title's face, is inked), on a plane between the camera and the ball, square on to the camera
+const WORDS = 'CODEVEMBER 2026'.split('');
+const glyphs = new Map<string, Float32Array<ArrayBufferLike>>();
+function glyph(c: string) {
+  let pts = glyphs.get(c);
+  if (pts) return pts;
+  const S = 96, ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  ctx.canvas.width = ctx.canvas.height = S;
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 84px "IBM Plex Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(c, S / 2, S / 2 + 4);
+  const data = ctx.getImageData(0, 0, S, S).data, list: number[] = [];
+  for (let y = 0; y < S; y += 3) for (let x = 0; x < S; x += 3) if (data[(y * S + x) * 4 + 3] > 128) list.push(x / S - 0.5, 0.5 - y / S);
+  pts = new Float32Array(list);
+  glyphs.set(c, pts);
+  return pts;
+}
+const letterPlane = { points: new Float32Array() as Float32Array<ArrayBufferLike>, centre: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), size: 1 };
+const toBall = new THREE.Matrix4();
+function placeLetter(c: string) {
+  if (!hive) return;
+  hive.group.updateMatrixWorld();
+  toBall.copy(hive.group.matrixWorld).invert();
+  letterPlane.points = glyph(c);
+  letterPlane.size = hive.radius * 1.6;
+  letterPlane.centre.copy(camera.position).normalize().multiplyScalar(hive.radius * 1.75).applyMatrix4(toBall);
+  letterPlane.right.setFromMatrixColumn(camera.matrixWorld, 0).transformDirection(toBall);
+  letterPlane.up.setFromMatrixColumn(camera.matrixWorld, 1).transformDirection(toBall);
+  hive.view.letter = letterPlane;
+}
 
 // a window can change its size without saying so (a phone's tab coming to the front): the canvas itself is watched
 window.addEventListener('resize', resize);
