@@ -23,7 +23,9 @@ export type Hive = {
   /** what the crowd is drawn for: where the camera is, how many device pixels high the picture is, the quality
    * (1, 2, 4: so many fourths of the pixels a level wants are spent), and a level to hold (1 to 3, or -1) */
   view: {
-    camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean;
+    camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
+    groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
+    airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number;
     order: number; groundOrder: number; motif: number;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
   };
@@ -441,7 +443,7 @@ export function makeHive(
   }
   const bees = Array.from({ length: count }, (_, i) => {
     return {
-      layer: layerOf[i], slot: slotOf[i], speed: 0, turn: 0, phase: rand() * 6.283,
+      id: i, layer: layerOf[i], slot: slotOf[i], speed: 0, turn: 0, phase: rand() * 6.283, spare: false,
       state: 'walk' as State, until: rand() * 6,
       size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
@@ -485,10 +487,49 @@ export function makeHive(
     const along = Math.abs(v.dot(x.f)) / d, across = Math.sqrt(Math.max(0, 1 - along * along));
     return x.size / Math.hypot(along / HALF_LENGTH, across / HALF_WIDTH);
   }
+  const gPlace = new THREE.Vector3(), gHead = new THREE.Vector3();
   function moveBall(b: (typeof bees)[number], dt: number, walking: boolean, ease: (k: number) => number) {
     const rk = radiusOf(b.layer);
     const n = bn.copy(b.P).multiplyScalar(1 / rk), left = bleft.crossVectors(n, b.f);
     let steer = (Math.sin(t * 0.55 + b.seed) * 0.6 + Math.sin(t * 1.5 + b.seed * 2.3) * 0.4) * 1.2;
+    // the script's place for it, if it has one
+    let toPlace = 0, spare = false;
+    if (view.groundAt && view.groundWeight > 0 && !b.held) {
+      if (view.groundAt(b.id, gPlace, gHead)) {
+        const dot = n.dot(gPlace), far = Math.acos(Math.min(1, dot)) * rk;
+        if (view.groundWeight >= 0.999 && far < 0.7) {
+          // on it: held there, facing its way, stepping (TICK: the legs go as the place goes)
+          b.P.copy(gPlace).multiplyScalar(rk);
+          b.f.copy(gHead).addScaledVector(gPlace, -gHead.dot(gPlace)).normalize();
+          b.speed = view.groundSpeed;
+          b.turn = 0;
+          return;
+        }
+        bd.copy(gPlace).addScaledVector(n, -dot);
+        if (bd.lengthSq() > 1e-8) toPlace = view.groundWeight * 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        if (far < 0.4) walking = false;
+        else walking = true;
+      } else if (view.groundSpare) spare = true;
+    }
+    if (spare && b.mode === 0) {
+      // one of the spare: to the nearest hole, and in
+      let best = 0, bestDot = -1;
+      for (let k = 0; k < 6; k++) {
+        const dk = n.dot(HOLES[k]);
+        if (dk > bestDot) (bestDot = dk), (best = k);
+      }
+      bd.copy(HOLES[best]).addScaledVector(n, -bestDot);
+      if (bd.lengthSq() > 1e-8) toPlace = 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+      walking = true;
+      if (Math.acos(Math.min(1, bestDot)) * rk < HOLE_R * 1.6) {
+        b.mode = 1;
+        b.hole = best;
+        b.spare = true;
+        b.speed = 0;
+        b.turn = 0;
+        return;
+      }
+    }
     let blocked = 0;
     baway.set(0, 0, 0);
     const ix = Math.floor(b.mP.x / CROWD + 256), iy = Math.floor(b.mP.y / CROWD + 256), iz = Math.floor(b.mP.z / CROWD + 256);
@@ -551,6 +592,7 @@ export function makeHive(
         }
       }
     }
+    steer += toPlace;
     const crowded = baway.length();
     if (crowded > 0.6) steer += 0.7 * Math.min(1.5, crowded) * wrap(Math.atan2(baway.dot(left), baway.dot(b.f)));
     // Not getting through, for a little while: it stops and waits, and does not turn right round
@@ -607,6 +649,7 @@ export function makeHive(
       return out.copy(L.centre).addScaledVector(L.right, L.points[j * 2] * L.size).addScaledVector(L.up, L.points[j * 2 + 1] * L.size);
     }
     orbitAt(b, at, out);
+    if (view.airAt && view.airWeight > 0 && view.airAt(b.id, pa)) return out.lerp(pa, view.airWeight);
     if (view.order <= 0) return out;
     kaleido((b.seed * 0.6180339887) % 1, view.motif, pa).applyAxisAngle(fb.set(0, 1, 0), at * 0.35).multiplyScalar(R * (1.55 + 0.25 * ((b.seed * 0.414) % 1)));
     return out.lerp(pa, view.order);
@@ -626,15 +669,15 @@ export function makeHive(
     b.om = (0.12 + 0.12 * rand()) * FLY * (rand() < 0.5 ? -1 : 1); // (slower round the further out, or it could not keep up)
     // most of them nearer the ball (a half to one radius out from it), the rest far out (two to four and a half radii)
     b.orad = R * (rand() < 0.7 ? 1.5 + 0.5 * rand() : 3.1 + 2.4 * rand());
-    b.ph0 = rand() * 6.283 - b.om * t;
+    b.ph0 = rand() * 6.283 - b.om * ta;
     b.fsp = Math.min(14 * FLY, Math.max((6 + 3 * rand()) * FLY, 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
     if (fromGround) {
       fb.copy(b.P).normalize();
       b.F.copy(b.P).addScaledVector(fb, 0.3);
       b.V.copy(fb).multiplyScalar(3 * FLY).addScaledVector(b.f, 2 * FLY);
     } else {
-      orbitAt(b, t, b.F);
-      b.V.copy(orbitAt(b, t + 0.1, fa)).sub(b.F).normalize().multiplyScalar(b.fsp);
+      orbitAt(b, ta, b.F);
+      b.V.copy(orbitAt(b, ta + 0.1, fa)).sub(b.F).normalize().multiplyScalar(b.fsp);
     }
   }
   /** whether a bee on the ground is where a bee would land (on the outer ball) */
@@ -674,7 +717,7 @@ export function makeHive(
     b.until = t + 1 + 2 * rand();
   }
   function fly(b: (typeof bees)[number], dt: number, ease: (k: number) => number) {
-    if (b.air === 1 && t > b.away) {
+    if (b.air === 1 && t > b.away && !view.airLock) {
       b.air = 2;
       b.app = false; // (no hovering over its place: it comes in round the ball)
       // a place that is free: nobody there (the grid of the bees on the ground is of this frame)
@@ -684,7 +727,7 @@ export function makeHive(
       }
     }
     const r = b.F.length();
-    if (b.air === 1) figureAt(b, t + 0.4, fa); // (a little ahead of the point it follows)
+    if (b.air === 1) figureAt(b, ta + 0.4, fa); // (a little ahead of the point it follows; on the air's own clock)
     else {
       // Home, as a bird comes in and not as a helicopter: round the ball towards its place, following a point some
       // way ahead of it along the ball, lower the nearer the place is, gliding down onto it at the last.
@@ -785,7 +828,7 @@ export function makeHive(
     weights[o + X.antRDown] = 0.8 * b.down;
     // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
     // (a beat a screen can show: at 13 a second, at 30 or 20 frames a second, a wing was in the other place every frame, a strobe)
-    const beat = t * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat);
+    const beat = (b.air ? ta : t) * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat); // (a wing in the air beats on the air's clock)
     const open = Math.max(b.fan, b.fly);
     weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
     weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
@@ -840,14 +883,20 @@ export function makeHive(
   // the easings a step uses (k 3 to 8), by k: one exp each per step, not one per bee
   const easeAt = new Float64Array(9);
   const ease = (k: number) => easeAt[k];
+  let ta = 0; // (the air's clock)
+  const airEaseAt: number[] = [], airEase = (k: number) => airEaseAt[k];
   // the lists of the grid, kept and reused (a step allocates none)
   const listPool: number[][] = [];
   function simulate(dt: number, withPose = true) {
     t += dt;
+    // the air's own clock (view.airTime: the script slows the bees in the air and not those on the ground)
+    const dtA = dt * view.airTime;
+    ta += dtA;
+    for (const k of [3, 4, 5, 6, 8]) airEaseAt[k] = 1 - Math.exp(-dtA * k);
     for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
     cells.clear();
     let lists = 0;
-    if (AWAY > 0) {
+    if (AWAY > 0 && !view.airLock) {
       // one in the air for every one down
       const want = Math.min(flyers.length, Math.round(AWAY * count));
       for (let n = 0; airborne < want && n < 10; n++) {
@@ -888,6 +937,8 @@ export function makeHive(
             b.until = t + 4 + 8 * rand();
           }
         } else if (b.mode === 2) {
+          if (b.spare && view.groundSpare) b.until = t + 1; // (a spare one: in until the script lets it go)
+          else if (b.spare) (b.spare = false), (b.until = t + Math.random() * 6);
           if (t > b.until) emerge(b);
         } else {
           b.sink -= down * dt;
@@ -911,7 +962,7 @@ export function makeHive(
         continue;
       }
       if (b.air) {
-        fly(b, dt, ease);
+        fly(b, dtA, airEase);
         b.speed = 0;
         b.gait += (0 - b.gait) * ease(8);
         b.still += (0 - b.still) * ease(4);
@@ -933,7 +984,8 @@ export function makeHive(
       b.gait += (clamp((b.speed + Math.abs(b.turn) * 0.5) / 0.5, 0, 1) - b.gait) * ease(8);
       b.still += ((b.state === 'pause' ? 1 : 0) - b.still) * ease(4);
       b.down += ((b.state === 'inspect' ? 1 : 0) - b.down) * ease(3);
-      b.fan += ((b.state === 'fan' ? 1 : 0) - b.fan) * ease(5);
+      const inBar = view.bar !== null && Math.abs(b.P.y / R - view.bar) < 0.12; // (the copper bar: a band of open wings)
+      b.fan += ((b.state === 'fan' || inBar ? 1 : 0) - b.fan) * ease(inBar ? 8 : 5);
 
       if (withPose) pose(b);
     }
@@ -942,6 +994,15 @@ export function makeHive(
   // ---- what each bee wears
   const view = {
     camera: undefined as THREE.Camera | undefined, height: 800, quality: 4, force: -1, hideAir: false, // (hideAir: the bees in the air not drawn)
+    airShown: 1e9, // (of the bees in the air, those numbered under it are drawn: they come in a few at a time)
+    // The script's hands on the bees (all in the ball's frame). groundAt(i, place, heading): a bee's place on the ball (a
+    // unit vector) and the way to face there, or false for none, when it is one of the spare (groundSpare: they go into
+    // the holes and stay). groundWeight 0 to 1: how much they go to their places; at 1, there, they are held on them,
+    // marching at groundSpeed (cm/s, for the legs). airAt(i, place): a bee in the air's place, airWeight how much.
+    // airLock: no one takes off or comes down. bar: a band (the ball's y, -1 to 1) where the bees fan their wings.
+    groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
+    airAt: null as ((i: number, place: THREE.Vector3) => boolean) | null, airWeight: 0, airLock: false, bar: null as number | null,
+    airTime: 1, // (how fast the air's clock runs against the ground's)
     order: 0, groundOrder: 0, motif: 0, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
   };
   const counts = [0, 0, 0, 0];
@@ -951,8 +1012,9 @@ export function makeHive(
     for (const slab of slabs) for (const bucket of slab.buckets) bucket.count = 0;
     const cam = view.camera as THREE.PerspectiveCamera | undefined;
     const tanHalf = cam && cam.isPerspectiveCamera ? Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) : 0.268;
-    for (const b of bees) {
-      if (b.mode === 2 || (b.air && view.hideAir)) continue; // (in the ball; in the air, when they are not to be seen)
+    for (let bi = 0; bi < bees.length; bi++) {
+      const b = bees[bi];
+      if (b.mode === 2 || (b.air && (view.hideAir || bi >= view.airShown))) continue; // (in the ball; in the air, when they are not to be seen)
       if (b.hero) {
         counts[3]++;
         continue;
