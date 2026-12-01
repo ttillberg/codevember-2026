@@ -208,6 +208,10 @@ pnpm -C 28 dev                                                             # htt
   camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch: the
   first touch on the scene (or the `sound` button bottom left, or the m key) starts it; `?mute` starts it off. Not
   heard by the one who wrote it: the levels are a guess to be set by ear.
+- The demo, a three-minute dance of camera and swarm to the song (`about/script.md`, `public/hive-music.mp3`), is
+  hidden: ↑ ↑ ↓ ↓ ← → ← → B A starts it from the top with its song, and the hum gives way. Without it the page is
+  the hive alone, the camera in the hand. `?demo` starts it at once; `?at=N` (with `?mute`, on the page's clock) at
+  beat N, to look at a part.
 - What is further from the hive is darker (`dim` in the post chain, by distance from the middle in the fluff pass):
   nothing within a radius and a half and a bit, nearly black at 2.6 radii.
 

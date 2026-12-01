@@ -53,27 +53,16 @@ export function makeBuzz() {
   const voices: OscillatorNode[] = [];
   let muted = false;
   let beatOrigin: number | undefined;
+  let songOn = false; // (the demo's song asked for: the hum gives way to it)
   const BPM = Number(new URLSearchParams(location.search).get('bpm') ?? 120);
 
-  function build() {
-    ctx = new AudioContext();
-    master = ctx.createGain();
-    master.gain.value = 0;
-    master.connect(ctx.destination);
-    tone = ctx.createBiquadFilter();
-    tone.type = 'lowpass';
-    tone.frequency.value = 900;
-    tone.Q.value = 0.6;
-    hum = ctx.createGain();
-    hum.gain.value = 0.5;
-    tone.connect(hum).connect(master);
-    // Under it, music: hive-music.mp3 (made with ElevenLabs: dystopian 80s synths, no drums, 120 to the minute), looped,
-    // the dance keeping time from where it starts. Or (?music=0) a beat made here: a kick on every beat, a hat between.
-    const bpm = Number(new URLSearchParams(location.search).get('bpm') ?? 120);
+  // The demo's music: hive-music.mp3 (made with ElevenLabs: dystopian 80s synths, no drums, 120 to the minute), once,
+  // the dance keeping time from where it starts. Or (?music=0) a beat made here: a kick on every beat, a hat between.
+  function playSong() {
+    const c = ctx!, gain = (music = c.createGain());
+    gain.gain.value = 0;
+    gain.connect(c.destination);
     if (MUSIC) {
-      const c = ctx, gain = (music = c.createGain());
-      gain.gain.value = 0;
-      gain.connect(c.destination);
       fetch(`${import.meta.env.BASE_URL}hive-music.mp3`)
         .then((r) => r.arrayBuffer())
         .then((b) => c.decodeAudioData(b))
@@ -87,8 +76,22 @@ export function makeBuzz() {
           beatOrigin = at;
         })
         .catch(() => {});
-    } else if (bpm > 0) beatOrigin = beat(ctx, master, bpm);
-    if (MUSIC) return; // (with the music, no hum and no rustle: only it)
+    } else if (BPM > 0) beatOrigin = beat(c, gain, BPM);
+  }
+
+  function build() {
+    ctx = new AudioContext();
+    master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+    tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 900;
+    tone.Q.value = 0.6;
+    hum = ctx.createGain();
+    hum.gain.value = 0.5;
+    tone.connect(hum).connect(master);
+    if (songOn) playSong();
     for (let i = 0; i < 8; i++) {
       const voice = ctx.createOscillator(), swell = ctx.createGain(), slow = ctx.createOscillator(), depth = ctx.createGain();
       voice.type = 'sawtooth';
@@ -136,6 +139,15 @@ export function makeBuzz() {
     get started() {
       return !!ctx;
     },
+    /** the demo: its song, from the start (the hum gives way); once */
+    song() {
+      if (songOn) return;
+      songOn = true;
+      if (ctx) playSong();
+    },
+    get songOn() {
+      return songOn;
+    },
     /** how many beats since the first, by the sound's own clock (what is heard, less the time to the speaker); undefined
      * until the sound has started */
     beats(): number | undefined {
@@ -149,7 +161,10 @@ export function makeBuzz() {
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
       music?.gain.setTargetAtTime(muted ? 0 : held ? 0.12 : 0.6, now, 0.4); // (the music at its own level, low when paused)
-      if (MUSIC) return;
+      if (songOn) {
+        master.gain.setTargetAtTime(0, now, 0.5); // (only the song)
+        return;
+      }
       const level = muted ? 0 : held ? 0.012 : 0.03 + 0.13 * near * near;
       master.gain.setTargetAtTime(level * (0.45 + 0.55 * light), now, 0.25);
       // light off: slower and duller, the cold hive; close: more of the top, the wings themselves

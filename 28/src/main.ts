@@ -30,6 +30,10 @@ let hive: Hive | undefined;
 // ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
 // button, starts it; the button and the m key then switch it. ?mute starts it off.
 const buzz = crowd ? makeBuzz() : undefined;
+// The demo (the dance to the song, about/script.md) is hidden: ↑ ↑ ↓ ↓ ← → ← → B A starts it, from the top, with
+// its song. ?demo (or ?at=N, to look at a part of it) starts it at once, on the page's clock until a touch starts the song.
+let demo = !!crowd && (query.has('demo') || query.has('at'));
+let saySound = () => {};
 if (buzz) {
   buzz.muted = query.has('mute');
   const sound = document.createElement('button');
@@ -42,11 +46,13 @@ if (buzz) {
     say();
   };
   sound.onclick = toggle;
+  saySound = say;
   say();
   document.body.append(sound);
   const first = (e: Event) => {
     if ((e.target as Element | null)?.closest?.('.sound')) return;
     window.removeEventListener('pointerdown', first);
+    if (demo) buzz.song();
     if (!buzz.muted) buzz.start();
     say();
   };
@@ -1822,6 +1828,18 @@ canvas.addEventListener('pointermove', (e) => {
 // By the sound's clock once it plays, so it is on the beat heard; before, by the page's. A hand on the scene (a drag, a
 // wheel) takes over, and it starts again after a while left alone. ?still for none.
 const CHORE = !!crowd && !query.has('still');
+const KONAMI = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'KeyB', 'KeyA'];
+let konami = 0;
+window.addEventListener('keydown', (e) => {
+  if (!crowd || demo) return;
+  konami = e.code === KONAMI[konami] ? konami + 1 : e.code === KONAMI[0] ? 1 : 0;
+  if (konami < KONAMI.length) return;
+  // the demo: the song from the top (a key is a touch: it may make sound), the dance keeping time with it
+  demo = true;
+  choreLeft = 0;
+  document.body.append(fade);
+  if (buzz) (buzz.muted = false), buzz.song(), buzz.start(), saySound();
+});
 const AT = Number(query.get('at')) || 0; // (?at=N: without the music, start N beats into the song: to look at a part of it)
 const GLIDE = Number(query.get('glide')) || 1; // (how much of a step the camera takes to get to its next place)
 const STEP = Number(query.get('step')) || 4; // beats to a step of the dance (a bar: half as many moves as at two)
@@ -1854,10 +1872,11 @@ function choreograph() {
   choreFocus = undefined;
   choreSlow = 1;
   if (hive) (hive.view.hideAir = false), (hive.view.letter = null);
-  if (!CHORE || !hive || paused || performance.now() < choreLeft) return;
+  if (!CHORE || !demo || !hive || paused || performance.now() < choreLeft) return;
   const bpm = Number(query.get('bpm') ?? 120) || 120;
   // (a step of the dance is a bar, four beats: ?step=2 for twice as many moves)
   const heard = buzz?.beats();
+  if (buzz?.songOn && buzz.started && !buzz.muted && heard === undefined) return; // (the song is coming: the dance waits for its first beat)
   if ((heard !== undefined) !== choreHeard) (choreHeard = heard !== undefined), (choreFirst = undefined); // (the song began: the dance starts over with it)
   const beats = (heard ?? ((performance.now() / 1000) * (bpm / 60) + AT) % 360) / STEP;
   const beat = Math.floor(beats), round = Math.floor(beat / 4);
@@ -2098,7 +2117,7 @@ function placeLetter(c: string) {
 // eased from there into the segment's own path over its first beat, so there is never a cut.
 const fade = document.createElement('div');
 fade.className = 'fade';
-if (crowd > 1 && CHORE) document.body.append(fade);
+if (crowd > 1 && CHORE && demo) document.body.append(fade);
 const showA = { bee: -1 }, showB = { bee: -1 }, showC = { bee: -1 };
 const segFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
 let segAt = -1;
