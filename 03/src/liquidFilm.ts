@@ -3,6 +3,7 @@ import { clamp, fbm3, smoothstep } from './rng';
 import {
   baseHalfWidthAt,
   DEFAULT_INITIAL_MELT,
+  DRIP_START_MELT,
   FROST_CLEAR_MELT,
   getMeltBounds,
   mapPopsicleVNorm,
@@ -38,6 +39,11 @@ export interface LiquidFilmSystem {
    *   R = freezer-fresh powdery hoarfrost rime coat [0..1] (instantly melts under pointer!)
    */
   rimeTexture: THREE.DataTexture;
+  /**
+   * 128x128 single-channel RedFormat DataTexture (RepeatWrapping in S, ClampToEdge in T, LinearFilter):
+   *   R = melted dark-chocolate syrup streak density [0..1] bled from melting chocolate chips!
+   */
+  chocTexture: THREE.DataTexture;
   /** Accumulated bottom-rim drainage flux per column u ∈ [0..FILM_U-1] during last step */
   bottomFlux: Float32Array;
   /** How far glossy berry-syrup runoff has crept down the wooden stick [0..1] */
@@ -56,11 +62,16 @@ export interface LiquidFilmSystem {
     v1: number,
     strength?: number,
     radius?: number,
+    packFilmNow?: boolean,
   ): FrostMeltSample[];
   /** Sync deterministic ambient rime state when melt is scrubbed/set directly */
   syncRimeToMelt(melt: number): void;
   /** Deposit local liquid volume (e.g. when a swollen condensation bead ruptures into the glaze!) */
   deposit(uNorm: number, vNorm: number, amount: number, radiusCells?: number): void;
+  /** Deposit melted dark-chocolate syrup pigment right beneath a melting chocolate chip */
+  depositChocolate(uNorm: number, vNorm: number, amount: number, radiusCells?: number): void;
+  /** Clear all melted chocolate streaks (e.g. when chocolate topping is toggled off) */
+  clearChocolate(): void;
   reset(): void;
   update(state: MeltFieldState, dt: number, meltSpeedMul: number): void;
   dispose(): void;
@@ -79,19 +90,38 @@ export interface LiquidFilmSystem {
  */
 export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
   const N = FILM_U * FILM_V;
+  const CHOC_U = 128;
+  const CHOC_V = 128;
+  const CHOC_U_MASK = CHOC_U - 1;
+  const N_CHOC = CHOC_U * CHOC_V;
   const h = new Float32Array(N);
   const hNext = new Float32Array(N);
   const hSmoothB = new Float32Array(N);
   const wetMem = new Float32Array(N);
+  const choc = new Float32Array(N_CHOC);
+  const chocNext = new Float32Array(N_CHOC);
   const rough = new Float32Array(N);
   const roughGradU = new Float32Array(N);
   const bottomFlux = new Float32Array(FILM_U);
+  let hasChocMass = false;
+  let filmDirty = false;
 
   // RGBA Uint8 texture buffer for universal hardware bilinear filtering
   const texData = new Uint8Array(N * 4);
   const texture = new THREE.DataTexture(texData, FILM_U, FILM_V, THREE.RGBAFormat, THREE.UnsignedByteType);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Crisp 128x128 molten dark-chocolate drizzle texture (zero work on non-chocolate recipes!)
+  const chocTexData = new Uint8Array(N_CHOC);
+  const chocTexture = new THREE.DataTexture(chocTexData, CHOC_U, CHOC_V, THREE.RedFormat, THREE.UnsignedByteType);
+  chocTexture.wrapS = THREE.RepeatWrapping;
+  chocTexture.wrapT = THREE.ClampToEdgeWrapping;
+  chocTexture.minFilter = THREE.LinearFilter;
+  chocTexture.magFilter = THREE.LinearFilter;
+  chocTexture.generateMipmaps = false;
+  chocTexture.unpackAlignment = 1;
+  chocTexture.needsUpdate = true;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = false;
@@ -271,14 +301,14 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     }
     packRimeTexture();
 
-    // Keep the wooden stick dry while heavy freezer frost still coats the popsicle; dampen as frost clears
-    stickWetness = melt <= FROST_CLEAR_MELT * 0.72 ? 0.0 : clamp(smoothstep(FROST_CLEAR_MELT * 0.72, 0.58, melt), 0, 1);
+    // Keep the wooden stick completely dry until freezer frost has fully cleared & drip dynamics begin!
+    stickWetness = melt <= DRIP_START_MELT ? 0.0 : clamp(smoothstep(DRIP_START_MELT, 0.62, melt), 0, 1);
 
     // When scrubbing directly to mid/late melt, seed realistic undulating sticky glaze waves
     // descending from the dome; when scrubbing back into the frosted phase, restore dry premelted film!
-    if (melt > 0.12) {
-      const glazeProgress = clamp((melt - 0.12) / 0.45, 0, 1);
-      const meltGate = smoothstep(0.11, 0.25, melt);
+    if (melt > FROST_CLEAR_MELT) {
+      const glazeProgress = clamp((melt - FROST_CLEAR_MELT) / 0.44, 0, 1);
+      const meltGate = smoothstep(FROST_CLEAR_MELT, DRIP_START_MELT + 0.08, melt);
       for (let iv = 0; iv < FILM_V; iv++) {
         const v = iv / (FILM_V - 1);
         const botPool = smoothstep(0.18, 0.01, v) * glazeProgress * 0.55;
@@ -300,6 +330,13 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
       }
     } else {
       seedPremeltFilm();
+      if (hasChocMass) {
+        choc.fill(0);
+        chocNext.fill(0);
+        chocTexData.fill(0);
+        chocTexture.needsUpdate = true;
+        hasChocMass = false;
+      }
     }
     bottomFlux.fill(0);
     packTexture();
@@ -367,6 +404,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     v1: number,
     strength = 0.92,
     radius = 0.068,
+    packFilmNow = true,
   ): FrostMeltSample[] {
     let du = u1 - u0;
     if (du > 0.5) du -= 1;
@@ -390,7 +428,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
 
     if (anyChanged) {
       packRimeTexture();
-      packTexture();
+      if (packFilmNow) packTexture();
     }
     return out;
   }
@@ -418,6 +456,53 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         wetMem[idx] = Math.min(1.0, wetMem[idx] + amount * w * 1.4);
       }
     }
+    filmDirty = true;
+  }
+
+  function clearChocolate() {
+    if (!hasChocMass) return;
+    choc.fill(0);
+    chocNext.fill(0);
+    chocTexData.fill(0);
+    chocTexture.needsUpdate = true;
+    hasChocMass = false;
+  }
+
+  function depositChocolate(uNorm: number, vNorm: number, amount: number, radiusCells = 1) {
+    if (amount <= 1e-5) return;
+    const uW = ((uNorm % 1) + 1) % 1;
+    const vC = clamp(vNorm, 0, 1);
+    const fu = uW * CHOC_U;
+    const fv = vC * (CHOC_V - 1);
+    const cu = Math.floor(fu) & CHOC_U_MASK;
+    const cv = Math.min(CHOC_V - 1, Math.floor(fv));
+    const r = Math.max(1, radiusCells);
+    const invSig2 = 1.0 / (r * r * 0.52 + 0.28);
+    for (let dv = -r; dv <= r; dv++) {
+      const iv = cv + dv;
+      if (iv < 0 || iv >= CHOC_V) continue;
+      const dy = iv - fv;
+      for (let du = -r; du <= r; du++) {
+        const iu = (cu + du + CHOC_U) & CHOC_U_MASK;
+        let dx = iu - fu;
+        if (dx > CHOC_U * 0.5) dx -= CHOC_U;
+        if (dx < -CHOC_U * 0.5) dx += CHOC_U;
+        // Narrower horizontally than vertically so each chip paints a crisp slim cocoa rivulet!
+        const d2 = dx * dx * 1.45 + dy * dy * 0.85;
+        if (d2 > r * r + 0.65) continue;
+        const w = Math.exp(-d2 * invSig2);
+        const idx = iv * CHOC_U + iu;
+        choc[idx] = Math.min(1.15, choc[idx] + amount * w);
+      }
+    }
+    // Gently wet the underlying 64x64 film cell right beneath the melting chip
+    const fIu = Math.floor(uW * FILM_U) & FILM_U_MASK;
+    const fIv = Math.min(FILM_V - 1, Math.floor(vC * (FILM_V - 1)));
+    const fIdx = fIv * FILM_U + fIu;
+    h[fIdx] = Math.min(1.4, h[fIdx] + amount * 0.12);
+    wetMem[fIdx] = Math.min(1.0, wetMem[fIdx] + amount * 0.45);
+    hasChocMass = true;
+    filmDirty = true;
   }
 
   function smoothPass(src: Float32Array, dst: Float32Array) {
@@ -482,6 +567,11 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
   function seedInitialFilm() {
     h.fill(0);
     wetMem.fill(0);
+    choc.fill(0);
+    chocNext.fill(0);
+    chocTexData.fill(0);
+    chocTexture.needsUpdate = true;
+    hasChocMass = false;
     bottomFlux.fill(0);
     stickWetness = 0.0;
     // Seed ridge-premelted freezer frost + matching subtle wet sheen strictly on the premelted ridges
@@ -508,20 +598,34 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     const subDt = Math.min(0.033, dt);
     const halfW = POPSICLE.halfWidthBottom * (1.0 - clamp(state.melt, 0, 1) * 0.45);
     const hasPointer = state.pointerHeat > 0.01;
-    const hasHeatSpots = state.heatSpots.length > 0;
+    const heatGrid = state.heatGrid;
+    const hasHeatSpots = heatGrid !== undefined && heatGrid.hasHeat;
+    const activeMeltPhase = state.melt >= FROST_CLEAR_MELT;
+
+    // Phase 1 & Phase 2 (frost clearing + post-frost wait): hold the liquid glaze film completely calm
+    // and dry — ONLY clear freezer hoarfrost until Phase 3 melting actually begins!
+    if (activeMeltPhase) {
+    // Cheap O(1) AABB from monotonic local heat grid so untouched rows/columns skip sampleLocalHeat!
+    const heatMinX = hasHeatSpots && heatGrid ? heatGrid.minX : 99;
+    const heatMaxX = hasHeatSpots && heatGrid ? heatGrid.maxX : -99;
+    const heatMinY = hasHeatSpots && heatGrid ? heatGrid.minY : 99;
+    const heatMaxY = hasHeatSpots && heatGrid ? heatGrid.maxY : -99;
 
     // 1. Source term: pulsing viscous syrup surges along the upper dome & warmed shoulders/ridges
-    //    so thick cohesive sticky glaze sheets roll organically down over the sweating ice beneath!
+    //    Hold ambient syrup pooling back while frost is still clearing so frost disappears cleanly first!
     const tWave = state.time * 0.42;
+    const filmDripGate = smoothstep(FROST_CLEAR_MELT - 0.015, DRIP_START_MELT + 0.04, state.melt);
+    const ambientFeedScale = 0.08 + 0.92 * filmDripGate;
     for (let iv = 0; iv < FILM_V; iv++) {
       const v = iv / (FILM_V - 1);
       const wy = yBot + (yTop - yBot) * v;
       const domeFeed = smoothstep(0.42, 0.95, v);
       const row = iv * FILM_U;
+      const rowNearPtr = hasPointer && Math.abs(wy - state.pointerY) < 0.50;
+      const rowNearHeat = hasHeatSpots && wy >= heatMinY && wy <= heatMaxY;
 
       for (let iu = 0; iu < FILM_U; iu++) {
         const idx = row + iu;
-        const isFront = cosFilmU[iu] > -0.15;
 
         let baseFeed = 0.0045;
         if (domeFeed > 0) {
@@ -533,25 +637,35 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
           baseFeed += domeFeed * (0.016 + 0.036 * surge);
         }
 
-        let meltSource = baseFeed * meltRate * (0.68 + 0.64 * (1 - rough[idx]));
+        let meltSource = baseFeed * ambientFeedScale * meltRate * (0.68 + 0.64 * (1 - rough[idx]));
 
-        if (isFront && (hasPointer || hasHeatSpots)) {
+        if (rowNearPtr || rowNearHeat) {
           const wx = sinFilmU[iu] * halfW;
-          // Pointer warmth pours freshly melted glossy berry syrup directly into the surface liquid film!
-          if (hasPointer) {
-            const dx = wx - state.pointerX;
-            const dy = wy - state.pointerY;
-            const d2 = dx * dx + dy * dy;
-            if (d2 < 0.28) {
-              const wPtr = Math.exp(-d2 / 0.065) * state.pointerHeat;
-              meltSource += wPtr * 0.42 * meltSpeedMul;
+          // Pointer warmth pours freshly melted glossy syrup & lowers pinning right under the cursor!
+          if (rowNearPtr) {
+            const isPointerSide =
+              state.pointerZ !== undefined && Math.abs(state.pointerZ) > 0.02
+                ? cosFilmU[iu] * state.pointerZ > -0.04
+                : cosFilmU[iu] > -0.15;
+            if (isPointerSide) {
+              const dx = wx - state.pointerX;
+              const dy = wy - state.pointerY;
+              const d2 = dx * dx + dy * dy;
+              if (d2 < 0.24) {
+                const wPtr = Math.exp(-d2 / 0.056) * state.pointerHeat;
+                // Smooth continuous meltwater feed (thick visible syrup tongues without CFL saturation!)
+                meltSource += wPtr * 0.56 * meltSpeedMul;
+                wetMem[idx] = Math.min(1.0, wetMem[idx] + wPtr * 1.6 * subDt);
+              }
             }
           }
-          // Persistent warm spots gently keep weeping meltwater
-          if (hasHeatSpots) {
-            const lh = sampleLocalHeat(wx, wy, state);
+          // Persistent warm hollows keep weeping glossy meltwater streams
+          if (rowNearHeat && wx >= heatMinX && wx <= heatMaxX) {
+            const wz = cosFilmU[iu] * POPSICLE.halfDepth;
+            const lh = sampleLocalHeat(wx, wy, state, wz);
             if (lh > 0.02) {
-              meltSource += lh * 0.042 * meltSpeedMul;
+              meltSource += lh * 0.095 * meltSpeedMul;
+              wetMem[idx] = Math.min(1.0, wetMem[idx] + lh * 0.48 * subDt);
             }
           }
         }
@@ -565,8 +679,9 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     // 2. Nonlinear viscous gravity lubrication flow (Huppert roll-wave shock fronts: q ∝ max(0, h - h_pin)^2.3!)
     //    + surface-tension lateral cohesion & micro-roughness fingering!
     const hPinBase = 0.21;
-    const gravCoeff = 3.35 * (0.85 + state.melt * 0.80);
-    const latDiffCoeff = 0.32;
+    const gravCoeff = 3.25 * (0.85 + state.melt * 0.78);
+    const latDiffCoeff = 0.30;
+    const vertDiffCoeff = 0.04;
     const steerCoeff = 0.68;
 
     for (let iv = 0; iv < FILM_V; iv++) {
@@ -575,6 +690,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
       const gravSlope = 0.45 + 0.55 * smoothstep(1.0, 0.76, v);
       const row = iv * FILM_U;
       const rowD = (iv - 1) * FILM_U;
+      const rowU = (iv < FILM_V - 1 ? iv + 1 : iv) * FILM_U;
 
       for (let iu = 0; iu < FILM_U; iu++) {
         const idx = row + iu;
@@ -589,11 +705,13 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         const hPin = hPinBase * (0.72 + 0.52 * rough[idx]) * (1.0 - wMem * 0.45);
         const excess = hC - hPin;
 
-        // A) Nonlinear downhill viscous lobe flux (creates distinct bulging sticky glaze fronts & viscous tongues!)
+        // A) CFL-safe nonlinear downhill viscous roll-wave flux: steep cohesive dropping glaze lips
+        //    with qDown <= min(0.24*hC, 0.34*excess) so fronts stay sharp & distinct with zero 2-row flicker!
         if (excess > 0) {
-          const mobility = Math.pow(excess, 2.30) * (0.52 + 0.98 * (1.0 - rough[idx])) * (1.0 + wMem * 0.90);
+          const mobility = Math.pow(Math.min(excess, 1.20), 2.15) * (0.54 + 0.96 * (1.0 - rough[idx])) * (1.0 + wMem * 0.88);
           let qDown = gravCoeff * gravSlope * mobility * subDt;
-          qDown = Math.min(qDown, hC * 0.44);
+          const cflCap = Math.min(hC * 0.24, excess * 0.34);
+          if (qDown > cflCap) qDown = cflCap;
 
           hNext[idx] -= qDown;
 
@@ -620,12 +738,14 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
           }
         }
 
-        // B) Smooth lateral capillary leveling / spreading so lobes stay cohesive, thick, and liquid-smooth!
+        // B) Smooth 2D capillary leveling (lateral + vertical) so syrup waves flow silky-smooth with zero sawtooth!
         const lapU = h[row + iuL] + h[row + iuR] - 2.0 * hC;
+        const hDown = iv > 0 ? h[rowD + iu] : hC;
+        const lapV = h[rowU + iu] + hDown - 2.0 * hC;
         // Only spread where wet enough (keeps dry/frost edges crisp like `frame_0065 -> 0069`!)
         const spreadFactor = smoothstep(0.06, 0.32, hC);
-        const dLat = clamp(latDiffCoeff * spreadFactor * lapU * subDt, -hC * 0.18, 0.18);
-        hNext[idx] += dLat;
+        const dCap = clamp((latDiffCoeff * lapU + vertDiffCoeff * lapV) * spreadFactor * subDt, -hC * 0.12, 0.12);
+        hNext[idx] += dCap;
       }
     }
 
@@ -637,12 +757,69 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
       wetMem[i] = Math.max(wetMem[i] * memDecay, smoothstep(0.10, 0.42, val));
     }
 
-    // Melt remaining freezer hoarfrost INWARD from the 3 raised vertical ridges, outer bevels & any pointer-wiped edges
-    // (purely ridge-first + thermal front propagation — ZERO top->down wipe!)
-    if (avgRime > 0.001) {
+    // 3b. Mass-conserving Bingham-plastic molten dark-chocolate drizzle advection (128x128, ONLY when active!)
+    if (hasChocMass) {
+      chocNext.set(choc);
+      const chocGrav = (2.45 + state.melt * 2.85) * meltSpeedMul;
+      for (let iv = 0; iv < CHOC_V; iv++) {
+        const v = iv / (CHOC_V - 1);
+        const gravSlope = 0.50 + 0.50 * smoothstep(1.0, 0.78, v);
+        const row = iv * CHOC_U;
+        const rowD = (iv - 1) * CHOC_U;
+        const fIv = iv >> 1;
+        const fRow = fIv * FILM_U;
+        for (let iu = 0; iu < CHOC_U; iu++) {
+          const idx = row + iu;
+          const cVal = choc[idx];
+          // Yield-stress threshold: thin painted chocolate tails cling smoothly in place while rich blobs flow down!
+          if (cVal <= 0.042) continue;
+          const fIu = iu >> 1;
+          const fIdx = fRow + fIu;
+          const mobile = smoothstep(0.042, 0.38, cVal);
+          const filmCarry = 0.55 + 1.25 * smoothstep(0.06, 0.50, h[fIdx]);
+          // Strictly conserved flux: what leaves cell (iu, iv) enters the row below (with gentle meltwater dilution)
+          const qChoc = Math.min(cVal * 0.42, chocGrav * gravSlope * filmCarry * cVal * mobile * subDt);
+          chocNext[idx] -= qChoc;
+
+          if (iv > 0) {
+            const iuL = (iu - 1) & CHOC_U_MASK;
+            const iuR = (iu + 1) & CHOC_U_MASK;
+            const fIuL = (fIu - 1) & FILM_U_MASK;
+            const fIuR = (fIu + 1) & FILM_U_MASK;
+            const wetPull = (wetMem[fRow + fIuR] - wetMem[fRow + fIuL]) * 0.22;
+            const roughPush = -roughGradU[fIdx] * 0.36;
+            const bias = clamp(wetPull + roughPush, -0.25, 0.25);
+            // Tight rivulet focus: ~95% straight down, subtle organic meander along surface grooves (no wide muddy fan-out!)
+            const wR = clamp(0.020 + bias * 0.14, 0.0, 0.13);
+            const wL = clamp(0.020 - bias * 0.14, 0.0, 0.13);
+            const wC = 1.0 - wL - wR;
+            const qCarry = qChoc * 0.988;
+            chocNext[rowD + iuL] += qCarry * wL;
+            chocNext[rowD + iu] += qCarry * wC;
+            chocNext[rowD + iuR] += qCarry * wR;
+          }
+        }
+      }
+      // Very gentle meltwater washout fused directly with 128x128 Uint8 texture pack (single pass!)
+      const chocFade = Math.exp(-subDt * 0.010);
+      let anyChocLeft = false;
+      for (let i = 0; i < N_CHOC; i++) {
+        const c = clamp(chocNext[i] * chocFade, 0, 1.15);
+        choc[i] = c;
+        if (c > 0.006) anyChocLeft = true;
+        chocTexData[i] = c >= 1.0 ? 255 : Math.round(c * 255);
+      }
+      hasChocMass = anyChocLeft;
+      chocTexture.needsUpdate = true;
+    }
+    } // end activeMeltPhase
+
+    // Phase 1: Melt freezer hoarfrost INWARD from the 3 raised vertical ridges, outer bevels & pointer trails
+    // smoothly over ~3.5-4s ambient (faster if warming with pointer) and snap cleanly to exact 0 (never stuck!)
+    if (avgRime > 0) {
       rimePrev.set(rime);
-      const baseErode = (0.036 + smoothstep(0.035, FROST_CLEAR_MELT, state.melt) * 0.48) * meltSpeedMul * dt;
-      const fullClearTerm = smoothstep(FROST_CLEAR_MELT - 0.045, FROST_CLEAR_MELT - 0.005, state.melt) * 1.35 * dt;
+      const ptrFrostBoost = 1.0 + clamp(state.pointerHeat, 0, 1) * 2.2;
+      const baseErode = 0.24 * ptrFrostBoost * meltSpeedMul * dt;
       let rimeSum = 0;
       for (let iv = 0; iv < RIME_V; iv++) {
         const ivD = iv > 0 ? iv - 1 : 0;
@@ -658,20 +835,20 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
 
           const iuL = (iu - 1) & RIME_U_MASK;
           const iuR = (iu + 1) & RIME_U_MASK;
-          // Inward-creeping thaw front: frost cells bordering already-melted ridges or pointer trails melt much faster!
+          // Inward-creeping thaw front: frost cells bordering already-melted ridges or pointer trails melt faster
           const thawedNeighbors =
             (rimePrev[row + iuL] < 0.35 ? 1 : 0) +
             (rimePrev[row + iuR] < 0.35 ? 1 : 0) +
             (rimePrev[rowD + iu] < 0.35 ? 1 : 0) +
             (rimePrev[rowU + iu] < 0.35 ? 1 : 0);
-          const edgeCreep = thawedNeighbors * 0.45;
+          const edgeCreep = thawedNeighbors * 0.42;
 
-          const ridgeBias = 0.10 + 2.35 * ridgeField[idx] + edgeCreep * 1.35;
-          const hHere = h[fRow + (iu >> 1)];
-          const glazeErode = smoothstep(0.14, 0.38, hHere) * 0.48 * dt;
-          const patternEase = 1.24 - 0.48 * rimePattern[idx];
-          const next = prev - (baseErode * ridgeBias * patternEase + glazeErode + fullClearTerm);
-          if (next > 0.002) {
+          const ridgeBias = 0.58 + 1.05 * ridgeField[idx] + edgeCreep * 0.80;
+          const hHere = activeMeltPhase ? h[fRow + (iu >> 1)] : 0;
+          const glazeErode = activeMeltPhase ? smoothstep(0.14, 0.38, hHere) * 0.48 * dt : 0;
+          const patternEase = 1.18 - 0.36 * rimePattern[idx];
+          const next = prev - (baseErode * ridgeBias * patternEase + glazeErode);
+          if (next > 0.008) {
             const clamped = next < 1 ? next : 1;
             rime[idx] = clamped;
             rimeTexData[idx] = Math.round(clamped * 255);
@@ -683,21 +860,33 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
         }
       }
       avgRime = rimeSum / N_RIME;
+      if (avgRime < 0.006) {
+        rime.fill(0);
+        rimeTexData.fill(0);
+        avgRime = 0;
+      }
       rimeTexture.needsUpdate = true;
     }
 
-    // Track total bottom drainage into glossy wet berry-syrup creeping down the wooden stick once frost clears!
-    let totalDrain = 0;
-    for (let iu = 0; iu < FILM_U; iu++) totalDrain += bottomFlux[iu];
-    const stickThawGate = smoothstep(0.22, 0.02, avgRime);
-    stickWetness = clamp(stickWetness + (totalDrain * 0.018 + dt * 0.0025 * meltRate) * stickThawGate, 0.0, 1.0);
-
-    packTexture();
+    // Track total bottom drainage into glossy wet berry-syrup creeping down the wooden stick AFTER frost clears & drips start!
+    if (activeMeltPhase) {
+      let totalDrain = 0;
+      for (let iu = 0; iu < FILM_U; iu++) totalDrain += bottomFlux[iu];
+      const stickThawGate =
+        smoothstep(0.08, 0.005, avgRime) * smoothstep(DRIP_START_MELT - 0.015, DRIP_START_MELT + 0.06, state.melt);
+      stickWetness = clamp(stickWetness + (totalDrain * 0.018 + dt * 0.0025 * meltRate) * stickThawGate, 0.0, 1.0);
+      packTexture();
+      filmDirty = false;
+    } else if (filmDirty) {
+      packTexture();
+      filmDirty = false;
+    }
   }
 
   function dispose() {
     texture.dispose();
     rimeTexture.dispose();
+    chocTexture.dispose();
   }
 
   seedInitialFilm();
@@ -705,6 +894,7 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
   return {
     texture,
     rimeTexture,
+    chocTexture,
     bottomFlux,
     get stickWetness() {
       return stickWetness;
@@ -717,6 +907,8 @@ export function createLiquidFilmSystem(seed: number): LiquidFilmSystem {
     meltFrostSegment,
     syncRimeToMelt,
     deposit,
+    depositChocolate,
+    clearChocolate,
     reset,
     update,
     dispose,

@@ -7,23 +7,30 @@ import { mulberry32 } from './noise';
 import { mossLighting } from './shaders';
 import { groundHeight, clearing, puddleAt } from './world';
 import { buildDew } from './dew';
+import { COARSE } from './perf';
 
 const CELL = 2.6;
 // placed out to here: with the haze lighter, stands appearing seven metres off were plain to see as you walked
-const RANGE = matchMedia('(pointer: coarse)').matches ? 9 : 12;
+const RANGE = COARSE ? 8 : 12;
 const DROP = RANGE + 2.5;
 const FADE = 0.8; // seconds a stand takes to dissolve in (or a new level of detail to dissolve over the old)
 
 const START = { x: 0.12, z: -0.62 }; // a fern's crown just ahead of where you start
 // level of detail: pinnae per side (close together, overlapping a little), rows along a pinna, rachis rings.
 // Mid ferns get half the pinnae, each wider; far ones are a card per frond, the pinnae cut in its outline.
-const LODS = [
-  { pinnae: 36, rows: 7, segs: 16, widen: 1, card: false },
-  { pinnae: 18, rows: 3, segs: 8, widen: 1.5, card: false },
-  { pinnae: 0, rows: 0, segs: 8, widen: 1, card: true }, // far, in the haze: the whole frond one shape
-];
-const LOD_NEAR = 4.5; // cell centre this close: full detail
-const LOD_MID = 8; // then the middle level up to here, the far one beyond
+const LODS = COARSE
+  ? [
+      { pinnae: 18, rows: 3, segs: 10, widen: 1.5, card: false },
+      { pinnae: 10, rows: 2, segs: 7, widen: 2.1, card: false },
+      { pinnae: 0, rows: 0, segs: 6, widen: 1, card: true },
+    ]
+  : [
+      { pinnae: 26, rows: 4, segs: 12, widen: 1.15, card: false },
+      { pinnae: 15, rows: 2, segs: 8, widen: 1.65, card: false },
+      { pinnae: 0, rows: 0, segs: 7, widen: 1, card: true }, // far, in the haze: the whole frond one shape
+    ];
+const LOD_NEAR = COARSE ? 2.5 : 3.4; // cell centre this close: full detail
+const LOD_MID = COARSE ? 6.5 : 7.6; // then the middle level up to here, the far card only beyond
 const RACHIS_SIDES = 4;
 type Lod = (typeof LODS)[number];
 
@@ -33,7 +40,19 @@ const v3 = () => new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** One frond into the buffers: rachis from `base` arching out along `out`. */
-function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: number, rise: number, droop: number, stage: number, phase: number, rand: () => number) {
+function addFrond(
+  b: Buf,
+  lod: Lod,
+  base: THREE.Vector3,
+  out: THREE.Vector3,
+  L: number,
+  rise: number,
+  droop: number,
+  stage: number,
+  phase: number,
+  shadeSeed: number,
+  rand: () => number,
+) {
   const { pinnae: PINNAE, rows: ROWS, segs: RACHIS_SEGS } = lod;
   // the rachis: a cubic bezier, up out of the crown, arching over, the tip hooking down (a quadratic, it could only
   // bend once and read stiff)
@@ -52,10 +71,11 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
   };
   const side = new THREE.Vector3().crossVectors(out, UP).normalize();
   const P = v3(), T = v3(), N = v3();
-  const frondAttr = (t: number) => [stage, phase, t, rand()]; // autumn stage, sway phase, along the frond, seed
+  // Deterministic per-frond brightness tint so LOD 0, LOD 1, and LOD 2 keep identical colour & variation
+  const frondAttr = (t: number, tint = shadeSeed) => [stage, phase, t, tint];
   if (lod.card) {
-    // far: the whole frond one strip along the rachis, as wide as its pinnae reach, its sides drooping as they do;
-    // the pinnae are cut in its outline by the shader (part 2)
+    // far: the whole frond one strip along the rachis, matching the pinnae's exact sideways reach, forward sweep,
+    // and downward droop; the stipe stays intact below t = 0.22 and pinnae are cut in its outline by the shader
     const start = b.pos.length / 3;
     const Q = v3(), fn = v3();
     for (let i = 0; i <= lod.segs; i++) {
@@ -64,11 +84,16 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
       fn.crossVectors(side, T).normalize();
       if (fn.y < 0) fn.negate();
       const shape = t < 0.22 ? 0 : Math.pow(Math.sin(Math.PI * Math.min(1, (t - 0.2) / 0.82)), 0.75) * (1 - 0.35 * t);
-      const w = L * 0.3 * Math.max(shape, 0.02);
+      const w = L * 0.275 * Math.max(shape, 0.018);
       for (const c of [-1, 0, 1]) {
-        Q.copy(P).addScaledVector(side, c * w).addScaledVector(fn, -Math.abs(c) * w * 0.4).addScaledVector(T, Math.abs(c) * w * 0.25);
+        const edge = Math.abs(c);
+        Q.copy(P)
+          .addScaledVector(side, c * w)
+          .addScaledVector(fn, -edge * w * (shape > 0 ? 0.42 : 0))
+          .addScaledVector(T, edge * w * (shape > 0 ? 0.52 : 0));
         b.pos.push(Q.x, Q.y, Q.z);
-        b.nor.push(fn.x, fn.y, fn.z);
+        N.copy(fn).addScaledVector(side, c * 0.25).normalize();
+        b.nor.push(N.x, N.y, N.z);
         b.leaf.push(t, c, 2);
         b.frond.push(...frondAttr(t));
       }
@@ -118,6 +143,7 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
     D.copy(side).multiplyScalar(s).addScaledVector(T, 0.5).normalize(); // angled towards the tip
     A.crossVectors(fn, D).normalize(); // across the pinna, roughly along the rachis
     const fold = 0.25 + 0.2 * rand();
+    const pinnaTint = THREE.MathUtils.clamp(shadeSeed + (rand() - 0.5) * 0.16, 0, 1);
     const start = b.pos.length / 3;
     for (let r = 0; r <= ROWS; r++) {
       const u = r / ROWS;
@@ -132,7 +158,7 @@ function addFrond(b: Buf, lod: Lod, base: THREE.Vector3, out: THREE.Vector3, L: 
         N.copy(fn).addScaledVector(A, -c * fold * 0.8).normalize();
         b.nor.push(N.x, N.y, N.z);
         b.leaf.push(u, c, 1); // part 1 = pinna
-        b.frond.push(...frondAttr(t));
+        b.frond.push(...frondAttr(t, pinnaTint));
       }
     }
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < 2; c++) {
@@ -173,12 +199,80 @@ function buildFern(b: Buf, lod: Lod, x: number, z: number, size: number, seed: n
     // a frond is still green or has turned orange and copper, hardly ever between (all of them in between had
     // made the stands one straw gold); green and orange side by side in a stand, more turned the further on it is
     const stage = rand() < 0.65 - 0.5 * fernStage ? 0.04 + 0.14 * rand() : 0.58 + 0.3 * rand();
-    addFrond(b, lod, base, out, L, rise, droop, stage, rand() * 6.28, rand);
+    const phase = rand() * 6.28;
+    const shadeSeed = rand();
+    const frondSeed = (Math.floor(rand() * 0x7fffffff) ^ (i * 0x9e3779b1)) >>> 0;
+    addFrond(b, lod, base, out, L, rise, droop, stage, phase, shadeSeed, mulberry32(frondSeed));
   }
 }
 
 function disposeAll(o: THREE.Object3D) {
   o.traverse((m) => { if (m instanceof THREE.Mesh) m.geometry.dispose(); });
+}
+
+/** Build a standalone preview fern or small stand centered at (0, 0, 0) using the live fern geometry & shader. */
+export function buildPreviewFern(
+  setup: (m: THREE.ShaderMaterial) => void,
+  dewMaterial: THREE.Material,
+  opts: { seed?: number; size?: number; lod?: number; stage?: number | null; count?: number; showDew?: boolean } = {},
+) {
+  const seed = opts.seed ?? 17;
+  const size = opts.size ?? 1.25;
+  const lodIdx = THREE.MathUtils.clamp(opts.lod ?? 0, 0, LODS.length - 1);
+  const lod = LODS[lodIdx];
+  const count = Math.max(1, opts.count ?? 1);
+  const rand = mulberry32(seed);
+  const b: Buf = { pos: [], nor: [], leaf: [], frond: [], idx: [], drops: [] };
+  for (let c = 0; c < count; c++) {
+    const a = (c / count) * Math.PI * 2 + rand() * 0.6;
+    const rad = c === 0 ? 0 : 0.28 + 0.22 * rand();
+    const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
+    const n = 7 + Math.floor(rand() * 5);
+    const crown = new THREE.Vector3(cx, -0.015, cz);
+    const a0 = rand() * Math.PI * 2;
+    const fernStage = rand();
+    for (let i = 0; i < n; i++) {
+      const ang = a0 + (i / n) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+      const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+      const base = crown.clone().addScaledVector(out, 0.015);
+      const L = size * (c === 0 ? 1 : 0.78 + 0.25 * rand()) * (0.65 + 0.45 * rand());
+      const rise = 0.95 + 0.4 * rand();
+      const droop = (0.08 + rand() * 0.25) * L;
+      const stage = opts.stage != null
+        ? THREE.MathUtils.clamp(opts.stage + (rand() - 0.5) * 0.12, 0.02, 0.95)
+        : (rand() < 0.65 - 0.5 * fernStage ? 0.04 + 0.14 * rand() : 0.58 + 0.3 * rand());
+      const phase = rand() * 6.28;
+      const shadeSeed = rand();
+      const frondSeed = (Math.floor(rand() * 0x7fffffff) ^ ((c * 31 + i) * 0x9e3779b1)) >>> 0;
+      addFrond(b, lod, base, out, L, rise, droop, stage, phase, shadeSeed, mulberry32(frondSeed));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  g.setAttribute('leaf', new THREE.Float32BufferAttribute(b.leaf, 3));
+  g.setAttribute('frond', new THREE.Float32BufferAttribute(b.frond, 4));
+  g.setIndex(b.idx);
+  g.computeBoundingSphere();
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
+  setup(mat);
+  mat.uniforms.uFade = { value: 1 };
+  mat.uniforms.uFadeOut = { value: 0 };
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(g, mat));
+  let dewMesh: THREE.Mesh | null = null;
+  if (lodIdx === 0 && opts.showDew !== false && b.drops.length) {
+    dewMesh = buildDew(b.drops, dewMaterial);
+    group.add(dewMesh);
+  }
+  return {
+    group,
+    dispose() {
+      g.dispose();
+      mat.dispose();
+      dewMesh?.geometry.dispose();
+    },
+  };
 }
 
 export class Ferns {
@@ -244,7 +338,6 @@ export class Ferns {
     g.computeBoundingSphere();
     const mesh = new THREE.Group();
     mesh.add(new THREE.Mesh(g, this.material));
-    if (lod === 0 && b.drops.length) mesh.add(buildDew(b.drops, this.dewMaterial));
     return { mesh, crowns, lod };
   }
 
@@ -351,24 +444,34 @@ void main() {
   // a lady fern's (eight broad rounded lobes had read as oak leaves). Where a pinnule is only a few pixels it
   // smooths out to the pinna's outline instead of shimmering.
   float P = 28.0; // pinnules close together, nearly touching
-  float sp, fine, hw;
+  float sp, fine, hw, fr = 0.0;
   if (card) {
-    // a far frond, one card: opposite pairs of pinnae out from the rachis, slanting to the tip, tapering, a little
-    // toothed; where they would be finer than a pixel, just the outline
-    float pv = (u - abs(c) * 0.05) * 40.0;
-    float f = fract(pv) - 0.5;
-    float thick = 0.36 * (1.0 - pow(abs(c), 1.6)) * (0.85 + 0.15 * abs(sin(abs(c) * 38.0)));
-    float solid = smoothstep(0.3, 0.7, fwidth(pv));
-    if (u < 0.22 || abs(c) > 0.97 || (abs(f) > thick && abs(c) > 0.04 && solid < 0.5)) discard;
-    u = abs(c); // along a pinna, for the colour
-    sp = pv; fine = 0.0; hw = 1.0;
+    // a far frond, one card: keep the dark bare stipe below u = 0.22, then cut opposite pairs of forward-swept
+    // pinnae out from the rachis; at grazing angles where pinnae are sub-pixel, preserve airy fractional coverage
+    if (u < 0.22) {
+      if (abs(c) > 0.65) discard;
+      pinna = false;
+      sp = 0.0; fine = 0.0; hw = 1.0;
+    } else {
+      float pv = (u - abs(c) * 0.07) * 38.0;
+      float f = fract(pv) - 0.5;
+      float thick = 0.36 * (1.0 - pow(abs(c), 1.6)) * (0.85 + 0.15 * abs(sin(abs(c) * 38.0)));
+      float alias = smoothstep(0.35, 0.85, fwidth(pv));
+      vec2 dq = fract(gl_FragCoord.xy * vec2(0.1031, 0.1030));
+      dq += dot(dq, dq.yx + 33.33);
+      float dither = fract((dq.x + dq.y) * dq.x);
+      bool cut = alias > 0.5 ? dither > clamp(thick * 2.0, 0.0, 1.0) : abs(f) > thick;
+      if (abs(c) > 0.97 || (cut && abs(c) > 0.03)) discard;
+      u = abs(c); // along a pinna, for the colour
+      sp = pv; fine = 0.0; hw = 1.0;
+    }
   } else {
     // (a pinnule right at the rachis, and the base whole: starting on a notch, with only a hairline midrib there,
     // the pinnae had looked as if they floated beside the stalk)
     // oblong pinnules with round blunt tips, cut not quite to the midrib, faintly toothed (pointed ones had read
     // spiky): each a half disc at the end of a parallel-sided lobe
     sp = (u - abs(c) * 0.15) * P + 0.5;
-    float fr = fract(sp) * 2.0 - 1.0; // -1 .. 1 across one pinnule
+    fr = fract(sp) * 2.0 - 1.0; // -1 .. 1 across one pinnule
     float lobe = sqrt(max(0.0, 1.0 - fr * fr * 1.15));
     float teeth = 0.025 * abs(sin(sp * 3.14159 * 6.0)) * abs(c) * lobe;
     fine = 1.0 - smoothstep(0.1, 0.3, fwidth(u) * P);
@@ -391,17 +494,21 @@ void main() {
   vec3 green = vec3(0.08, 0.2, 0.035), gold = vec3(0.42, 0.27, 0.09), rust = vec3(0.46, 0.17, 0.045), brown = vec3(0.18, 0.08, 0.03);
   vec3 col = stage < 0.4 ? mix(green, gold, stage / 0.4) : stage < 0.75 ? mix(gold, rust, (stage - 0.4) / 0.35) : mix(rust, brown, (stage - 0.75) / 0.25);
   col *= 0.85 + 0.3 * vFrond.w;
+  float veinMask = 0.0;
+  float soriMask = 0.0;
   if (pinna) {
     // the midrib and a vein into each pinnule: paler on a green one, darker on a turned one
     float mid = 1.0 - smoothstep(0.0, 0.05, abs(c));
     float vein = (1.0 - smoothstep(0.0, 0.05, abs(fract(sp) - 0.5) * 2.0 - 0.92)) * step(0.08, abs(c)) * fine;
+    veinMask = clamp(mid + 0.55 * vein, 0.0, 1.0);
     vec3 rib = stage < 0.3 ? col * 1.3 + 0.02 : col * 0.55;
     col = mix(col, rib, clamp(mid + 0.4 * vein, 0.0, 1.0) * 0.6);
     // sori: rows of rust spore dots under each pinnule, either side of its vein
     if (under && !card) {
       vec2 g = vec2(fract(u * P * 2.0) - 0.5, abs(c) - 0.45 * hw);
       float dot1 = 1.0 - smoothstep(0.12, 0.2, length(g * vec2(1.0, 4.5)));
-      col = mix(col * 0.85, vec3(0.30, 0.12, 0.04), dot1 * step(0.15, u) * 0.9);
+      soriMask = dot1 * step(0.15, u);
+      col = mix(col * 0.85, vec3(0.30, 0.12, 0.04), soriMask * 0.9);
     }
   } else {
     col = mix(vec3(0.10, 0.05, 0.02), col * 0.7, smoothstep(0.0, 0.3, u)); // the stipe is dark low down
@@ -410,12 +517,48 @@ void main() {
   float shadow = shadowAt(vWorldPos, N);
   float diff = max(dot(N, L), 0.0);
   // thin leaves: the low sun comes through them, gold
-  float thru = pow(max(dot(-V, L), 0.0), 3.0) * (pinna ? 0.9 : 0.3);
-  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 60.0) * 0.9; // wet: a sharp sheen
-  vec3 lit = col * (0.2 * skyTint(N, 1.0) + 1.3 * diff * shadow) + col * vec3(1.5, 1.15, 0.55) * thru * shadow + vec3(1.0, 0.85, 0.6) * spec * shadow;
-  lit += rimLight(N, V) * col * 2.0 * rimShade(shadow);
-  // with the sun behind you, the pinnae turned to it catch it: the counterpart of the glow through them
-  lit += (SUN_GLOW * 0.8 + col * 0.6) * pow(max(dot(N, L) * 0.5 + 0.5, 0.0), 2.0) * withSun(V, L) * sunCatch(vWorldPos, shadow) * (pinna ? 1.0 : 0.4);
+  float thru = pow(max(dot(-V, L), 0.0), 3.0) * (pinna ? 0.65 : 0.25);
+  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 60.0) * 0.45; // wet: a soft sheen without clipping white
+  vec3 lit = col * (0.2 * skyTint(N, 1.0) + 1.2 * diff * shadow) + col * vec3(1.4, 1.05, 0.45) * thru * shadow + vec3(1.0, 0.85, 0.6) * spec * shadow;
+  lit += rimLight(N, V) * col * 1.6 * rimShade(shadow);
+  // with the sun behind you, keep the warm sun catch pigmented by the frond's own colour so sunlit leaves don't bleach white
+  lit += col * (0.7 + SUN_GLOW * 0.85) * pow(max(dot(N, L) * 0.5 + 0.5, 0.0), 2.0) * withSun(V, L) * sunCatch(vWorldPos, shadow) * (pinna ? 0.85 : 0.35);
+  // Close overhanging fronds seen from below: thickness-based Beer-Lambert subsurface scattering (edges inward).
+  // Thin toothed margins & inter-lobe edges glow first; thicker blade core, veins, midrib & sori attenuate naturally.
+  if (under && pinna && !card) {
+    float camDist = length(cameraPosition - vWorldPos);
+    float close = 1.0 - smoothstep(0.65, 2.5, camDist);
+    float overhead = smoothstep(-0.12, 0.42, -V.y);
+    float underClose = close * overhead;
+    if (underClose > 0.002) {
+      float normC = clamp(abs(c) / max(hw, 0.001), 0.0, 1.0);
+      float outerIn = 1.0 - normC;
+      // Distance inward from both the outer toothed tip and the side margins between pinnule lobes
+      float lobeSideIn = (1.0 - abs(fr)) * 1.15;
+      float edgeIn = min(outerIn, mix(1.0, lobeSideIn, smoothstep(0.22, 0.65, normC) * fine));
+      // Optical thickness: thin at every outer/lobe edge (never white/bleached), thicker toward core, dense on veins & sori
+      float tipThin = 1.0 - 0.30 * smoothstep(0.55, 1.0, u) - 0.15 * smoothstep(0.6, 1.0, vFrond.z);
+      float thick = (0.20 + 1.05 * pow(clamp(edgeIn, 0.0, 1.0), 0.85)) * tipThin + veinMask * 1.05 + soriMask * 1.3;
+      // Spectral extinction coefficients (Beer-Lambert exp(-sigma * thick)):
+      // chlorophyll passes saturated yellow-green at thin margins -> deep emerald inward; autumn shifts to honey-amber
+      vec3 sigGreen = vec3(3.8, 1.45, 7.6);
+      vec3 sigGold  = vec3(1.15, 2.5, 7.8);
+      vec3 sigBrown = vec3(3.4, 5.2, 9.0);
+      vec3 sigma = stage < 0.45
+        ? mix(sigGreen, sigGold, stage / 0.45)
+        : mix(sigGold, sigBrown, (stage - 0.45) / 0.55);
+      vec3 transmit = exp(-sigma * thick);
+      #ifdef MOBILE_FAST
+        float topLit = shadow;
+      #else
+        float topLit = shadowAt(vWorldPos, -N);
+      #endif
+      float topSun = max(dot(-N, L), 0.0) * topLit;
+      float sunThru = pow(max(dot(-V, L), 0.0), 2.4) * topLit;
+      vec3 inc = skyTint(-N, 0.55) * 0.22 + vec3(1.15, 0.86, 0.40) * (0.55 * topSun + 0.85 * sunThru);
+      lit += transmit * inc * underClose;
+    }
+  }
   // the crown sits in the moss: dark at the foot
   lit *= mix(0.4, 1.0, smoothstep(0.0, 0.12, vFrond.z));
   gl_FragColor = vec4(tonemap(grade(lit)), 1.0);

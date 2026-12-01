@@ -1,0 +1,244 @@
+# 28 / Hive
+
+2026-11-28
+
+A honeybee worker, modelled in code and posed with morph targets only: no skeleton in the file, the page mixes
+47 targets (legs, wings, abdomen, head, antennae, mouth, a load of pollen).
+
+```sh
+pnpm -C 28 dev                                                             # http://localhost:5128, sliders in dev or with ?settings
+/Applications/Blender.app/Contents/MacOS/Blender -b -P 28/model/bee.py     # rebuild public/bee.glb
+... -- render                                                              # and process/bee-*.png
+... -- low                                                                 # public/bee-low.glb, the sparse bee of ?hive
+... -- tiny, ... -- speck                                                  # public/bee-tiny.glb, bee-speck.glb: sparser still
+```
+
+## How
+
+- `model/bee.py` builds the bee from overlapping closed shells (lofts), each rigid on one bone of a rig that only
+  exists in the script. A target is that rig posed, and the difference written down per vertex.
+- A target is linear and a rotation is not: halfway to a 60 degree target a limb is 13 % short. So what swings both
+  ways has a target each way (`fwd` / `back`, `up` / `down`), and wing twist is a shear so it can go negative.
+- The fur is three layers, coarse to fine, all made on the page when it opens. The file only says where: `_FUR`
+  how long, `_FURCOL` what colour, `_COMB` which way it lies (back and down on the body, along a leg towards the
+  foot), `_SOFT` what kind: plush that hides the shell (the flanks, rear and underside of the thorax, the first
+  plate of the abdomen, the head) or a thin stand of fine hair the polished shell shows through (the back of the
+  thorax, the rest of the abdomen, the legs). `?nofur` leaves only the first layer.
+- First the ground, painted: where the camera looks straight at a surface, hair standing on end reads as nothing,
+  so there it is drawn. The abdomen wears a picture of its coat (`abdomenCoat`): across it is once round the
+  abdomen, down it the six plates. A plate is mostly dark and polished, with a narrow stripe of amber hair across
+  its front, a quarter of it (the first plate is all hair, under the plush). The shell first (band, mottling, the
+  lip at the rear), then some twenty thousand hairs, each a thin stroke lying backwards, the rearmost first so each row lies over the roots of the
+  one behind, hanging over the band's edge as a fringe. The same strokes in white are the relief, and where the
+  shell is not polished. The thorax and the head wear the plush's ground the same way (`plushGround`): locks of
+  a dozen hairs with their tips drawn together and the dark between them. Both are laid on by where a point is
+  (which part and which plate the file says, in the texture coordinate; the angle round is worked out), so the
+  mesh needs no seam. The back of the thorax gets a dusting of gold and green glints.
+- Then quads, close to the body, where most of the coat is: a few thousand, each wearing one of four painted
+  tufts (`tuftSheet`), a lock from a broad root to a drawn-out tip.
+- Then real hairs, for the detail and the outline: ribbons of three bits, twisted so none is edge on all the way
+  up, in tufts that draw together at their tips.
+- The layers must be one colour or they show. So each is a hair's own tone times the same scale from root to
+  tip, dark and red at the root, the tone itself from halfway: the two pictures hold only that scale, and the
+  hairs carry it in their vertex colours. Dark towards the body: it is the dark between the locks that makes
+  them locks.
+- Quads and hairs must follow the targets, and a target only knows the skin's vertices: so for the triangle one
+  stands on, each target is read as the turn and move it gives that triangle, and it gets the same. They are
+  grouped by which targets move their ground, a mesh a group, so the thorax's (most of them) carry none at all.
+- It began as shell fur (the body drawn 48 times, each a little further out) and then as 29 000 hairs. Both were
+  too much for what they showed: a painted ground, 2 500 quads and 9 000 hairs do more.
+- The bee is seldom seen as large as the bench shows it, so the coat has a level of detail, by how many pixels a cm
+  of bee is. A hair is never drawn thinner than a pixel and a half, a tuft never narrower than seven: where they
+  would be, there are fewer, each as much wider, so the coat covers what it did. Smaller still and they go, first
+  the hairs, then the tufts, and the painted ground takes the pale of their tips. Each mesh's strands are in no
+  order, so drawing the first so many is a thinner coat: no second model, no step to see.
+- Between the strands and the bare ground the coat is shells (`shellsOn`): from 320 pixels to a cm down to 240
+  the hairs go and shells come, the plush parts of the body drawn again a few times, each a little further out
+  and bent the way the hair lies, each showing only where a hair would be cut at that height (space is cut in
+  cells by where the skin was at rest, a hair a cell, thick at the root, thin at the tip, the strands' colours).
+  One instanced draw, a shell every five pixels of hair, ten at most, three at least, and under 38 pixels none.
+  A few thousand hairs a pixel wide read as bristle and noise; shells read as plush. A third of the tufts stay
+  as the fringe at the outline.
+- The bench's readout says what is drawn: pixels to a cm, hairs, tufts, shells, and the triangles of the frame
+  (a thing drawn twice counts twice, as everything is while the wings let light through). The `scale` slider
+  stands the camera in steps (x1 to x0.05), `?scale=0.25` opens at one; `?far=` is so many cm away, `?lod=` says
+  how many pixels a cm is whatever the camera says.
+- The wings let light through (transmission), and for that the renderer draws everything behind them a second
+  time, every frame. Under 240 pixels to a cm they are plain see-through film, and that drawing is not done.
+- The body has levels too, the same bee built four times by `model/bee.py` with the same 47 targets, and the
+  geometry is swapped under the same meshes: whole (13 000 triangles) while it has hairs, `-- low` (4 000) from
+  240 pixels to a cm, `-- tiny` (720) from 90, `-- speck` (304) from 28. The painted coats lie on all of them:
+  they are laid on by where a point is, not by the mesh. Tufts only on the whole one. `?level=2` holds one level.
+- What must not change from one level to the next is the outline of abdomen, thorax and head, from above and from
+  the side: a change of level is seen there or nowhere, and the rest (legs, antennae, eyes) is the least that
+  will do. So a sparse body shell has a count of sides with a vertex at each side and at top and bottom (twelve,
+  eight, or six made as much taller: five gave a bee wider on one side than the other); its rings are put where
+  its shape turns, with one on the widest (a ball's rings are odd in number); and the abdomen of the two sparsest
+  is one smooth shell, not six plates with a saw's edge, each ring on its own plate's bone, so it bends as the
+  plates do. The sparsest keeps the rear of the thorax, or a gap opens at the waist.
+- Quality, `1x`, `2x`, `4x` on the bench or `?q=`: everything above is decided as if the bee were quality/4 as
+  large as it is. At 4 a bee has its hairs from 320 pixels to a cm; at 1 it never has them on a screen. In the
+  crowd each bee wears the body its own distance asks for (below), so how many triangles it is depends on where
+  the camera stands: two hundred bees, seen at 204 pixels to a cm, 2.7 million at 4, 0.86 at 2, 0.37 at 1.
+- The page opens on the hive: 2000 bees (`?hive=500` for another number; `?detail` is the one bee on its bench, `hive →` and `← one bee` go between). All of them are three
+  draws, body, wings and eyes, instanced: a bee is a row in two tables, where it stands and how much of each
+  target it wears, so each has its own pose. It walks, wandering, round the others and out of a crowd; stops and
+  looks about, or cleans its face; puts its head down as into a cell (its wings stay folded: only the demo's bar of open wings fans them). Its legs turn by the
+  ground it has covered, not by the clock. They are on white, with no floor to see and no shadows, as a
+  photograph on a light table, and seen from straight above as the page opens. The bench has the same scale slider
+  as the one bee's, and says how many pixels a cm of the bee in the middle is.
+- A second ball inside the first (`?balls=1` for one): half its radius, its own bees (dealt out by how much surface
+  each ball has, 160 and 40 of two hundred), neighbours found on the same ball only, its own cells. The outer ball's
+  cells are tubes with no floor (a state of their own: the floor is discarded), so the inner shows through them.
+- The lens: a slider of the field of view in degrees with the focal length it would be on a 35 mm camera, 8 to 90
+  (`?fov=`). It moves the camera as it changes (a dolly zoom, so that the subject stays as large and only the
+  perspective changes; `?nodolly` leaves the camera where it is and zooms), and the scale, the distances and the
+  levels of detail follow. A crowd opens at 90, the ball put at a distance that fills the viewport
+  (1.3 radii from the middle, with the wide lens close), not dollied from 30, which would put the camera a
+  centimetre from the comb. The depth of field follows the lens too: the blur on the sensor is as the focal
+  length, so a wide lens at a subject the same size is in focus much deeper (at 90, 0.27 times the blur of 30).
+- The hive is bees climbing all over a ball of comb: a flat floor has little depth to it, and a ball has curved edges,
+  every direction up, and a front and a back. A bee has a place on the ball (a point at radius R) and a way it faces along it (a vector in the tangent
+  plane); a turn is that vector about the ball's way out, a step is along it and back onto the ball, neighbours are
+  found in a 3D grid and measured along the ground, not through the ball. Its matrix is its left (up cross forward),
+  its up (out of the ball) and forward, so it stands on the surface at any angle; the rest (wandering, giving way,
+  leaning out of a crowd, the pose) is the plane's. The radius is that of a ball with 1.6 cm2 a bee on it (5 cm for two
+  hundred; `?radius=` in cm). The cells are on an icosphere: a hollow hexagon at every vertex, turned so that a flat faces its first
+  neighbour, so all but twelve sit true to the others. A cell is a hollow hexagon tube (`cellGeometry`), 1.1 cm deep, a bee
+  about 2.75 cells long (`CELLS_PER_BEE`), walls 0.9 mm thick; all of them are one instanced mesh. What fills a tube is
+  its floor, moved up it: empty, honey to some height, or wax at the mouth. A rough wax grain, orange at the mouth of a
+  wall and dark down in it. The camera is outside the ball, and its lamp is in the middle.
+- The room is dark and brown, with a warm lamp under the bees and the cells themselves glowing.
+  Light off (the bench's button, `?light=0`) it eases to dim and cold: blue grey cells, a cold sun, the fur's own
+  glow gone to a third and its colour to grey and dark, as in the third reference. The fur's rim glow, its self
+  glow and its grade all follow one number (`lightOn`).
+- The reference photographs for the hive are named `hive-1`, `hive-2`, ... in `process/ref` (not in the repo, never
+  in a build) and show as buttons in the hive's bench.
+- After the scene, one chain of passes (`src/post.ts`): the scene is drawn into a multisampled buffer with colour,
+  an alpha that says what a pixel is (0 nothing, 1 something, 2 fur) and depth; then
+  - the occlusion (SSAO): sixteen points in a hemisphere over each pixel, with the pixel's normal from its
+    neighbours' depths and a turn different in each 4 by 4 block, which a second pass then averages away with four
+    taps between the pixels, and how many of the points lie behind what is seen is how dark the pixel is
+    (a radius of 0.4 cm: the creases between cells, between bees, under a bee's feet);
+  - the fluff: fur let to spread at its edge, the page's tone mapping done by hand (three would leave it out in
+    a target), the occlusion laid on, and how far away each pixel is put in the alpha, as the nearest of it and its
+    four neighbours: the multisampling gives a pixel on the edge of a bee the background's depth, and it would
+    be a far, much blurred, bee, in a fringe of its own colour round the whole crowd;
+  - the lens: depth of field, the thin lens's blur of a pixel by how far it is from the focus, a sample counting
+    only if its own blur reaches the pixel so that a sharp bee in front does not bleed into a blurred one behind;
+    a little bloom; a colour grade in display space (an S curve, shadows to blue or, with the light on, to brown,
+    highlights to amber, saturation, a vignette, grain), which follows the room's light.
+  In a crowd all of it, `?dof=`, `?ssao=` and `?look=` are how much (0 off, 1 as it is); on the one bee, on its
+  paper (which may not be graded), only the fluff unless asked. The focus is the target, and on a ball the near
+  side of it. `?debug=1` shows each pixel's blur, `?debug=2` its distance.
+- Each bee in the crowd wears the body its own distance from the camera asks for: low, tiny or speck, by how many
+  pixels to a cm it is, times the quality over four, against the same 90 and 28 as the one bee, with eight per cent
+  of give each way so a bee at a boundary does not flicker. So the crowd is drawn in buckets: for each layer and each
+  level its own instances (the bodies, wings and eyes, and the coat of shells), filled afresh each frame with the
+  bees at that level and a count to say how many, a bee being copied (its pose row, its matrix and its shells') to
+  the bucket of its level. A level whose geometry has not come yet is the nearest that has. The bench says how
+  many bees wear each. `?level=N` holds one level for all.
+- Only the low bees wear the coat of shells; the tiny and the speck have none (a hair there is under a pixel, and shells
+  seen from the side were a field of dots), the painted ground is their coat. The crowd's coat is shells, and close up that is dots. So the nearest
+  bees are heroes: taken out of the crowd (a hero is in no bucket) and drawn as the one bee is, the
+  whole body with its strands and tufts (`buildHeroes`, `placeHeroes`): a group of the whole bee's meshes and hairs
+  put where the bee is and given its pose each frame. A bee is a hero when it is at least 600 / quality pixels to a
+  cm, as many of the nearest as 3, 10 or 20 (quality 1, 2, 4) allow, so about 80 000 triangles each. The whole bee
+  is loaded for them (`bee.glb`) beside the low one the crowd is made of. The faces sit 2.2 cm apart now and the
+  combs 2.3 cm thick (two cells' depth and a hair).
+- Shells further apart than a few pixels are not fur but balloons round the body (a head with a sphere of dots
+  round it). So in a crowd the coat is as long as its shells can cover at the spacing the one bee uses (5 pixels a
+  shell), for the bees near the camera: 3 shells at 437 pixels to a cm are 0.04 cm long, and far off up to the
+  full 0.2 (`shellU.uLong`, set each frame).
+- A shell shows only the cross-section of each hair, so edge on it is dots, and the shells are further apart than
+  a hair is wide: dots in rows (and, at an edge, a string of pearls). So the hair is made thicker as the surface is
+  turned from us (up to 2.6 times), and its pale tips and pale hairs fainter, and the dots run into strands. A
+  crowd's bees have three shells whatever the quality (the quality picks their body): `?shells=6` for more, and a
+  cost of that many body draws of every bee.
+- The chitin is black and shines, but it is not glass: it is finely pitted, and that breaks the shine into a
+  rough glitter. So a soft clearcoat, a grain in the relief and in the roughness wherever hair does not cover it
+  (gone where a pit would be smaller than a pixel), and here and there a pit that catches the light, green or
+  gold. Under plush it is matt, or a highlight shines up through the fur like a wet patch.
+- Held against a photograph from above: the thorax is a dark dome down nearly to the wings, and wears a short
+  dusky pile all of a length, like velvet, with the long plush round it; the head is dark, its hair short and
+  dusky, with a fringe of yellow fluff round the back of it and paler low on the face; the abdomen is a long oval
+  with a blunt end, not a leaf with a point. Short hair is a pile, even and tidy (strands and shells both); only
+  the long plush is ragged.
+- The wings are painted, not modelled: `wing_maps()` in `model/bee.py` draws three pictures of both blades laid
+  flat. The veins are a honeybee's net of named points (costa and radius into the stigma, the marginal cell, three
+  submarginal cells, the discoidal cells, no veins in the outer fifth), each point nudged by `SEED`, so another
+  seed is another bee's wings. `bee-wing.png` is the colour, `bee-wing-n.png` the relief as a normal map (veins
+  stand up, the film climbs to them, wrinkles along the span), `bee-wing-m.png` how clear, how rough, and how
+  thick the film is where it shimmers. The page wears them as a film that lets light through (transmission).
+- The shell is dark nearly everywhere. The gold of a bee is its hair.
+- Blender 5.2 adds a shape key at value 1, not 0: forty-seven of them at once is a very small bee.
+- The exporter writes target positions sparse but target normals in full (most of 5.1 MB). `slim()` rewrites the
+  normals sparse: 1.4 MB.
+- `pollen` is a ball that is not there at rest: every vertex of it sits at its middle, and the target opens it.
+  A target only moves, it does not turn, so the ball is laid along the shin as it hangs in flight.
+
+## The ball's comb, and the air
+
+- Each ball cell is as wide as the distance to its neighbours on the icosphere (they are not all one) and turned to the
+  mean of where they lie, a little over, so that the rims meet and no crack is left. The mouth is a rounded hexagon
+  (0.8) inside a sharp one outside: round holes, thick at the corners, as in the photographs.
+- The light is in the middle (`inside`): the comb is lit from behind, all round, and the wax glows where it goes
+  through it (subsurface scattering by hand: more the more the eye looks along the light, thin wax and the walls
+  nearer the lamp more). On the outer ball three in ten cells are filled, honey mostly, a few capped; the rest are tubes.
+- Half of the bees is always in the air (`?away=0.5`, 0 for none; the readout says how many), the rest on the one ball (`?balls=2` for a second inside it):
+  one lands as another leaves. Out, a bee chases a point that goes round the ball on a great circle of its own, for
+  7 to 15 s; it then picks a place on the ball, goes to just above it and comes down. Wings open and beating, legs
+  trailing, nose up. A flying bee has the heading a walking one has (along the ground, a vector in the tangent plane,
+  eased toward where it goes and kept when it goes straight down or up) and is then pitched by how it climbs or sinks,
+  levelling out as it gets down: so one that comes straight down lands without a spin, as one that comes across.
+  On its round it chases a point a little ahead of itself and goes as fast as the point does once near it. The inner
+  ball's bees stay.
+- The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
+  the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
+- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.25 pixels to a pixel at most: at 4 and
+  2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
+- `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
+  second in ms, so a hitch shows even when the average is fine.
+- The comb is left out for now (`?cells` brings it back). The inner ball is close under the outer (0.9 of its radius), with two in ten of the bees. They are seen through the
+  tubes, in the dark, and are never a hero; their body is by size like the others', so one the camera comes near has its coat.
+- The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`
+  none; it stops when paused, and the hand can still take over).
+- The hive hums (`src/buzz.ts`, made with Web Audio, no sample): eight sawtooth voices around 230 Hz, the wing beat, each
+  swelling at its own rate, through a low pass, and a rustle of noise under them. Louder and brighter the nearer the
+  camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch: the
+  first touch on the scene (or the `sound` button bottom left, or the m key) starts it; `?mute` starts it off. Not
+  heard by the one who wrote it: the levels are a guess to be set by ear.
+- The demo, a three-minute dance of camera and swarm to the song (`about/script.md`, `public/hive-music.mp3`), is
+  hidden: ↑ ↑ ↓ ↓ ← → ← → B A starts it from the top with its song, and the hum gives way. Without it the page is
+  the hive alone, the camera in the hand. `?demo` starts it at once; `?at=N` (with `?mute`, on the page's clock) at
+  beat N, to look at a part.
+- The ball's skin is seamed in a fine net of hexagons, as a ship's hull is: hexagons a third of a centimetre across
+  and twelve pentagons (the dual of an icosahedron cut in 30 to an edge, `?hex=N`, even, `?hex=0` for a plain ball),
+  hairline seams that fade where they are thinner than a pixel; and bigger seams cut out of the net, deeper, along the
+  sides of the small cells where they part big ones (each small cell to the big cell of a net cut in 5, `?hexbig=`, its
+  middle is in): jagged hexagons, each a shade of its own. All in the ball's fragment shader: each point taken
+  onto its icosahedron face's plane and there to the nearest point of a triangular lattice. A cell sits on each axis,
+  so the six holes are hexagons set as the cells are, and the tunnels under them hexagonal shafts.
+- A click on the ball (not a drag) is a moment of order: the swarm goes on buzzing and, as if by chance, exactly 1.8 s
+  later it is a figure for 0.2 s, and goes on. Each bee walks or flies to its place as it would anywhere (the script's
+  hands, `groundAt` and `airAt`), setting off only when it must to be there on time (by how far it has to go, a walker
+  at a centimetre a second, a flyer at ten), so the order does not show before it is due; what is left of the way in
+  the last 0.35 s is made up in how it is drawn (`view.snapWeight`), so the figure is exact; then they are let go from
+  where they are. On the ball they stand on the walls of a comb of cells a bee and a half across, a bee to a wall,
+  along it; in the air on the edges of a prism round the ball (six-sided, three, four: a click each in turn). Each takes
+  the free place nearest to it. `?snap=N` N times slower, to look at. From close up it is easy to miss.
+- What is further from the hive is darker (`dim` in the post chain, by distance from the middle in the fluff pass):
+  nothing within a radius and a half and a bit, nearly black at 2.6 radii.
+
+## Targets
+
+`leg_{f,m,h}{l,r}_{fwd,back,lift}`, `legs_tuck`, `pollen`, `wing_{l,r}_{up,down,twist,fold}`,
+`abdomen_{down,up,left,right,stretch}`, `head_{left,right,up,down,tilt_l,tilt_r}`, `antenna_{l,r}_{up,down,out}`,
+`mandibles_open`, `tongue_out`. Per vertex: `COLOR_0` (the shell, linear), `_FUR`, `_FURCOL`, `_COMB` and `_SOFT` (the hair), `_AO` (baked shade), `_PART` (which part of a bee), `TEXCOORD_0` (the wings' pictures).
+
+`... -- ref` renders only the three views that match the reference photographs (`process/bee-*-ref*.png`).
+
+In dev, images dropped in `process/ref/` (not in the repo, never in a build) get a `ref` button each on the bench:
+the photograph in the left half of the window, the bee in the right. Named `1`, `2`, `3` they also pose the bee
+and stand the camera where the photographer stood, and so does `top` (from above, wings out). The photograph shrinks and grows with the bee as the camera
+moves off or in (the scale slider, or the wheel), so the two are the same size at every level of detail. The bench folds away to one button.

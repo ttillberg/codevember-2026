@@ -1,0 +1,1304 @@
+// The hive: bees climbing all over two balls of comb, one inside the other, in a dark room with a lamp in the middle.
+// All of them are three draws (body, wings, eyes), instanced: a bee is a row in two tables, where it stands and how
+// much of each target it wears. So every bee has its own pose, and a pose is still only a mix of targets.
+// What a bee does is small and local: it walks, wandering, round the others; it stops and looks about, or cleans
+// its face; it puts its head down into a cell; now and then it fans. Its legs turn by how far it has gone, not by
+// the clock, so the feet hold the ground. Half of them is always in the air, out on a round of their own and then
+// down on a new place.
+// Each bee has a place on its ball and a way it faces, its up the way out of the ball, so there are curved edges, every
+// direction, and depth. The outer ball's cells have no floors (some are filled), so the inner, with its own bees,
+// shows through; a bee only knows of the others on its ball.
+// Every bee wears the body its own distance from the camera asks for (low, tiny or speck, `view`), and a bee a
+// hero has none: the page draws it. So the crowd is drawn in buckets: for each ball and each level its own
+// instances, filled afresh each frame with the bees that are at that level, a count to say how many.
+import * as THREE from 'three';
+import { noiseTexture } from './noise';
+
+/** how much the light is on, 0 to 1 (the comb's cells read it; main.ts drives it and the lamps) */
+export const lightOn = { value: 1 };
+
+export type Hive = {
+  group: THREE.Group; step(dt: number): void; count: number; layers: number; away(): number; lofi(i: number): boolean;
+  refresh(): void; // choose the levels and fill the buckets again, without moving anyone (the camera moved)
+  /** what the crowd is drawn for: where the camera is, how many device pixels high the picture is, the quality
+   * (1, 2, 4: so many fourths of the pixels a level wants are spent), and a level to hold (1 to 3, or -1) */
+  view: {
+    camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
+    groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
+    airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
+    snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
+    order: number; groundOrder: number; motif: number;
+    letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
+  };
+  /** how many bees wear each body: low, tiny, speck, and how many are heroes */
+  counts: number[];
+  /** the geometry of a level (1 low, 2 tiny, 3 speck) by part name: body, wing, eye (eyes: not the speck's) */
+  setGeometry(level: number, geometry: Record<string, THREE.BufferGeometry | undefined>): void;
+  radius: number; // cm: of the outer ball
+  // Taking a bee out of the crowd, to be drawn some other way (a hero: the page gives it hair): where it is in the
+  // world, its row of weights (a 1, then each target), its world matrix, and hiding its instance.
+  where(i: number, out: THREE.Vector3): THREE.Vector3;
+  row(i: number): Float32Array;
+  matrix(i: number, out: THREE.Matrix4): THREE.Matrix4;
+  hide(i: number, on: boolean): void;
+  /** how much of a bee's coat of shells is drawn, 0 to 1 (a hero's too, its body hidden: the page fades its hair in
+   * as the shells fade out, so it does not change all at once) */
+  coat(i: number, show: number): void;
+  /** the one bee the camera is on: it stays on the ground (no flying off, no going into a hole); -1 for none */
+  hold(i: number): void;
+  /** the script: send a bee on the ground up (it flies to its place in view.airAt), or one in the air home */
+  lift(i: number): void;
+  recall(i: number): void;
+  info(i: number): { lv: number; layer: number; hero: boolean; air: number; mP: THREE.Vector3; f: THREE.Vector3; size: number }; // (for looking: its level, ball, whether a hero, whether in the air)
+};
+type State = 'walk' | 'pause' | 'inspect';
+
+const LEGS = ['fl', 'fr', 'ml', 'mr', 'hl', 'hr'];
+const TRIPOD = new Set(['fl', 'mr', 'hl']); // the three feet that move together
+const STRIDE = 0.95; // cm a bee covers in one turn of its legs
+const BALL_ROOM = 1.6; // cm2 of a ball to a bee: closer still, they climb over one another
+const LOOK = 0.8; // cm: closer than this to another (the gap between their bodies, not their middles), a bee gives way
+// Six small holes in the ball, one on each axis, to crawl into: a hole is HOLE_R cm across from its middle (a bee's width), and
+// a bee within HOLE_PULL of one may be drawn to it (some are). It sinks in, the ball being thick it is gone, and some while
+// later it comes up out of the same hole.
+const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2;
+// The ball's skin is seamed in a fine net of hexagons (and twelve pentagons), as a ship's hull is: the dual of an
+// icosahedron cut in HEX to an edge, a cell a third of a centimetre (even: then a cell sits on each axis, and the hole
+// round it is a hexagon set as the cells are). ?hex=N, ?hex=0 for a plain ball.
+const HEX = Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('hex') ?? 30) / 2) * 2);
+const HEX_BIG = Math.max(1, Number(new URLSearchParams(location.search).get('hexbig') ?? 5)); // (the bigger seams cut out of it: a big cell about six small ones across, ?hexbig=) // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
+const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
+const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
+const FLY = Number(new URLSearchParams(location.search).get('fly') ?? 3); // how quick a bee in the air is, against how it was first made (?fly=1)
+const BALL = new THREE.Color(new URLSearchParams(location.search).get('ball') ?? '#ffffff'); // the ball's colour: chalk white (?ball=%230d0d0d black, polished, %23c9781f the bees' amber) // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
+const CROWD = 2.4; // cm: within this the others are a crowd, and a bee leans out of it
+const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
+// ?hide=cells,coat,body,wing,eye: leave a kind of thing out of the picture, to see what the frame costs (with ?gpu); a level
+// of one by its number after the name: body2
+const HIDE = new Set((new URLSearchParams(location.search).get('hide') ?? '').split(','));
+if (!new URLSearchParams(location.search).has('cells')) HIDE.add('cells'); // (no comb for now: ?cells brings it back)
+const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.5); // the share of all bees that is always in the air (they leave the outer ball) (?away=0: none)
+const CELLS_PER_BEE = 2.75; // a bee is so many cells long (across their flats)
+const CELL_DEPTH = 1.1; // cm
+const CELL_WALL = 0.09; // cm: thick and rough, the rim a bee walks on
+const FAR_OFF = 9; // cm: a bee in the air keeps this far from the camera; none lands or takes off nearer than that
+const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the middle of it
+
+const clamp = THREE.MathUtils.clamp;
+
+/** A word printed on the ball, as a picture laid on it by the sphere's own coordinates (longitude across, latitude down):
+ * white on black, centred on the equator where the ball faces +z (a quarter of the way across), where the camera first
+ * looks. A degree is as wide as it is high there, so the letters are true. Drawn again once the title's face has come. */
+function decal(text: string, dark = false) {
+  const W = 4096, H = 2048, canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!, texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  const draw = () => {
+    ctx.fillStyle = dark ? '#fff' : '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = dark ? '#151310' : '#fff';
+    ctx.font = '700 200px "IBM Plex Sans", system-ui, sans-serif';
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '-6px';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, W * 0.25, H * 0.5);
+    texture.needsUpdate = true;
+  };
+  draw();
+  document.fonts?.load('700 200px "IBM Plex Sans"').then(draw);
+  return texture;
+}
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+const RING = 24; // points round a cell's outline
+
+/** the distance from a cell's middle to its outline at angle a: a hexagon (pointed up, so its flats face 0, 60,
+ * 120... degrees) of apothem `apothem`, its corners rounded by `round` (0 sharp, 1 as far as a circle) */
+function outline(a: number, apothem: number, round: number) {
+  const third = Math.PI / 3;
+  const rel = ((((a + Math.PI / 6) % third) + third) % third) - Math.PI / 6; // from the nearest flat's normal
+  return apothem * (1 + (1 / Math.cos(rel) - 1) * (1 - round));
+}
+
+/** A cell, as in the photographs: a hollow whose mouth is a thick rim (sharp hexagon outside, so the rims of
+ * neighbours meet and fill the corners, a rounded one inside, a chamfer between), walls tapering down to a floor
+ * `depth` below, open at z = 0 and facing +z. The floor has a ring in the middle so that it can be a dome (wax) or a
+ * dish (honey). Not indexed: per vertex, what it is (rim, wall, floor), how far down it is, how far out on the
+ * floor, and which way it faces. */
+function cellGeometry(w: number, depth: number, wall: number) {
+  const ao = w / 2, ai = ao - wall, ab = ai * 0.85, chamfer = 0.035;
+  const ring = (i: number, apothem: number, round: number, z: number): number[] => {
+    const a = (i / RING) * Math.PI * 2, r = outline(a, apothem, round);
+    return [Math.cos(a) * r, Math.sin(a) * r, z];
+  };
+  const pos: number[] = [], nor: number[] = [], part: number[] = [], dep: number[] = [], rad: number[] = [];
+  const push = (p: number[], n: number[], kind: number, d: number, r: number) => {
+    const len = Math.hypot(n[0], n[1], n[2]);
+    pos.push(...p);
+    nor.push(n[0] / len, n[1] / len, n[2] / len);
+    part.push(kind);
+    dep.push(d);
+    rad.push(r);
+  };
+  const inward = (p: number[], up: number) => { // facing the axis, and up by `up`
+    const l = Math.hypot(p[0], p[1]) || 1;
+    return [-p[0] / l, -p[1] / l, up];
+  };
+  for (let i = 0; i < RING; i++) {
+    const j = (i + 1) % RING;
+    const o0 = ring(i, ao, 0, 0), o1 = ring(j, ao, 0, 0);
+    const i0 = ring(i, ai, 0.8, -chamfer), i1 = ring(j, ai, 0.8, -chamfer);
+    const b0 = ring(i, ab, 1, -depth), b1 = ring(j, ab, 1, -depth);
+    // the rim, sloping in a little
+    const up = (p: number[]) => [-p[0] * 0.6 / (Math.hypot(p[0], p[1]) || 1), -p[1] * 0.6 / (Math.hypot(p[0], p[1]) || 1), 1];
+    push(o0, up(o0), 0, 0, 1); push(o1, up(o1), 0, 0, 1); push(i1, up(i1), 0, 0, 1);
+    push(o0, up(o0), 0, 0, 1); push(i1, up(i1), 0, 0, 1); push(i0, up(i0), 0, 0, 1);
+    // the wall
+    push(i0, inward(i0, 0.25), 1, 0, 1); push(i1, inward(i1, 0.25), 1, 0, 1); push(b1, inward(b1, 0.25), 1, 1, 1);
+    push(i0, inward(i0, 0.25), 1, 0, 1); push(b1, inward(b1, 0.25), 1, 1, 1); push(b0, inward(b0, 0.25), 1, 1, 1);
+    // the floor: a middle, a ring half way out, the edge
+    const m0 = [b0[0] * 0.5, b0[1] * 0.5, -depth], m1 = [b1[0] * 0.5, b1[1] * 0.5, -depth], flat = [0, 0, 1];
+    push([0, 0, -depth], flat, 2, 1, 0); push(m0, flat, 2, 1, 0.5); push(m1, flat, 2, 1, 0.5);
+    push(m0, flat, 2, 1, 0.5); push(b0, flat, 2, 1, 1); push(b1, flat, 2, 1, 1);
+    push(m0, flat, 2, 1, 0.5); push(b1, flat, 2, 1, 1); push(m1, flat, 2, 1, 0.5);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
+  g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1));
+  g.setAttribute('aRad', new THREE.Float32BufferAttribute(rad, 1));
+  return g;
+}
+
+/** The mesh of all a comb's cells, as many as `total`, one hexagon w across its flats each; its light is beneath, bright at
+ * y = bottom and dark at y = top. The caller places them (setMatrixAt) and fills the three per-cell arrays: its state
+ * (0 empty, 1 honey, 2 wax), how far down the tube its floor is, and a seed.
+ * Empty, a cell is dark and granular with the light a little through; with honey it is a dish of amber with a
+ * glint; capped, it is a dome of pale wax the light shines through. Its rim is crusty tan wax, and its wall orange
+ * glaze at the mouth, going to dark brown down in it. */
+function cellsOf(w: number, total: number) {
+  const state = new Float32Array(total), seeds = new Float32Array(total), fill = new Float32Array(total);
+  const geometry = cellGeometry(w, CELL_DEPTH, CELL_WALL);
+  geometry.setAttribute('aState', new THREE.InstancedBufferAttribute(state, 1));
+  geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+  geometry.setAttribute('aFloor', new THREE.InstancedBufferAttribute(fill, 1)); // how far down the cell its floor is, 0 to 1
+  // (the comb is most of what is drawn: some five noises a pixel, each of them eight sines, were all of what a frame cost on it)
+  const noise = noiseTexture();
+  const cellsMesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
+    side: new URLSearchParams(location.search).has('cells2') ? THREE.DoubleSide : THREE.FrontSide, // (a cell is seen from inside its tube and from out on its rim: its backs are never seen; ?cells2 draws both)
+    uniforms: { uLight: lightOn, uNoise: { value: noise } },
+    vertexShader: `
+      attribute float aPart, aDepth, aRad, aState, aSeed, aFloor;
+      varying vec3 vW, vN;
+      varying float vPart, vDepth, vState, vSeed;
+      float h2(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      void main() {
+        mat4 M = modelMatrix * instanceMatrix;
+        vec3 at = position, nrm = normal;
+        if (aPart > 1.5) {
+          // Every cell is a tube as deep as every other. What fills it is its floor, which is moved up the tube (and
+          // made as wide as the tube is there): honey to some height, wax at the mouth. Wax bulges, honey dishes.
+          at.z = -aFloor * ${CELL_DEPTH.toFixed(3)};
+          at.xy *= (1.0 - 0.15 * aFloor) / 0.85;
+          float bulge = aState > 1.5 ? 0.075 : aState > 0.5 ? -0.04 : 0.0;
+          float edge = 1.0 - aRad * aRad;
+          at.z += bulge * edge;
+          nrm = normalize(vec3(2.0 * bulge * at.xy / ${((w / 2) * 0.85).toFixed(3)} * 0.6, 1.0));
+        } else if (aPart < 0.5) {
+          // the rim is not true: a crust, a little up and down and a little in and out. By where it is in the world,
+          // so that two cells' rims, which meet, are the same.
+          vec3 wp = (M * vec4(at, 1.0)).xyz;
+          vec3 q = floor(wp * 150.0 + 0.5);
+          float n = h2(q) - 0.5;
+          at.z += n * 0.045;
+          at.xy *= 1.0 + n * 0.06;
+        }
+        vec4 w = M * vec4(at, 1.0);
+        vW = w.xyz;
+        vN = mat3(M) * nrm;
+        vPart = aPart; vDepth = aDepth; vState = aState; vSeed = aSeed;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `
+      uniform float uLight;
+      uniform highp sampler3D uNoise;
+      varying vec3 vW, vN;
+      varying float vPart, vDepth, vState, vSeed;
+      float vnoise(vec3 p) { return texture(uNoise, p * ${(1 / 64).toFixed(6)}).r; }
+      float fbm(vec3 p) { return vnoise(p) * 0.5 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.2; }
+      void main() {
+        if (vPart > 1.5 && vState > 2.5) discard;                       // a tube with no floor
+        vec3 N = normalize(vN), L = normalize(vec3(0.0, -1.0, 0.25)), V = normalize(cameraPosition - vW);
+        // A lamp in the middle of the ball: the comb is lit from behind, all round, and what light there is is what goes
+        // through the wax. Subsurface scattering, by hand: more of it the more the eye looks along the light (out from
+        // the middle), some always, thin wax (the rim, the edge of a cell) more, the walls brighter the nearer the lamp
+        // (down the tube).
+        float lit = mix(0.06, 0.5, uLight);
+        float sss = (0.35 + 0.65 * pow(max(dot(normalize(vW), V), 0.0), 1.5)) * uLight;
+        float diff = clamp(dot(N, L), 0.0, 1.0);
+        vec3 col;
+        float glow;
+        if (vPart < 0.5) {                                              // the rim: crusty tan wax, pale where it has crystallised
+          float crust = fbm(vW * 42.0), fine = vnoise(vW * 170.0);
+          col = vec3(0.80, 0.60, 0.38) * (0.5 + 1.0 * crust);
+          col = mix(col, vec3(0.93, 0.78, 0.55), smoothstep(0.72, 1.0, fine) * 0.7);
+          col *= 0.65 + 0.6 * diff;
+          col += step(0.988, vnoise(vW * 420.0)) * 0.45;               // glints
+          col += vec3(0.95, 0.42, 0.08) * sss * (0.5 + 0.7 * crust);
+          glow = 0.55;
+        } else if (vPart < 1.5) {                                       // the wall: orange glaze at the mouth, dark down in it
+          float d = vDepth, crust = fbm(vW * 42.0);
+          col = mix(vec3(0.93, 0.42, 0.05), vec3(0.26, 0.15, 0.07), smoothstep(0.05, 0.9, d));
+          col *= 0.75 + 0.5 * crust * (1.0 - d);                        // mottled near the mouth
+          col = mix(vec3(0.96, 0.64, 0.24), col, smoothstep(0.0, 0.14, d)); // a lighter lip under the rim
+          col *= 1.0 - 0.45 * d;
+          col += vec3(1.0, 0.45, 0.06) * sss * (0.3 + 1.5 * d) * 1.4;
+          glow = 0.4 + 0.75 * diff;                                     // the walls that face the lamp are lit
+        } else if (vState < 0.5) {                                      // an empty floor: dark, granular, the light a little through
+          float fine = vnoise(vW * 170.0);
+          col = vec3(0.24, 0.19, 0.14) * (0.55 + 0.9 * fine) + vec3(0.5, 0.32, 0.1) * 0.12 * lit + vec3(0.9, 0.4, 0.08) * sss * 0.5;
+          glow = 0.55;
+        } else if (vState < 1.5) {                                      // honey: a dish of amber with a glint
+          float crust = fbm(vW * 42.0);
+          col = vec3(0.95, 0.52, 0.08) * (0.85 + 0.3 * crust);
+          col += pow(max(dot(reflect(-L, N), V), 0.0), 22.0) * 0.55;
+          glow = 0.75 + 0.55 * sss;
+        } else {                                                        // wax: a dome of pale butter, the light through it
+          float fine = vnoise(vW * 170.0);
+          col = vec3(0.95, 0.74, 0.36) * (0.82 + 0.25 * fine) * (0.7 + 0.5 * clamp(dot(N, normalize(vec3(0.0, 0.3, 1.0))), 0.0, 1.0));
+          glow = 0.8 + 0.3 * sss;
+        }
+        col *= lit * glow * (0.85 + 0.3 * vSeed);
+        // unlit, nothing glows: grey, blue, dim
+        col = mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))) * vec3(0.5, 0.65, 1.0), col, uLight);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  }), total);
+  cellsMesh.frustumCulled = false;
+  return { cellsMesh, state, seeds, fill };
+}
+
+export function makeHive(
+  parts: { name: string; geometry: THREE.BufferGeometry; material: THREE.Material; sparse?: THREE.Material; names: string[] }[],
+  count: number,
+  coat?: { material: THREE.Material; layers: number },
+  balls = 2, // one ball, or two, one inside the other
+  radius?: number, // cm, of the outer ball (otherwise what its bees need)
+): Hive {
+  const names = parts[0].names;
+  const at: Record<string, number> = {};
+  names.forEach((n, i) => (at[n] = i + 1)); // a row starts with how much of the bee as made
+  const row = names.length + 1;
+  const LAYERS = Math.max(1, Math.min(Math.floor(balls), 2, count));
+  const RATIO = [1, 0.9]; // the radii of the balls, one inside another (close under the outer), as a part of the outer's
+  // How many bees on each ball: on two, two in ten are inside.
+  const share = LAYERS === 2 ? [0.8, 0.2] : [1];
+  const perLayer = share.map((a) => Math.max(1, Math.round(count * a)));
+  perLayer[0] += count - perLayer.reduce((x, y) => x + y, 0);
+  const layerOf: number[] = [], slotOf: number[] = [];
+  for (let i = 0, k = 0, first = 0; i < count; i++) {
+    while (k < LAYERS - 1 && i >= first + perLayer[k]) first += perLayer[k++];
+    layerOf.push(k);
+    slotOf.push(i - first);
+  }
+  const L = coat?.layers ?? 0;
+  const coatRow = row + 1; // (a shell's row: the bee's, and at its end how much of the coat is drawn)
+
+  const group = new THREE.Group();
+  // A slab: the bees of one ball. Their poses are written to its
+  // rows as they are made; then each bee is copied, by the level it wears, to a bucket: the instances of that
+  // level, as many of them as are filled. (The coat is shells, many to a bee. To the renderer each shell is one
+  // more bee, with its bee's row in both tables; which shell it is, it knows from its number.)
+  type Bucket = {
+    weights: Float32Array; morphs: THREE.DataTexture; places: THREE.InstancedBufferAttribute;
+    coatWeights: Float32Array; coatMorphs: THREE.DataTexture; coatPlaces: THREE.InstancedBufferAttribute;
+    count: number; meshes: THREE.InstancedMesh[]; coatMesh?: THREE.InstancedMesh;
+  };
+  type Slab = { n: number; weights: Float32Array; buckets: Bucket[] };
+  const slabs: Slab[] = [];
+  for (let k = 0; k < LAYERS; k++) {
+    const n = perLayer[k];
+    const buckets: Bucket[] = [];
+    for (let lv = 0; lv < 3; lv++) {
+      const weights = new Float32Array(row * n);
+      const places = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16);
+      places.setUsage(THREE.DynamicDrawUsage);
+      const shells = lv === 0 ? L : 0; // a coat of shells only on the low bees: on the smaller ones a hair is a pixel, and shells are noise
+      const coatPlaces = new THREE.InstancedBufferAttribute(new Float32Array(n * shells * 16), 16);
+      coatPlaces.setUsage(THREE.DynamicDrawUsage);
+      const coatWeights = new Float32Array(coatRow * n * shells);
+      buckets.push({
+        weights, places, coatPlaces, coatWeights, count: 0, meshes: [],
+        morphs: new THREE.DataTexture(weights, row, n, THREE.RedFormat, THREE.FloatType),
+        coatMorphs: new THREE.DataTexture(coatWeights, coatRow, Math.max(1, n * shells), THREE.RedFormat, THREE.FloatType),
+      });
+    }
+    slabs.push({ n, weights: new Float32Array(row * n), buckets });
+  }
+  const have = [false, false, false]; // which levels have their geometry
+  let floor = 0; // how far under its middle a bee's feet are (set by the first level)
+
+  /** a level's meshes, in every layer: its parts (body, wing, eye) and its coat of shells */
+  function setGeometry(level: number, geometry: Record<string, THREE.BufferGeometry | undefined>) {
+    const lv = level - 1;
+    if (have[lv]) return;
+    have[lv] = true;
+    if (lv === 0 && geometry.body) {
+      const pos = geometry.body.getAttribute('position'); // (how far under its middle a bee's feet are)
+      for (let i = 0; i < pos.count; i++) floor = Math.min(floor, pos.getY(i));
+    }
+    slabs.forEach((slab, k) => {
+      const bucket = slab.buckets[lv];
+      for (const { name, material, sparse } of parts) {
+        const geo = geometry[name];
+        if (!geo) continue;
+        const mesh = new THREE.InstancedMesh(geo, lv > 0 && sparse ? sparse : material, slab.n);
+        mesh.name = name;
+        mesh.userData.level = lv + 1;
+        mesh.instanceMatrix = bucket.places;
+        mesh.morphTexture = bucket.morphs;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        // the inner ball's wings are drawn after the outer's cells and before their own
+        if (name === 'wing') mesh.renderOrder = 2 * k + 1;
+        group.add(mesh);
+        bucket.meshes.push(mesh);
+      }
+      if (coat && geometry.body && lv === 0) {
+        const mesh = new THREE.InstancedMesh(geometry.body, [coat.material], slab.n * L);
+        mesh.instanceMatrix = bucket.coatPlaces;
+        mesh.morphTexture = bucket.coatMorphs;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        group.add(mesh);
+        bucket.coatMesh = mesh;
+      }
+    });
+  }
+  setGeometry(1, Object.fromEntries(parts.map(({ name, geometry }) => [name, geometry])));
+
+  let seed = 2028;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // the outer ball is as crowded as one alone would be with its share of the bees
+  const R = radius ? Math.max(radius, 2.5) : Math.sqrt((count * share[0] * BALL_ROOM) / (4 * Math.PI));
+  const radiusOf = (k: number) => R * RATIO[k]; // (the radius of the ball a layer is)
+  // A polished ball under the bees, amber like them (?ball=): what they stand on, now that there is no comb (their feet are at R). Its six holes
+  // are tunnels, as in a bowling ball: a wall of the same dark, lit, and a floor at the bottom, deeper than a bee goes.
+  const holeCos = Math.cos(HOLE_R / R);
+  // and the name on it, big, printed in white where the camera first looks (see decal)
+  // (on a light ball the word is printed dark, in its colour; on a dark one, white, lit)
+  const lightBall = BALL.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
+  const shell = lightBall
+    ? (() => {
+        // chalk: matt, and white under the warm light (a little light of its own, kept off the word)
+        const word = decal('HIVE-28', true);
+        const chalk = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.95, metalness: 0.0, map: word, emissive: BALL, emissiveMap: word, emissiveIntensity: 0.5 });
+        chalk.defines = { CHALK: '' }; // (and grey where it is shaded, not orange: the lamp is warm)
+        return chalk;
+      })()
+    : new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0, emissive: 0xffffff, emissiveMap: decal('HIVE-28'), emissiveIntensity: 0.85 });
+  // the icosahedron the panels are cut from: its twenty faces, each a corner and its two edges from it
+  const faceA: THREE.Vector3[] = [], faceE1: THREE.Vector3[] = [], faceE2: THREE.Vector3[] = [];
+  {
+    const ico = new THREE.IcosahedronGeometry(1, 0), pos = ico.getAttribute('position');
+    for (let f = 0; f < pos.count; f += 3) {
+      const a = new THREE.Vector3().fromBufferAttribute(pos, f), b = new THREE.Vector3().fromBufferAttribute(pos, f + 1), c = new THREE.Vector3().fromBufferAttribute(pos, f + 2);
+      faceA.push(a);
+      faceE1.push(b.sub(a));
+      faceE2.push(c.sub(a));
+    }
+  }
+  shell.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      uHoleR: { value: HOLE_R / R }, uHex: { value: HEX }, uHexBig: { value: HEX_BIG }, uSeam: { value: 0.05 },
+      uFaceA: { value: faceA }, uFaceE1: { value: faceE1 }, uFaceE2: { value: faceE2 },
+    });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vDir;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uHoleR, uHex, uHexBig, uSeam;
+        uniform vec3 uFaceA[20], uFaceE1[20], uFaceE2[20];
+        varying vec3 vDir;
+        // how far inside a hexagon (flat sides facing t1 and 60 degrees either side of it) of inradius 1 a point is: 1 at its middle, 0 on its edge
+        float hexIn(vec2 d) { return 1.0 - max(abs(d.x), max(abs(0.5 * d.x + 0.8660254 * d.y), abs(0.5 * d.x - 0.8660254 * d.y))); }
+        // The panel a point of the ball is on: the icosahedron's face it is over, the point brought onto that face's plane
+        // (gnomonic: great circles stay straight, so a seam meets itself across a face's edge), and there the nearest
+        // point of the face's triangular lattice, HEX to an edge. A panel is the hexagon round a lattice point. Returns
+        // how far inside its panel the point is (0 on a seam, 1 at its middle, in half lattice steps) and, in id, the
+        // panel's middle on the ball.
+        float panel(vec3 p, float freq, out vec3 id, out vec3 across) {
+          int f = 0; float best = -2.0;
+          for (int i = 0; i < 20; i++) {
+            float d = dot(p, normalize(uFaceA[i] + (uFaceE1[i] + uFaceE2[i]) / 3.0));
+            if (d > best) { best = d; f = i; }
+          }
+          vec3 A = uFaceA[f], e1 = uFaceE1[f], e2 = uFaceE2[f], n = normalize(cross(e1, e2));
+          vec3 q = p * (dot(A, n) / dot(p, n)) - A;
+          vec3 c1 = cross(e2, n), c2 = cross(e1, n);
+          float U = dot(q, c1) / dot(c1, e1) * freq, V = dot(q, c2) / dot(c2, e2) * freq;
+          // the nearest lattice point (cube rounding of the axial coordinates)
+          vec3 cube = vec3(U, V, -U - V), rc = floor(cube + 0.5), df = abs(rc - cube);
+          if (df.x > df.y && df.x > df.z) rc.x = -rc.y - rc.z; else if (df.y > df.z) rc.y = -rc.x - rc.z;
+          vec2 d = vec2(U - rc.x + 0.5 * (V - rc.y), (V - rc.y) * 0.8660254);
+          id = normalize(A + (rc.x * e1 + rc.y * e2) / freq);
+          // neighbours lie along e1, e2 and e2 - e1: the panel's sides face them, half a step out; across: the
+          // middle of the one over the nearest side
+          float s1 = d.x, s2 = 0.5 * d.x + 0.8660254 * d.y, s3 = -0.5 * d.x + 0.8660254 * d.y;
+          vec2 step_ = abs(s1) >= abs(s2) && abs(s1) >= abs(s3) ? vec2(sign(s1), 0.0) : abs(s2) >= abs(s3) ? vec2(0.0, sign(s2)) : vec2(-1.0, 1.0) * sign(s3);
+          across = normalize(A + ((rc.x + step_.x) * e1 + (rc.y + step_.y) * e2) / freq);
+          return 1.0 - 2.0 * max(abs(s1), max(abs(s2), abs(s3)));
+        }
+        float panelHash(vec3 id) { return fract(sin(dot(floor(id * 400.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        // a line of half width w at distance d, as much of it as a pixel (aa) can show: thinner than a pixel, it fades
+        // rather than flickers
+        float ink(float d, float w, float aa) { return (1.0 - smoothstep(w - aa, w + aa, d)) * clamp(1.5 * w / aa, 0.0, 1.0); }`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        {
+          vec3 dir = normalize(vDir);
+          // a hole on each axis, both ways: a hexagon set the way the panel round it is
+          vec3 a = abs(dir);
+          if (uHex > 0.0) {
+            vec2 t = a.z > 0.9 ? dir.yx : a.x > 0.9 ? dir.zy : a.y > 0.9 ? dir.xz : vec2(9.0);
+            if (hexIn(t / uHoleR) > 0.0) discard;
+          } else if (max(a.x, max(a.y, a.z)) > cos(uHoleR)) discard;
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (uHex > 0.0) {
+          vec3 id, across, bigId, bigAcross, unused;
+          float inside = panel(normalize(vDir), uHex, id, across), w = fwidth(inside);
+          // the seam, a hairline (fading where it is under a pixel)
+          float seam = ink(inside, uSeam, w);
+          // and the bigger seams cut out of the net: the cells are gathered into big ones (each to the big cell its
+          // middle is in), and where the side a point is near parts two big cells the seam is a deeper groove
+          panel(id, uHexBig, bigId, unused);
+          panel(across, uHexBig, bigAcross, unused);
+          float big = dot(bigId - bigAcross, bigId - bigAcross) > 1e-6 ? ink(inside, uSeam * 2.2, w) : 0.0;
+          // each big cell a breath of a shade of its own
+          diffuseColor.rgb *= 0.98 + 0.04 * panelHash(bigId);
+          #ifdef CHALK
+          diffuseColor.rgb *= 1.0 - 0.4 * seam - 0.45 * big;
+          #else
+          diffuseColor.rgb += 0.06 * seam + 0.1 * big;
+          #endif
+        }`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        #ifdef CHALK
+        gl_FragColor.rgb = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+        #endif`);
+  };
+  const ground = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), shell);
+  ground.scale.setScalar(R - 0.05);
+  ground.name = 'ground';
+  group.add(ground);
+  const DEPTH = SINK + 0.5;
+  // the wall catches the light at its lip and goes dark down the tunnel (the cylinder's v runs from its floor, 0, to its lip, 1)
+  const wall = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.4, side: THREE.DoubleSide });
+  wall.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vLip;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLip = uv.y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vLip;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.03 + 0.97 * pow(vLip, 3.0);');
+  };
+  const floorOfHole = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  // with panels the tunnels are hexagonal shafts (the hole's hexagon is its inradius HOLE_R: a corner is further out)
+  const sides = HEX ? 6 : 24, corner = HEX ? HOLE_R / Math.cos(Math.PI / 6) : HOLE_R;
+  const tunnelGeometry = new THREE.CylinderGeometry(corner, corner * 0.96, DEPTH, sides, 1, true).toNonIndexed();
+  tunnelGeometry.computeVertexNormals(); // (flat walls)
+  const bottomGeometry = new THREE.CircleGeometry(corner * 0.96, sides).rotateX(-Math.PI / 2).rotateY(Math.PI / 2);
+  for (const h of HOLES) {
+    // its corners where the hole's are: on the axis after the one it is on (z: x, x: y, y: z), at its local +z
+    const along = new THREE.Vector3(Math.abs(h.z) > 0.5 ? 1 : 0, Math.abs(h.x) > 0.5 ? 1 : 0, Math.abs(h.y) > 0.5 ? 1 : 0);
+    const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(h, along), h, along));
+    const tunnel = new THREE.Mesh(tunnelGeometry, wall);
+    tunnel.quaternion.copy(turn);
+    tunnel.position.copy(h).multiplyScalar(R - 0.05 - DEPTH / 2);
+    const bottom = new THREE.Mesh(bottomGeometry, floorOfHole);
+    bottom.quaternion.copy(turn);
+    bottom.position.copy(h).multiplyScalar(R - 0.05 - DEPTH);
+    group.add(tunnel, bottom);
+  }
+  const bees = Array.from({ length: count }, (_, i) => {
+    return {
+      id: i, layer: layerOf[i], slot: slotOf[i], speed: 0, turn: 0, phase: rand() * 6.283, spare: false,
+      state: 'walk' as State, until: rand() * 6,
+      size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
+      fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
+      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, cool: 0, held: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
+      P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
+      air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
+      F: new THREE.Vector3(), V: new THREE.Vector3(), ou: new THREE.Vector3(), ow: new THREE.Vector3(), back: new THREE.Vector3(),
+    };
+  });
+
+  // a place on the ball, and a way to face along it
+  for (const b of bees) {
+    const rk = radiusOf(b.layer);
+    b.P.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(rk);
+    b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+    b.f.addScaledVector(b.P, -b.f.dot(b.P) / (rk * rk)).normalize();
+  }
+
+  // One bee (?hive=1) is for looking at: on the big ball, where the camera starts, facing up, standing still
+  if (count === 1) {
+    const b = bees[0];
+    b.P.set(0.3, 0.5, 4.2).normalize().multiplyScalar(R);
+    b.f.set(0, 1, 0).addScaledVector(b.P, -b.P.y / R / R).normalize();
+    b.pace = 0;
+    b.until = 1e9;
+  }
+
+  let t = 0;
+  const cells = new Map<number, number[]>();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), s = new THREE.Vector3();
+
+  // ---- on its ball
+  const ballCell = (x: number, y: number, z: number, k: number) => (((k * 512 + Math.floor(x / CROWD + 256)) * 512 + Math.floor(y / CROWD + 256)) * 512) + Math.floor(z / CROWD + 256);
+  const bn = new THREE.Vector3(), bleft = new THREE.Vector3(), bd = new THREE.Vector3(), baway = new THREE.Vector3();
+  const basis = new THREE.Matrix4(), tilt = new THREE.Matrix4();
+  const dvUp = new THREE.Vector3(), dvF = new THREE.Vector3(); // (a bee tipped into a hole: its up and its forward)
+  /** a bee on the ball: the same wandering, giving way and leaning out of a crowd, in the tangent plane of where it
+   * is. Forward is f, its left is up cross forward; a turn is f about its up. */
+  /** how far out from its middle a bee's footprint goes, towards where v (of length d, along the ground) points */
+  function footprint(x: (typeof bees)[number], v: THREE.Vector3, d: number) {
+    const along = Math.abs(v.dot(x.f)) / d, across = Math.sqrt(Math.max(0, 1 - along * along));
+    return x.size / Math.hypot(along / HALF_LENGTH, across / HALF_WIDTH);
+  }
+  const gPlace = new THREE.Vector3(), gHead = new THREE.Vector3();
+  function moveBall(b: (typeof bees)[number], dt: number, walking: boolean, ease: (k: number) => number) {
+    const rk = radiusOf(b.layer);
+    const n = bn.copy(b.P).multiplyScalar(1 / rk), left = bleft.crossVectors(n, b.f);
+    let steer = (Math.sin(t * 0.55 + b.seed) * 0.6 + Math.sin(t * 1.5 + b.seed * 2.3) * 0.4) * 1.2;
+    // the script's place for it, if it has one
+    let toPlace = 0, spare = false;
+    if (view.groundAt && view.groundWeight > 0 && !b.held) {
+      if (view.groundAt(b.id, gPlace, gHead)) {
+        const dot = n.dot(gPlace), far = Math.acos(Math.min(1, dot)) * rk;
+        if (view.groundWeight >= 0.999 && far < 0.7) {
+          // on it: held there, facing its way, stepping (TICK: the legs go as the place goes)
+          b.P.copy(gPlace).multiplyScalar(rk);
+          b.f.copy(gHead).addScaledVector(gPlace, -gHead.dot(gPlace)).normalize();
+          b.speed = view.groundSpeed;
+          b.turn = 0;
+          return;
+        }
+        bd.copy(gPlace).addScaledVector(n, -dot);
+        if (bd.lengthSq() > 1e-8) toPlace = view.groundWeight * 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        if (far < 0.4) walking = false;
+        else walking = true;
+      } else if (view.groundSpare) spare = true;
+    }
+    if (spare && b.mode === 0) {
+      // one of the spare: to the nearest hole, and in
+      let best = 0, bestDot = -1;
+      for (let k = 0; k < 6; k++) {
+        const dk = n.dot(HOLES[k]);
+        if (dk > bestDot) (bestDot = dk), (best = k);
+      }
+      bd.copy(HOLES[best]).addScaledVector(n, -bestDot);
+      if (bd.lengthSq() > 1e-8) toPlace = 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+      walking = true;
+      if (Math.acos(Math.min(1, bestDot)) * rk < HOLE_R * 1.6) {
+        b.mode = 1;
+        b.hole = best;
+        b.spare = true;
+        b.speed = 0;
+        b.turn = 0;
+        return;
+      }
+    }
+    let blocked = 0;
+    baway.set(0, 0, 0);
+    const ix = Math.floor(b.mP.x / CROWD + 256), iy = Math.floor(b.mP.y / CROWD + 256), iz = Math.floor(b.mP.z / CROWD + 256);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const near = cells.get((((b.layer * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
+          if (!near) continue;
+          for (const j of near) {
+            const o = bees[j];
+            if (o === b) continue;
+            bd.subVectors(o.mP, b.mP);
+            bd.addScaledVector(n, -bd.dot(n)); // along the ground, not through the ball
+            const d = bd.length();
+            if (d < 1e-4) continue;
+            if (d < CROWD) baway.addScaledVector(bd, -(1 - d / CROWD) / d);
+            if (d > 2 * HALF_LENGTH * 1.2 + LOOK) continue;
+            // the gap between them, body to body (a bee is long: middle to middle says little head on)
+            const gap = d - footprint(b, bd, d) - footprint(o, bd, d);
+            // not through each other: where their footprints overlap, each gives way half of it, at once
+            if (gap < 0) b.P.addScaledVector(bd, (gap / d) * 0.5 * Math.min(1, dt * 50));
+            if (gap > LOOK) continue;
+            const ahead = bd.dot(b.f) / d;
+            if (ahead < 0.1) continue;
+            // one walking off as fast as I come is followed, not given way to
+            const closing = b.speed * ahead - o.speed * (o.f.dot(bd) / d);
+            if (closing < 0.05 && gap > 0.15) continue;
+            // before they touch: slowing down to a stop, and turning off (it is on my left: I go right)
+            const push = 1 - Math.max(0, gap) / LOOK;
+            blocked += push * ahead * 1.5;
+            steer += (bd.dot(left) > 0 ? -1 : 1) * push * 2.2;
+          }
+        }
+      }
+    }
+    // on the ground in the kaleidoscope, when the page asks: to its place, and there it stays
+    if (view.groundOrder > 0 && !b.held) {
+      kaleido((b.seed * 0.6180339887) % 1, view.motif, bd);
+      const dot = n.dot(bd), ang = Math.acos(Math.min(1, dot));
+      if (ang * rk < 0.35) walking = false; // (there)
+      else {
+        bd.addScaledVector(n, -dot);
+        if (bd.lengthSq() > 1e-8) steer += view.groundOrder * 2.2 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        if (b.state !== 'walk' && view.groundOrder > 0.5) b.state = 'walk';
+      }
+    }
+    // some are drawn to a hole near them, and go in
+    if (b.curious && walking && t > b.cool && !b.held && view.groundOrder < 0.3) {
+      let best = 0, bestDot = -1;
+      for (let k = 0; k < 6; k++) {
+        const dk = n.dot(HOLES[k]);
+        if (dk > bestDot) (bestDot = dk), (best = k);
+      }
+      const ang = Math.acos(Math.min(1, bestDot));
+      if (ang * rk < HOLE_PULL) {
+        bd.copy(HOLES[best]).addScaledVector(n, -bestDot);
+        if (bd.lengthSq() > 1e-8) steer += 1.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        if (ang * rk < HOLE_R * 1.6) {
+          b.mode = 1; // sinking into it
+          b.hole = best;
+          b.speed = 0;
+          b.turn = 0;
+        }
+      }
+    }
+    steer += toPlace;
+    const crowded = baway.length();
+    if (crowded > 0.6) steer += 0.7 * Math.min(1.5, crowded) * wrap(Math.atan2(baway.dot(left), baway.dot(b.f)));
+    // Not getting through, for a little while: it stops and waits, and does not turn right round
+    if (walking && blocked > 0.3) b.stuck += dt;
+    else b.stuck = Math.max(0, b.stuck - dt * 2);
+    if (walking && b.stuck > 0.6) {
+      b.stuck = 0;
+      b.state = 'pause';
+      b.until = t + 1 + 2 * rand();
+      walking = false;
+    }
+    b.speed += ((walking ? b.pace * (1 - Math.min(1, blocked)) : 0) - b.speed) * ease(6);
+    b.turn += ((walking ? steer : 0) - b.turn) * ease(5);
+    const a = b.turn * dt;
+    b.f.multiplyScalar(Math.cos(a)).addScaledVector(left, Math.sin(a));
+    b.P.addScaledVector(b.f, b.speed * dt).normalize().multiplyScalar(rk);
+    n.copy(b.P).multiplyScalar(1 / rk);
+    b.f.addScaledVector(n, -b.f.dot(n)).normalize(); // and still along the ground
+  }
+
+  // ---- in the air
+  // Half of the bees is always away: one leaves as another lands. A bee out rounds the ball on a great
+  // circle of its own (a point on it, moving, which it chases: loops, and no two alike), for a while, then picks a
+  // place on the ball, goes to just above it, and comes down. Over the ball it is pushed out, so that it goes round.
+  const flyers = bees.filter((b) => b.layer === 0);
+  let airborne = 0;
+  const fa = new THREE.Vector3(), fb = new THREE.Vector3(), fup = new THREE.Vector3();
+  const snapP = new THREE.Vector3(), snapH = new THREE.Vector3(), snapUp = new THREE.Vector3(), snapA = new THREE.Vector3(), snapB = new THREE.Vector3(), snapS = new THREE.Vector3();
+  const snapM = new THREE.Matrix4(), snapQa = new THREE.Quaternion(), snapQb = new THREE.Quaternion();
+  const fc = new THREE.Vector3(), fd = new THREE.Vector3(), fax = new THREE.Vector3(); // (the way home round the ball)
+  // The figures the page can ask the bees for (view): a kaleidoscope, a figure with the symmetry of a cube (forty-eight
+  // copies of a motif of a few points, each turned and mirrored onto the others: the axes are the holes'), on the ground
+  // (groundOrder: how much they go to their places in it) and in the air (order: how much, from flying each its own
+  // round, they fly the figure, turning); and a letter, a picture of points on a plane before the camera, that the bees
+  // in the air make. Each bee has its place in a figure by its seed, so it is filled evenly whoever is in it.
+  const pa = new THREE.Vector3();
+  /** a place in the kaleidoscope, on the unit sphere: motif point k (of MOTIF) of `motif`, copy g (of 48) */
+  function kaleido(s: number, motif: number, out: THREE.Vector3) {
+    const MOTIF = 10, slot = Math.floor(s * MOTIF * 48), g = slot % 48, k = Math.floor(slot / 48);
+    const h1 = (x: number) => (((Math.sin(x) * 43758.5453) % 1) + 1) % 1;
+    // the motif point, in the corner of the sphere every copy is one of (x >= y >= z >= 0)
+    const v = [0.15 + h1(k * 12.9 + motif * 7.1), 0.15 + h1(k * 78.2 + motif * 3.7), 0.15 + h1(k * 39.4 + motif * 5.3)].sort((a, b) => b - a);
+    const p = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][g % 6];
+    out.set(v[p[0]], v[p[1]], v[p[2]]);
+    const sg = Math.floor(g / 6); // (which of the eight mirrors)
+    if (sg & 1) out.x = -out.x;
+    if (sg & 2) out.y = -out.y;
+    if (sg & 4) out.z = -out.z;
+    return out.normalize();
+  }
+  function figureAt(b: (typeof bees)[number], at: number, out: THREE.Vector3) {
+    if (view.letter) {
+      const L = view.letter, n = L.points.length / 2;
+      if (n === 0) return orbitAt(b, at, out); // (a space: free for a moment)
+      const j = Math.floor(((b.seed * 0.6180339887) % 1) * n);
+      return out.copy(L.centre).addScaledVector(L.right, L.points[j * 2] * L.size).addScaledVector(L.up, L.points[j * 2 + 1] * L.size);
+    }
+    orbitAt(b, at, out);
+    if (view.airAt && view.airWeight > 0 && view.airAt(b.id, pa)) return out.lerp(pa, view.airWeight);
+    if (view.order <= 0) return out;
+    kaleido((b.seed * 0.6180339887) % 1, view.motif, pa).applyAxisAngle(fb.set(0, 1, 0), at * 0.35).multiplyScalar(R * (1.55 + 0.25 * ((b.seed * 0.414) % 1)));
+    return out.lerp(pa, view.order);
+  }
+  const orbitAt = (b: (typeof bees)[number], at: number, out: THREE.Vector3) => {
+    const a = b.om * at + b.ph0;
+    return out.copy(b.ou).multiplyScalar(Math.cos(a)).addScaledVector(b.ow, Math.sin(a)).multiplyScalar(b.orad);
+  };
+  function launch(b: (typeof bees)[number], fromGround: boolean) {
+    b.air = 1;
+    airborne++;
+    b.away = t + 12 + 12 * rand(); // (a long way out: longer out)
+    fa.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize(); // the axis of its round
+    b.ou.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+    b.ou.addScaledVector(fa, -b.ou.dot(fa)).normalize();
+    b.ow.crossVectors(fa, b.ou);
+    b.om = (0.12 + 0.12 * rand()) * FLY * (rand() < 0.5 ? -1 : 1); // (slower round the further out, or it could not keep up)
+    // most of them nearer the ball (a half to one radius out from it), the rest far out (two to four and a half radii)
+    b.orad = R * (rand() < 0.7 ? 1.5 + 0.5 * rand() : 3.1 + 2.4 * rand());
+    b.ph0 = rand() * 6.283 - b.om * ta;
+    b.fsp = Math.min(14 * FLY, Math.max((6 + 3 * rand()) * FLY, 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
+    if (fromGround) {
+      fb.copy(b.P).normalize();
+      b.F.copy(b.P).addScaledVector(fb, 0.3);
+      b.V.copy(fb).multiplyScalar(3 * FLY).addScaledVector(b.f, 2 * FLY);
+    } else {
+      orbitAt(b, ta, b.F);
+      b.V.copy(orbitAt(b, ta + 0.1, fa)).sub(b.F).normalize().multiplyScalar(b.fsp);
+    }
+  }
+  /** whether a bee on the ground is where a bee would land (on the outer ball) */
+  function occupied(p: THREE.Vector3) {
+    const ix = Math.floor(p.x / CROWD + 256), iy = Math.floor(p.y / CROWD + 256), iz = Math.floor(p.z / CROWD + 256);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dz = -1; dz <= 1; dz++) {
+          const list = cells.get((((0 * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
+          if (list) for (const j of list) if (bees[j].P.distanceTo(p) < 1.5) return true;
+        }
+    return false;
+  }
+  /** up out of the hole it went in at, facing some way along the ground */
+  function emerge(b: (typeof bees)[number]) {
+    const h = HOLES[b.hole];
+    fb.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+    fb.addScaledVector(h, -fb.dot(h)).normalize();
+    b.P.copy(h).multiplyScalar(R);
+    b.f.copy(fb);
+    b.mode = 3; // rising
+    b.speed = 0;
+    b.turn = 0;
+  }
+  function land(b: (typeof bees)[number]) {
+    b.P.copy(b.back);
+    fb.copy(b.P).normalize();
+    b.f.addScaledVector(fb, -b.f.dot(fb)); // (its heading is kept up in the air: on the ground that way)
+    if (b.f.lengthSq() < 1e-4) b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).addScaledVector(fb, -1e-9);
+    b.f.addScaledVector(fb, -b.f.dot(fb)).normalize();
+    b.speed = 0;
+    b.turn = 0;
+    b.air = 0;
+    airborne--;
+    b.rest = t + 4 + 4 * rand();
+    b.state = 'pause';
+    b.until = t + 1 + 2 * rand();
+  }
+  function fly(b: (typeof bees)[number], dt: number, ease: (k: number) => number) {
+    if (b.air === 1 && t > b.away && !view.airLock) {
+      b.air = 2;
+      b.app = false; // (no hovering over its place: it comes in round the ball)
+      // a place that is free: nobody there (the grid of the bees on the ground is of this frame)
+      for (let tries = 0; tries < 10; tries++) {
+        b.back.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(R);
+        if (!occupied(b.back) && b.back.distanceTo(camLocal) > FAR_OFF + 2) break; // (not under the lens: it would come in low past it)
+      }
+    }
+    const r = b.F.length();
+    if (b.air === 1) figureAt(b, ta + 0.4, fa); // (a little ahead of the point it follows; on the air's own clock)
+    else {
+      // Home, as a bird comes in and not as a helicopter: round the ball towards its place, following a point some
+      // way ahead of it along the ball, lower the nearer the place is, gliding down onto it at the last.
+      // It comes down no steeper than a glide (GLIDE: height lost to ground covered); too high for how near its place
+      // is, it goes on round the ball the way it is flying, coming down, until it is low enough to come in.
+      fc.copy(b.F).normalize();
+      fd.copy(b.back).normalize();
+      const ang = Math.acos(clamp(fc.dot(fd), -1, 1)), height = r - R, GLIDE = 0.45;
+      if (ang > 0.06 || height > 0.8) {
+        const step = 0.45, ground = step * R; // the point it follows: this far ahead, round the ball
+        if (ang * R >= height / GLIDE) fax.crossVectors(fc, fd); // low enough: for its place
+        else fax.crossVectors(fc, fb.copy(b.V).addScaledVector(fc, -b.V.dot(fc))); // too high: on round, the way it goes
+        if (fax.lengthSq() < 1e-8) fax.crossVectors(fc, fd);
+        if (fax.lengthSq() < 1e-8) fax.set(fc.y, -fc.x, 0.3);
+        fax.normalize();
+        const high = Math.max(0.25, height - GLIDE * ground);
+        fa.copy(fc).applyAxisAngle(fax, ang * R >= height / GLIDE ? Math.min(ang, step) : step).multiplyScalar(R + high);
+      } else fa.copy(b.back).multiplyScalar(1.02);
+    }
+    fb.subVectors(fa, b.F);
+    const dist = fb.length();
+    // coming home it slows; on its round it goes as fast as the point does once near it (or it overshoots and loops)
+    // (coming home it slows to a walk's pace at its place, however fast it came)
+    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 * FLY : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5 * FLY);
+    fb.multiplyScalar(speed / Math.max(dist, 1e-3));
+    if ((b.air === 1 || b.app) && r < R * 1.06) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.06 - r / R) * 5);
+    // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
+    const cam = view.camera;
+    if (cam && (b.air === 1 || b.F.distanceTo(b.back) > 3)) {
+      fa.subVectors(b.F, camLocal);
+      const d = fa.length();
+      if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * (view.airLock ? 0.5 : 1.2)); // (the script's figures: as they were)
+    }
+    b.V.addScaledVector(fb.sub(b.V), ease(5)); // (quicker to turn, as quick as it flies)
+    b.F.addScaledVector(b.V, dt);
+    if (b.F.length() < R * 1.0) b.F.setLength(R);
+    // its heading: along the ground, where it is going. Kept as it was when it goes straight down or up (there is no
+    // along then, and a heading taken from it would spin the bee as it lands)
+    fa.copy(b.F).normalize();
+    fb.copy(b.V).addScaledVector(fa, -b.V.dot(fa));
+    const along = fb.length();
+    b.f.addScaledVector(fa, -b.f.dot(fa));
+    if (along > 0.4) b.f.lerp(fb.multiplyScalar(1 / along), 1 - Math.exp(-dt * 4));
+    b.f.addScaledVector(fa, -b.f.dot(fa)).normalize();
+    if (b.air === 2 && !b.app && b.F.distanceTo(b.back) < 0.2) land(b);
+  }
+
+  // the columns of the weights a pose writes, found once (a pose is two thousand a frame: no names, no strings)
+  const LEG = LEGS.map((leg) => ({ tripod: TRIPOD.has(leg), fwd: at[`leg_${leg}_fwd`], back: at[`leg_${leg}_back`], lift: at[`leg_${leg}_lift`] }));
+  const WING = ['l', 'r'].map((side) => ({ up: at[`wing_${side}_up`], down: at[`wing_${side}_down`], twist: at[`wing_${side}_twist`] }));
+  const X = {
+    flLift: at.leg_fl_lift, frLift: at.leg_fr_lift, headDown: at.head_down, headLeft: at.head_left, headRight: at.head_right, headTilt: at.head_tilt_l,
+    abdomenLeft: at.abdomen_left, abdomenRight: at.abdomen_right, abdomenStretch: at.abdomen_stretch, abdomenDown: at.abdomen_down, abdomenUp: at.abdomen_up,
+    tongue: at.tongue_out, antLUp: at.antenna_l_up, antRUp: at.antenna_r_up, antLOut: at.antenna_l_out, antROut: at.antenna_r_out,
+    antLDown: at.antenna_l_down, antRDown: at.antenna_r_down, wingLFold: at.wing_l_fold, wingRFold: at.wing_r_fold, pollen: at.pollen,
+  };
+
+  /** a bee's pose: its row of weights, and where it stands */
+  function pose(b: (typeof bees)[number]) {
+    // ---- its pose: a row of weights
+    const slab = slabs[b.layer], weights = slab.weights, o = b.slot * row;
+    weights.fill(0, o, o + row);
+    weights[o] = 1;
+    const g = b.gait, turned = clamp(b.turn / 1.6, -1, 1);
+    const c = Math.cos(b.phase), sway = Math.sin(b.phase), tuck = b.fly > 0.01 ? 0.5 * b.fly : 0; // (flying: the legs trail)
+    for (const leg of LEG) {
+      const cs = leg.tripod ? c : -c, sn = leg.tripod ? sway : -sway; // (the other tripod is half a turn on)
+      weights[o + leg.fwd] = Math.max(0, cs) * 0.8 * g;
+      weights[o + leg.back] = Math.max(Math.max(0, -cs) * 0.8 * g, tuck);
+      weights[o + leg.lift] = Math.max(0, -sn) * 0.8 * g;
+    }
+    // cleaning its face with one front foot and then the other
+    if (b.groomer && b.still > 0.01) {
+      const wipe = Math.sin(t * 5 + b.seed);
+      weights[o + X.flLift] = Math.max(0, wipe) * 0.9 * b.still;
+      weights[o + X.frLift] = Math.max(0, -wipe) * 0.9 * b.still;
+      weights[o + X.headDown] = 0.35 * b.still;
+    }
+    // the body bends into a turn, and sways as it walks; standing, the head looks about
+    const look = Math.sin(t * 0.9 + b.seed * 3) * b.still * (b.groomer ? 0.2 : 0.8);
+    weights[o + X.abdomenLeft] = Math.max(0, sway) * 0.25 * g + Math.max(0, turned) * 0.5;
+    weights[o + X.abdomenRight] = Math.max(0, -sway) * 0.25 * g + Math.max(0, -turned) * 0.5;
+    weights[o + X.headLeft] = clamp(Math.max(0, turned) * 0.6 + Math.max(0, look), 0, 1);
+    weights[o + X.headRight] = clamp(Math.max(0, -turned) * 0.6 + Math.max(0, -look), 0, 1);
+    weights[o + X.headTilt] = Math.max(0, Math.sin(t * 0.6 + b.seed * 5)) * 0.4 * b.still;
+    weights[o + X.abdomenStretch] = 0.12 + 0.1 * Math.sin(t * 3.1 + b.seed); // it breathes with its abdomen
+    weights[o + X.abdomenDown] = 0.12 * (1 - b.down) + 0.25 * b.fly;
+    weights[o + X.abdomenUp] = 0.35 * b.down + 0.55 * b.fan;
+    weights[o + X.headDown] = Math.max(weights[o + X.headDown], 0.75 * b.down);
+    weights[o + X.tongue] = b.down * Math.max(0, Math.sin(t * 1.3 + b.seed)) * 0.7;
+    // antennae never still: feeling ahead as it walks, down into the cell as it looks
+    const quick = 5 + (b.seed % 3);
+    weights[o + X.antLUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed)) * (1 - b.down);
+    weights[o + X.antRUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed + 2)) * (1 - b.down);
+    weights[o + X.antLOut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2);
+    weights[o + X.antROut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2 + 1.4);
+    weights[o + X.antLDown] = 0.8 * b.down;
+    weights[o + X.antRDown] = 0.8 * b.down;
+    // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
+    // (a beat a screen can show: at 13 a second, at 30 or 20 frames a second, a wing was in the other place every frame, a strobe)
+    const beat = (b.air ? ta : t) * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat); // (a wing in the air beats on the air's clock)
+    const open = Math.max(b.fan, b.fly);
+    weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
+    weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
+    for (const wing of WING) {
+      // a flying bee's wings are open and stirring, not swung from one end to the other: a blur, as it is seen
+      weights[o + wing.up] = Math.max(0, sb) * 0.6 * b.fan + b.fly * (0.45 + 0.3 * sb);
+      weights[o + wing.down] = Math.max(0, -sb) * 0.3 * b.fan + b.fly * (0.2 - 0.15 * sb);
+      weights[o + wing.twist] = cb * (0.6 * b.fan + 0.35 * b.fly);
+    }
+    weights[o + X.pollen] = b.pollen;
+
+    // ---- where it stands
+    if (b.air) {
+      // Flying: standing as it does on the ground (its up the way out of the ball, its z its heading), then pitched by
+      // how it climbs or sinks, nose up in the open, level as it gets down to the comb: so a bee coming straight down
+      // lands as one coming across.
+      fup.copy(b.F).normalize();
+      bleft.crossVectors(fup, b.f);
+      basis.makeBasis(bleft, fup, b.f);
+      const height = clamp((b.F.length() - R) / 2.5, 0, 1), along = Math.max(0.5, fb.copy(b.V).addScaledVector(fup, -b.V.dot(fup)).length());
+      const pitch = (-clamp(Math.atan2(b.V.dot(fup), along), -0.5, 0.5) - 0.3 * b.fly) * height; // (nose up is minus)
+      q.setFromEuler(e.set(pitch, 0, 0));
+      m.multiplyMatrices(basis, tilt.makeRotationFromQuaternion(q));
+      m.scale(s.setScalar(b.size));
+      m.setPosition(b.F.x - fup.x * floor * b.size, b.F.y - fup.y * floor * b.size, b.F.z - fup.z * floor * b.size);
+      b.wp.copy(b.F).addScaledVector(fup, 0.4);
+    } else {
+      // its up the way out of the ball, its z the way it faces, its x (the bee's left) up cross forward
+      const n = bn.copy(b.P).multiplyScalar(1 / radiusOf(b.layer));
+      // Into a hole it goes head first: it tips forward, about its middle, until it faces into the ball, and goes down
+      // the tunnel; out of one it comes head first, facing out, and lies down on the ground as it leaves it.
+      let up = n, ahead = b.f;
+      if (b.mode === 1 || b.mode === 3) {
+        const a = (b.mode === 1 ? 1 : -1) * Math.min(1, b.sink / 0.7) * Math.PI / 2;
+        dvUp.copy(n).multiplyScalar(Math.cos(a)).addScaledVector(b.f, Math.sin(a));
+        dvF.copy(b.f).multiplyScalar(Math.cos(a)).addScaledVector(n, -Math.sin(a));
+        up = dvUp;
+        ahead = dvF;
+      }
+      bleft.crossVectors(up, ahead);
+      basis.makeBasis(bleft, up, ahead);
+      q.setFromEuler(e.set(0.16 * b.down, 0, Math.sin(b.phase) * 0.03 * g));
+      m.multiplyMatrices(basis, tilt.makeRotationFromQuaternion(q));
+      m.scale(s.setScalar(b.size));
+      // its feet on the ground (or on the tunnel's wall), and down the hole by how far it has gone
+      m.setPosition(b.P.x - up.x * floor * b.size - n.x * b.sink, b.P.y - up.y * floor * b.size - n.y * b.sink, b.P.z - up.z * floor * b.size - n.z * b.sink);
+      b.wp.copy(b.P).addScaledVector(n, 0.4);
+    }
+    // a moment of order: drawn part of the way to its place in the figure, facing part of the way along it
+    const snap = view.snapWeight > 0 ? (b.air ? view.snapAir : b.mode === 0 && b.layer === 0 ? view.snapGround : null) : null;
+    if (snap && snap(b.id, snapP, snapH)) {
+      const w = view.snapWeight, up = b.air ? snapUp.copy(snapP).normalize() : snapUp.copy(snapP);
+      snapH.addScaledVector(up, -snapH.dot(up)).normalize();
+      bleft.crossVectors(up, snapH);
+      snapM.makeBasis(bleft, up, snapH).scale(s.setScalar(b.size));
+      if (!b.air) snapP.multiplyScalar(radiusOf(b.layer));
+      snapM.setPosition(snapP.x - up.x * floor * b.size, snapP.y - up.y * floor * b.size, snapP.z - up.z * floor * b.size);
+      m.decompose(snapA, snapQa, snapS);
+      snapM.decompose(snapB, snapQb, snapS);
+      m.compose(snapA.lerp(snapB, w), snapQa.slerp(snapQb, w), snapS);
+      b.wp.lerp(snapP.addScaledVector(up, 0.4), w);
+    }
+    b.local.copy(m);
+  }
+
+  // the easings a step uses (k 3 to 8), by k: one exp each per step, not one per bee
+  const easeAt = new Float64Array(9);
+  const ease = (k: number) => easeAt[k];
+  let ta = 0; // (the air's clock)
+  const airEaseAt: number[] = [], airEase = (k: number) => airEaseAt[k];
+  // the lists of the grid, kept and reused (a step allocates none)
+  const listPool: number[][] = [];
+  function simulate(dt: number, withPose = true) {
+    t += dt;
+    // the air's own clock (view.airTime: the script slows the bees in the air and not those on the ground)
+    const dtA = dt * view.airTime;
+    ta += dtA;
+    for (const k of [3, 4, 5, 6, 8]) airEaseAt[k] = 1 - Math.exp(-dtA * k);
+    for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
+    cells.clear();
+    let lists = 0;
+    if (AWAY > 0 && !view.airLock && !view.noLaunch) {
+      // one in the air for every one down
+      const want = Math.min(flyers.length, Math.round(AWAY * count));
+      for (let n = 0; airborne < want && n < 10; n++) {
+        for (let tries = 0; tries < 12; tries++) {
+          const b = flyers[Math.floor(rand() * flyers.length)];
+          if (b.air || b.mode || b.hero || b.held || t < b.rest || b.P.distanceTo(camLocal) < FAR_OFF) continue; // (none up from under the lens)
+          launch(b, true);
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < bees.length; i++) {
+      const b = bees[i];
+      if (b.air || b.mode) continue;
+      b.mP.copy(b.P).addScaledVector(b.f, -MIDDLE * b.size);
+      const c = ballCell(b.mP.x, b.mP.y, b.mP.z, b.layer);
+      let list = cells.get(c);
+      if (!list) {
+        list = listPool[lists] ?? (listPool[lists] = []);
+        list.length = 0;
+        lists++;
+        cells.set(c, list);
+      }
+      list.push(i);
+    }
+
+    for (let i = 0; i < bees.length; i++) {
+      const b = bees[i];
+      b.fly += ((b.air ? 1 : 0) - b.fly) * ease(6);
+      if (b.mode) {
+        const down = SINK / 1.3; // cm a second
+        if (b.mode === 1) {
+          b.sink += down * dt;
+          fb.copy(HOLES[b.hole]).multiplyScalar(R); // creeping to the middle of the hole as it goes down
+          b.P.lerp(fb, Math.min(1, dt * 2)).normalize().multiplyScalar(R);
+          if (b.sink >= SINK) {
+            b.mode = 2;
+            b.until = t + 4 + 8 * rand();
+          }
+        } else if (b.mode === 2) {
+          if (b.spare && view.groundSpare) b.until = t + 1; // (a spare one: in until the script lets it go)
+          else if (b.spare) (b.spare = false), (b.until = t + Math.random() * 6);
+          if (t > b.until) emerge(b);
+        } else {
+          b.sink -= down * dt;
+          if (b.sink <= 0) {
+            b.sink = 0;
+            b.mode = 0;
+            b.state = 'walk';
+            b.until = t + 3 + 3 * rand();
+            b.cool = t + 25 + 20 * rand();
+          }
+        }
+        if (b.mode === 2) {
+          b.local.makeScale(0, 0, 0); // in the ball: not seen
+          continue;
+        }
+        b.speed = 0;
+        b.turn = 0;
+        b.phase += 3 * 6.2832 * dt; // the legs scrabbling
+        b.gait += (0.6 - b.gait) * ease(8);
+        if (withPose) pose(b);
+        continue;
+      }
+      if (b.air) {
+        fly(b, dtA, airEase);
+        b.speed = 0;
+        b.gait += (0 - b.gait) * ease(8);
+        b.still += (0 - b.still) * ease(4);
+        b.down += (0 - b.down) * ease(4);
+        b.fan += (0 - b.fan) * ease(4);
+        if (withPose) pose(b);
+        continue;
+      }
+      if (t > b.until) {
+        const r = rand(), long = rand();
+        b.state = r < 0.58 ? 'walk' : r < 0.82 ? 'pause' : 'inspect'; // (none fans of its own accord: only in the script's bar)
+        b.until = t + (b.state === 'walk' ? 3 + 7 * long : b.state === 'pause' ? 1 + 3 * long : 2 + 5 * long);
+      }
+      const walking = b.state === 'walk';
+      moveBall(b, dt, walking, ease);
+      if (b.mode) continue; // (it has just gone into a hole)
+      // the legs turn by the ground covered, and a little by turning on the spot
+      b.phase += ((b.speed / (STRIDE * b.size)) + Math.abs(b.turn) * 0.3) * 6.2832 * dt;
+      b.gait += (clamp((b.speed + Math.abs(b.turn) * 0.5) / 0.5, 0, 1) - b.gait) * ease(8);
+      b.still += ((b.state === 'pause' ? 1 : 0) - b.still) * ease(4);
+      b.down += ((b.state === 'inspect' ? 1 : 0) - b.down) * ease(3);
+      const inBar = view.bar !== null && Math.abs(b.P.y / R - view.bar) < 0.12; // (the copper bar: a band of open wings)
+      b.fan += ((inBar ? 1 : 0) - b.fan) * ease(inBar ? 8 : 5);
+
+      if (withPose) pose(b);
+    }
+  }
+
+  // ---- what each bee wears
+  const view = {
+    camera: undefined as THREE.Camera | undefined, height: 800, quality: 4, force: -1, hideAir: false, // (hideAir: the bees in the air not drawn)
+    airShown: 1e9, // (of the bees in the air, those numbered under it are drawn: they come in a few at a time)
+    // The script's hands on the bees (all in the ball's frame). groundAt(i, place, heading): a bee's place on the ball (a
+    // unit vector) and the way to face there, or false for none, when it is one of the spare (groundSpare: they go into
+    // the holes and stay). groundWeight 0 to 1: how much they go to their places; at 1, there, they are held on them,
+    // marching at groundSpeed (cm/s, for the legs). airAt(i, place): a bee in the air's place, airWeight how much.
+    // airLock: no one takes off or comes down. bar: a band (the ball's y, -1 to 1) where the bees fan their wings.
+    groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
+    airAt: null as ((i: number, place: THREE.Vector3) => boolean) | null, airWeight: 0, airLock: false, bar: null as number | null,
+    airTime: 1, // (how fast the air's clock runs against the ground's)
+    noLaunch: false, // (no one takes off of its own accord: only those the script lifts)
+    // A moment of order: a bee is drawn as far towards the place these give as snapWeight says (0 where it is, 1 there;
+    // ground: a unit vector on the ball and a way to face; air: a place, in the ball's frame, and a way), and where it
+    // is goes on as before.
+    snapWeight: 0,
+    snapGround: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
+    snapAir: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
+    order: 0, groundOrder: 0, motif: 0, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
+  };
+  const counts = [0, 0, 0, 0];
+  const BOUND = [90, Number(new URLSearchParams(location.search).get("lod2") ?? 38)]; // pixels to a cm (spent) under which the next sparser body is enough (main.ts: BODY_LOD)
+  function dispatch() {
+    counts.fill(0);
+    for (const slab of slabs) for (const bucket of slab.buckets) bucket.count = 0;
+    const cam = view.camera as THREE.PerspectiveCamera | undefined;
+    const tanHalf = cam && cam.isPerspectiveCamera ? Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) : 0.268;
+    for (let bi = 0; bi < bees.length; bi++) {
+      const b = bees[bi];
+      if (b.mode === 2 || (b.air && (view.hideAir || bi >= view.airShown))) continue; // (in the ball; in the air, when they are not to be seen)
+      if (b.hero) {
+        counts[3]++;
+        if (b.coat <= 0 || !have[0]) continue;
+      }
+      // its level, by how large it is: a few per cent of give each way, or a bee at a boundary would flicker
+      let show = 1;
+      if (b.hero) {
+        // (its level is the hero's: nothing to work out)
+      } else if (view.force >= 1) b.lv = Math.min(3, view.force);
+      else if (cam) {
+        const d = b.wp.distanceTo(camLocal);
+        // (a bee of the inner ball is seen through the cells, a bare lot of them nearer than the outer ones look: it is
+        // taken for twice the size, or the ones in the holes have no coat and show their painted ground as blotches)
+        const spent = (view.height / (2 * tanHalf * Math.max(d, 0.05))) * view.quality / 4 * (b.layer > 0 ? 2 : 1);
+        if (b.lv === 0) b.lv = spent >= BOUND[0] ? 1 : spent >= BOUND[1] ? 2 : 3;
+        else {
+          while (b.lv > 1 && spent > BOUND[b.lv - 2] * 1.08) b.lv--;
+          while (b.lv < 3 && spent < BOUND[b.lv - 1] * 0.92) b.lv++;
+        }
+        // (the coat thins out before a bee goes to the level without one, so it never goes all at once)
+        show = THREE.MathUtils.smoothstep(spent, BOUND[0] * 1.08, BOUND[0] * 1.4);
+      } else if (b.lv === 0) b.lv = 2;
+      if (b.hero) (b.lv = 1), (show = b.coat); // (a hero going or coming: only its shells, fading)
+      // (a level whose geometry has not come yet is the nearest that has)
+      let use = b.lv;
+      while (use > 1 && !have[use - 1]) use--;
+      while (use < 3 && !have[use - 1]) use++;
+      const slab = slabs[b.layer], bucket = slab.buckets[use - 1], at = bucket.count++;
+      const from = slab.weights, mine = b.slot * row, to = bucket.weights, dest = at * row;
+      for (let k = 0; k < row; k++) to[dest + k] = from[mine + k];
+      const places = bucket.places.array as Float32Array;
+      b.local.toArray(places, at * 16);
+      for (let shell = 0; shell < (use === 1 ? L : 0); shell++) {
+        const coat = (at * L + shell) * coatRow, plate = (at * L + shell) * 16;
+        for (let k = 0; k < row; k++) bucket.coatWeights[coat + k] = from[mine + k];
+        bucket.coatWeights[coat + row] = show;
+        for (let k = 0; k < 16; k++) (bucket.coatPlaces.array as Float32Array)[plate + k] = places[at * 16 + k];
+      }
+      if (b.hero) places.fill(0, at * 16, at * 16 + 16); // (a hero's body is the page's: here only its shells)
+      else counts[use - 1]++;
+    }
+    for (const slab of slabs) {
+      for (const bucket of slab.buckets) {
+        const used = bucket.count > 0;
+        for (const mesh of bucket.meshes) {
+          mesh.count = bucket.count;
+          mesh.visible = used && !HIDE.has(mesh.name) && !HIDE.has(mesh.name + mesh.userData.level);
+        }
+        if (bucket.coatMesh) {
+          bucket.coatMesh.count = bucket.count * L;
+          bucket.coatMesh.visible = used && !HIDE.has('coat');
+        }
+        if (used) {
+          bucket.places.needsUpdate = true;
+          bucket.morphs.needsUpdate = true;
+          bucket.coatPlaces.needsUpdate = true;
+          bucket.coatMorphs.needsUpdate = true;
+        }
+      }
+    }
+  }
+  // The ball turns (the page turns the group): the bees live in its frame, so the camera is brought into it
+  const camLocal = new THREE.Vector3(), toLocal = new THREE.Matrix4();
+  function localCamera() {
+    if (!view.camera) return;
+    group.updateMatrixWorld();
+    toLocal.copy(group.matrixWorld).invert();
+    camLocal.copy(view.camera.position).applyMatrix4(toLocal);
+  }
+  function step(dt: number) {
+    localCamera();
+    simulate(dt);
+    dispatch();
+  }
+
+  // The ball: a cell at every vertex of an icosphere (each with six neighbours, but twelve), the hexagon turned so that
+  // a flat faces its first neighbour: all but a dozen sit true to the others. Its mouth is the surface the bees walk on.
+  // A ball with another inside it has no floors: its cells are tubes, and the inner shows through.
+  {
+    const w = BEE_LENGTH / CELLS_PER_BEE;
+    type Lattice = { spots: THREE.Vector3[]; neighbours: Set<number>[]; radius: number; open: boolean };
+    const lattices: Lattice[] = [];
+    for (let k = 0; k < LAYERS; k++) {
+      const radius = radiusOf(k);
+      const ico = new THREE.IcosahedronGeometry(radius, Math.max(2, Math.round((1.0515 * radius) / w) - 1));
+      const at3 = ico.getAttribute('position');
+      const ids = new Map<string, number>(), spots: THREE.Vector3[] = [], neighbours: Set<number>[] = [];
+      const idOf = (i: number) => {
+        const key = `${Math.round(at3.getX(i) * 1e3)},${Math.round(at3.getY(i) * 1e3)},${Math.round(at3.getZ(i) * 1e3)}`;
+        if (!ids.has(key)) {
+          ids.set(key, spots.length);
+          spots.push(new THREE.Vector3(at3.getX(i), at3.getY(i), at3.getZ(i)));
+          neighbours.push(new Set());
+        }
+        return ids.get(key)!;
+      };
+      for (let f = 0; f < at3.count; f += 3) {
+        const tri = [idOf(f), idOf(f + 1), idOf(f + 2)];
+        for (let j = 0; j < 3; j++) neighbours[tri[j]].add(tri[(j + 1) % 3]).add(tri[(j + 2) % 3]);
+      }
+      lattices.push({ spots, neighbours, radius, open: k < LAYERS - 1 });
+    }
+    const { cellsMesh, state, seeds, fill } = cellsOf(w, lattices.reduce((sum, l) => sum + l.spots.length, 0));
+    const bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3(), cell = new THREE.Matrix4();
+    let at = 0;
+    for (const { spots, neighbours, radius, open } of lattices) {
+      spots.forEach((v, j) => {
+        bz.copy(v).normalize();
+        // The cell is as wide as the distance to its neighbours (the icosphere's are not all one), and turned to the
+        // mean of where they lie (folded to sixths of a turn), so that its flats meet theirs and nothing is between.
+        let near = 0, spacing = 0, turn = 0, first = -1;
+        const t1 = new THREE.Vector3(), t2 = new THREE.Vector3();
+        for (const o of neighbours[j]) {
+          bx.subVectors(spots[o], v);
+          spacing += bx.length();
+          near++;
+          bx.addScaledVector(bz, -bx.dot(bz)).normalize();
+          if (first < 0) {
+            first = o;
+            t1.copy(bx);
+            t2.crossVectors(bz, t1);
+          }
+          const a = Math.atan2(bx.dot(t2), bx.dot(t1)), sixth = Math.PI / 3;
+          turn += ((((a + sixth / 2) % sixth) + sixth) % sixth) - sixth / 2;
+        }
+        turn /= near;
+        bx.copy(t1).multiplyScalar(Math.cos(turn)).addScaledVector(t2, Math.sin(turn));
+        by.crossVectors(bz, bx);
+        const grow = (spacing / near / w) * 1.04; // (a little over, so that the rims overlap and no crack is left)
+        cell.makeBasis(bx.multiplyScalar(grow), by.multiplyScalar(grow), bz);
+        cell.setPosition(bz.x * (radius - 0.02), bz.y * (radius - 0.02), bz.z * (radius - 0.02));
+        const pick = rand();
+        const full = open && pick < 0.3; // (on a ball with another inside it, most cells are tubes, but some are filled: honey, and a few capped)
+        fill[at] = full ? (pick < 0.24 ? 0.12 + 0.35 * rand() : 0.05) : pick < 0.46 ? 1 : pick < 0.82 ? 0.2 + 0.55 * rand() : 0.05;
+        state[at] = full ? (pick < 0.24 ? 1 : 2) : open ? 3 : pick < 0.46 ? 0 : pick < 0.82 ? 1 : 2; // (3: no floor)
+        seeds[at] = rand();
+        cellsMesh.setMatrixAt(at++, cell);
+      });
+    }
+    cellsMesh.visible = !HIDE.has('cells');
+    group.add(cellsMesh);
+  }
+
+  // a quarter of them are up from the start
+  if (AWAY > 0) flyers.forEach((b, i) => i % Math.max(1, Math.round(flyers.length / Math.max(1, Math.round(AWAY * count)))) === 0 && airborne < Math.round(AWAY * count) && launch(b, false));
+
+  // let them find room before anyone looks
+  for (let i = 0; i < 400; i++) simulate(1 / 30, i === 399); // (only the last step is posed: a pose writes, never reads)
+  dispatch();
+  return {
+    group, step, refresh: () => (localCamera(), dispatch()), view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0 || bees[i].mode > 0 || (view.hideAir && bees[i].air > 0), layers: LAYERS, radius: R,
+    where: (i, out) => out.copy(bees[i].wp),
+    row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
+    matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
+    hide: (i, on) => (bees[i].hero = on),
+    coat: (i, show) => (bees[i].coat = show),
+    lift(i) {
+      const b = bees[i];
+      if (!b.air && !b.mode && b.layer === 0) launch(b, true);
+    },
+    recall(i) {
+      const b = bees[i];
+      if (b.air === 1) b.away = -1;
+    },
+    hold(i) {
+      for (const b of bees) b.held = false;
+      if (i >= 0) bees[i].held = true;
+    },
+    info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air, mP: bees[i].mP, f: bees[i].f, size: bees[i].size }),
+  };
+}

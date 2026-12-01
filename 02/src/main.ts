@@ -210,10 +210,14 @@ const fatalEl = document.getElementById('fatal') as HTMLDivElement;
 
 const TRACK_OVERRIDE = qs.get('track');
 const AUDIO_BASE = `${import.meta.env.BASE_URL}audio/`;
-const MUSIC_INTRO_BED = `${AUDIO_BASE}synth-intro.mp3`; // Intro / Replay: pure synthetic FM shimmer & Buchla droplets (no piano)
+const MUSIC_INTRO_BED = `${AUDIO_BASE}synth-intro.mp3`; // Intro / Replay: calm sunlit FM shimmer & Juno pads
+const MUSIC_JP_BEDS = [
+  `${AUDIO_BASE}jp-01.mp3`,      // Levels 1–7: playful sunny Japanese arcade/puzzle synth & marimba loop
+  `${AUDIO_BASE}jp-02.mp3`,      // Levels 8–15: crisp sparkling Japanese marimba/vibraphone variation
+] as const;
 const MUSIC_PLAY_BEDS = [
-  `${AUDIO_BASE}synth-play.mp3`, // Levels 1–9: lively fluid 108 BPM DX7/Juno/Prophet crystalline synth flow (no piano)
-  `${AUDIO_BASE}bed-03.mp3`,     // Level 10+ exclusive bed swap: lush expansive CS-80/Juno vintage synth chords
+  `${AUDIO_BASE}synth-play.mp3`, // Higher-level vintage crystalline synth bed
+  `${AUDIO_BASE}bed-03.mp3`,     // Lush expansive CS-80/Juno vintage synth chords
 ] as const;
 const MUSIC_SWELL_LAYERS = [
   `${AUDIO_BASE}synth-arp.mp3`,  // Level 15+ milestone: buoyant 110 BPM liquid Buchla/modular synth cascades
@@ -272,18 +276,22 @@ function getMusicChapterForLevel(lv: number): MusicChapter {
   const bedOverride =
     TRACK_OVERRIDE === '1'
       ? MUSIC_INTRO_BED
-      : TRACK_OVERRIDE === '2'
-        ? MUSIC_PLAY_BEDS[0]
-        : TRACK_OVERRIDE === '3'
-          ? MUSIC_PLAY_BEDS[1]
-          : null;
+      : TRACK_OVERRIDE === 'jp1'
+        ? MUSIC_JP_BEDS[0]
+        : TRACK_OVERRIDE === 'jp2'
+          ? MUSIC_JP_BEDS[1]
+          : TRACK_OVERRIDE === '2'
+            ? MUSIC_PLAY_BEDS[0]
+            : TRACK_OVERRIDE === '3'
+              ? MUSIC_PLAY_BEDS[1]
+              : null;
 
   if (milestone === 0) {
-    // Lv 1–7: warm pure-synth bed + gentle buoyant Buchla modular sparkle
+    // Lv 1–7: playful instrumental Japanese puzzle-arcade loop (clean solo groove — no clashing overlays)
     return {
-      bed: bedOverride ?? MUSIC_PLAY_BEDS[0],
-      swell: MUSIC_SWELL_LAYERS[0],
-      swellGain: 0.28,
+      bed: bedOverride ?? MUSIC_JP_BEDS[0],
+      swell: null,
+      swellGain: 0,
       ambient: null,
       ambientGain: 0,
       melodyPool: [],
@@ -293,17 +301,17 @@ function getMusicChapterForLevel(lv: number): MusicChapter {
     };
   }
   if (milestone === 1) {
-    // Lv 8–15: fuller Buchla cascades + bowed glass shimmer & sparse crystalline synth bells
+    // Lv 8–15: second playful Japanese marimba/vibraphone game groove
     return {
-      bed: bedOverride ?? MUSIC_PLAY_BEDS[0],
-      swell: MUSIC_SWELL_LAYERS[0],
-      swellGain: 0.44,
-      ambient: MUSIC_AMBIENT_LAYERS[0],
-      ambientGain: 0.44,
-      melodyPool: [MUSIC_MELODY_LAYERS[0]],
-      entryMelody: MUSIC_MELODY_LAYERS[0],
-      melodyGain: 0.46,
-      melodyChance: 0.65,
+      bed: bedOverride ?? MUSIC_JP_BEDS[1],
+      swell: null,
+      swellGain: 0,
+      ambient: null,
+      ambientGain: 0,
+      melodyPool: [],
+      entryMelody: null,
+      melodyGain: 0,
+      melodyChance: 0,
     };
   }
   if (milestone === 2) {
@@ -390,6 +398,7 @@ function ensureMusicStemsPreloaded() {
   musicPreloaded = true;
   for (const url of [
     MUSIC_INTRO_BED,
+    ...MUSIC_JP_BEDS,
     ...MUSIC_PLAY_BEDS,
     ...MUSIC_SWELL_LAYERS,
     ...MUSIC_AMBIENT_LAYERS,
@@ -607,6 +616,7 @@ let slowMode = false;
 let shiftSlow = false;
 let paused = false;
 let canCut = false;
+let heroCamera: { eye: Vec3; target: Vec3 } | null = null;
 
 // Active live cutting plane(s) (in Free mode, only active while swiping!)
 let activePlane1N: Vec3 = norm3([1, 0, 0]);
@@ -3077,7 +3087,48 @@ async function boot() {
     shatter: triggerShatter,
     reset: resetBlock,
     sweep: sweepFloor,
-    setLevel: (lv: number) => startLevel(lv, false),
+    setLevel: (lv: number) => {
+      heroCamera = null;
+      startLevel(lv, false);
+    },
+    heroGem: (gemId = 5, variant = 1, size = 0.64, rotY = 0.48, rotX = 0.34, rotZ = -0.22) => {
+      flyingCrystals.length = 0;
+      backdropGems.length = 0;
+      attractGems.length = 0;
+      fallingChunks.length = 0;
+      blockParts = [];
+      gpu.setMainBlocks([]);
+      gpu.clearAllCutSlots();
+      gpu.clearShards();
+      gamePhase = 'ready';
+      paused = true;
+      hideBanner();
+      const poly = makeCrystalPoly(size, variant);
+      const pos: Vec3 = [0, 0.56, 0.14];
+      const quat = qNorm(
+        qMul(
+          qFromAxisAngle([0, 1, 0], rotY),
+          qMul(qFromAxisAngle([1, 0, 0], rotX), qFromAxisAngle([0, 0, 1], rotZ)),
+        ),
+      );
+      gpu.setCutSlot(
+        0,
+        {
+          verts: triangulatePoly(poly),
+          planes: polyPlanes(poly),
+          crackVerts: new Float32Array(0),
+          surfaceCrackVerts: new Float32Array(0),
+        },
+        pos,
+        quat,
+        gemId,
+      );
+      heroCamera = { eye: [0, 0.72, 1.98], target: [0, 0.42, 0] };
+      camEye = [...heroCamera.eye] as Vec3;
+      camTarget = [...heroCamera.target] as Vec3;
+      updateCamera();
+      updateActionUI();
+    },
     toss: () => startLevel(currentLevel, false),
     setToss: setTossMode,
     getGameState: () => ({
@@ -3142,8 +3193,8 @@ async function boot() {
 
     // Smooth camera transition + responsive portrait mobile zoom + dramatic fail screen shake!
     const { eyeZ, eyeY, targetY } = getTossStageLayout();
-    const goalEye: Vec3 = tossMode && !carvePlan ? [0, eyeY, eyeZ] : PEDESTAL_CAM_EYE;
-    const goalTarget: Vec3 = tossMode && !carvePlan ? [0, targetY, 0] : PEDESTAL_CAM_TARGET;
+    const goalEye: Vec3 = heroCamera ? heroCamera.eye : tossMode && !carvePlan ? [0, eyeY, eyeZ] : PEDESTAL_CAM_EYE;
+    const goalTarget: Vec3 = heroCamera ? heroCamera.target : tossMode && !carvePlan ? [0, targetY, 0] : PEDESTAL_CAM_TARGET;
     const camLerp = 1 - Math.exp(-rawDt * 6.5);
     camEye = [
       camEye[0] + (goalEye[0] - camEye[0]) * camLerp,

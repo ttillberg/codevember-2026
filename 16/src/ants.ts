@@ -14,6 +14,7 @@ import { trunkFoot, trunkRadius, type Trunk } from './trees';
 const MAX = 1500; // ants drawn at most
 const NEAR = 6; // trails within this of you exist
 const SEE = 4.5; // ants further than this are under a pixel or two: not drawn
+const ANT_LOD = [0.65, 1.8] as const; // close macro detail up to 0.65 m, mid to 1.8 m, far beyond
 const STEP = 0.01; // trail samples, a centimetre apart
 const CLIMB = 1.8; // how far up the trunk the trail goes
 
@@ -115,11 +116,13 @@ function makeTrail(t: Trunk): Trail | null {
   return { key: `${t.x.toFixed(2)},${t.z.toFixed(2)}`, pts: new Float32Array(pts), ups: new Float32Array(ups), n, ants };
 }
 
-/** The ant, nine millimetres long, along +z, its feet on y = 0. */
-function antGeometry() {
+/** The ant, nine millimetres long, along +z, its feet on y = 0. Three LOD tiers (0 close, 1 mid, 2 far). */
+function antGeometry(lod: 0 | 1 | 2 = 0) {
   const pos: number[] = [], nrm: number[] = [], leg: number[] = [], root: number[] = [], tone: number[] = [];
+  const segW = lod === 0 ? 10 : lod === 1 ? 6 : 4;
+  const segH = lod === 0 ? 7 : lod === 1 ? 4 : 3;
   const ellipsoid = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, t: number) => {
-    const g = new THREE.SphereGeometry(1, 10, 7).toNonIndexed();
+    const g = new THREE.SphereGeometry(1, segW, segH).toNonIndexed();
     const p = g.attributes.position, nn = g.attributes.normal;
     for (let i = 0; i < p.count; i++) {
       pos.push(cx + p.getX(i) * rx, cy + p.getY(i) * ry, cz + p.getZ(i) * rz);
@@ -127,15 +130,32 @@ function antGeometry() {
       nrm.push(v.x, v.y, v.z);
       leg.push(0); root.push(0, 0, 0); tone.push(t);
     }
+    g.dispose();
   };
-  // a thin three-sided tube through points, for legs and antennae
+  // legs & antennae: 3-sided tubes at Close, slim 1-fin ribbons at Mid/Far (same silhouette & tripod gait)
   const tube = (ps: THREE.Vector3[], rad: number, id: number, t: number) => {
     const rt = ps[0];
+    const sides = lod === 0 ? 3 : 1;
     for (let k = 0; k < ps.length - 1; k++) {
       const a = ps[k], b = ps[k + 1];
       const d = b.clone().sub(a).normalize();
       const u = Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
       const s1 = u.clone().cross(d).normalize(), s2 = d.clone().cross(s1).normalize();
+      if (sides === 1) {
+        const w = rad * 1.15;
+        const q = [
+          a.clone().addScaledVector(s1, -w), b.clone().addScaledVector(s1, -w),
+          b.clone().addScaledVector(s1, w), a.clone().addScaledVector(s1, w),
+        ];
+        for (const [i0, i1, i2] of [[0, 1, 2], [0, 2, 3]]) {
+          for (const i of [i0, i1, i2]) {
+            pos.push(q[i].x, q[i].y, q[i].z);
+            nrm.push(s2.x, s2.y, s2.z);
+            leg.push(id); root.push(rt.x, rt.y, rt.z); tone.push(t);
+          }
+        }
+        continue;
+      }
       const ring = [0, 1, 2].map((j) => s1.clone().multiplyScalar(Math.cos((j * Math.PI * 2) / 3)).addScaledVector(s2, Math.sin((j * Math.PI * 2) / 3)));
       for (let j = 0; j < 3; j++) {
         const n0 = ring[j], n1 = ring[(j + 1) % 3];
@@ -153,21 +173,31 @@ function antGeometry() {
   };
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   ellipsoid(0, 0.0017, -0.0029, 0.0016, 0.0014, 0.0023, 0); // gaster, black
-  ellipsoid(0, 0.0016, -0.0004, 0.0005, 0.0007, 0.0005, 1); // petiole
+  if (lod === 0) ellipsoid(0, 0.0016, -0.0004, 0.0005, 0.0007, 0.0005, 1); // petiole
   ellipsoid(0, 0.0019, 0.001, 0.0008, 0.0008, 0.0016, 1); // thorax
   ellipsoid(0, 0.0021, 0.0033, 0.0012, 0.001, 0.0011, 0.25); // head, near black
-  ellipsoid(0, 0.0019, 0.0044, 0.0005, 0.0003, 0.0004, 0); // mandibles
+  if (lod < 2) ellipsoid(0, 0.0019, 0.0044, 0.0005, 0.0003, 0.0004, 0); // mandibles
   // legs: three pairs from the thorax, each a femur up and out, a tibia down to the moss
   const zs = [0.0018, 0.0009, 0.0];
   const reach = [0.0016, 0.0002, -0.0022];
   zs.forEach((z, p) => {
     for (const s of [-1, 1]) {
       const id = 1 + p * 2 + (s > 0 ? 1 : 0);
-      tube([V(s * 0.0006, 0.0015, z), V(s * 0.0022, 0.0026, z + reach[p] * 0.5), V(s * 0.0034, 0.0, z + reach[p])], 0.00016, id, 0.35);
+      const pts = lod === 2
+        ? [V(s * 0.0006, 0.0015, z), V(s * 0.0034, 0.0, z + reach[p])]
+        : [V(s * 0.0006, 0.0015, z), V(s * 0.0022, 0.0026, z + reach[p] * 0.5), V(s * 0.0034, 0.0, z + reach[p])];
+      tube(pts, 0.00016, id, 0.35);
     }
   });
-  // antennae: elbowed, up from the head and forward
-  for (const s of [-1, 1]) tube([V(s * 0.0005, 0.0028, 0.0039), V(s * 0.0011, 0.0046, 0.0046), V(s * 0.0019, 0.0042, 0.0068)], 0.00012, s > 0 ? 8 : 7, 0.35);
+  // antennae: elbowed at Close, single feeler at Mid, omitted at Far
+  if (lod < 2) {
+    for (const s of [-1, 1]) {
+      const pts = lod === 0
+        ? [V(s * 0.0005, 0.0028, 0.0039), V(s * 0.0011, 0.0046, 0.0046), V(s * 0.0019, 0.0042, 0.0068)]
+        : [V(s * 0.0005, 0.0028, 0.0039), V(s * 0.0019, 0.0042, 0.0068)];
+      tube(pts, 0.00012, s > 0 ? 8 : 7, 0.35);
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
@@ -242,29 +272,102 @@ void main() {
 }
 `;
 
+/** Build 1 hero wood/carpenter ant or a small marching column centered at (0, 0, 0) with live 3-tier LOD switching. */
+export function buildPreviewAnts(setup: (m: THREE.ShaderMaterial) => void, count = 1) {
+  const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
+  setup(mat);
+  const n = Math.max(1, count);
+  const phase = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+  const walk = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3(1, 1, 1);
+  const p = new THREE.Vector3();
+  const matrices: THREE.Matrix4[] = [];
+  for (let i = 0; i < n; i++) {
+    if (n === 1) {
+      p.set(0, 0, 0);
+      q.identity();
+    } else {
+      const t = (i / (n - 1) - 0.5) * 0.05;
+      const lane = Math.sin(i * 1.7) * 0.004;
+      p.set(lane, 0, t);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.cos(i * 1.7) * 0.16);
+    }
+    matrices.push(m.compose(p, q, s).clone());
+    (phase.array as Float32Array)[i] = i * 1.7;
+    (walk.array as Float32Array)[i] = 1;
+  }
+  phase.needsUpdate = true;
+  walk.needsUpdate = true;
+
+  const group = new THREE.Group();
+  const geos = ([0, 1, 2] as const).map((lod) => {
+    const g = antGeometry(lod);
+    g.setAttribute('aPhase', phase);
+    g.setAttribute('aWalk', walk);
+    return g;
+  });
+  const meshes = geos.map((g, lod) => {
+    const mesh = new THREE.InstancedMesh(g, mat, n);
+    for (let i = 0; i < n; i++) mesh.setMatrixAt(i, matrices[i]);
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.visible = lod === 0;
+    group.add(mesh);
+    return mesh;
+  });
+  return {
+    mesh: group,
+    phase,
+    walk,
+    count: n,
+    setLod(lod: 0 | 1 | 2) {
+      meshes[0].visible = lod === 0;
+      meshes[1].visible = lod === 1;
+      meshes[2].visible = lod === 2;
+    },
+    dispose() {
+      for (const g of geos) g.dispose();
+      mat.dispose();
+      for (const mm of meshes) mm.dispose();
+    },
+  };
+}
+
 export class Ants {
-  readonly mesh: THREE.InstancedMesh;
+  readonly mesh = new THREE.Group();
+  readonly levels: THREE.InstancedMesh[];
+  private phases: THREE.InstancedBufferAttribute[];
+  private walks: THREE.InstancedBufferAttribute[];
   private trails = new Map<string, Trail>();
-  private phase: THREE.InstancedBufferAttribute;
-  private walk: THREE.InstancedBufferAttribute;
   private m = new THREE.Matrix4();
   private stray: Trail | null = null;
   private strayIn = 4 + Math.random() * 6; // seconds to the next one crossing in front of you
 
   constructor(setup: (m: THREE.ShaderMaterial) => void, private camera: THREE.Camera) {
-    const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: {} });
+    const mat = new THREE.ShaderMaterial({ vertexShader, fragmentShader, side: THREE.DoubleSide, uniforms: {} });
     setup(mat);
-    const g = antGeometry();
-    this.phase = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
-    this.walk = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
-    g.setAttribute('aPhase', this.phase);
-    g.setAttribute('aWalk', this.walk);
-    this.mesh = new THREE.InstancedMesh(g, mat, MAX);
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
+    this.phases = [];
+    this.walks = [];
+    this.levels = ([0, 1, 2] as const).map((lod) => {
+      const g = antGeometry(lod);
+      const ph = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+      const wk = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+      g.setAttribute('aPhase', ph);
+      g.setAttribute('aWalk', wk);
+      this.phases.push(ph);
+      this.walks.push(wk);
+      const im = new THREE.InstancedMesh(g, mat, MAX);
+      im.count = 0;
+      im.frustumCulled = false;
+      this.mesh.add(im);
+      return im;
+    });
   }
 
-  /** Trails come and go with the trunks near you; every ant takes its step. */
+  /** Trails come and go with the trunks near you; every ant takes its step and sorts into 3 distance LODs. */
   update(dt: number, px: number, pz: number, trunks: Trunk[]) {
     for (const t of trunks) {
       if (Math.hypot(t.x - px, t.z - pz) > NEAR) continue;
@@ -284,9 +387,10 @@ export class Ants {
       this.stray = makeStray(this.camera);
       this.strayIn = this.stray ? 10 + Math.random() * 25 : 3 + Math.random() * 4;
     }
-    const ph = this.phase.array as Float32Array, wk = this.walk.array as Float32Array;
+    const phArrs = this.phases.map((a) => a.array as Float32Array);
+    const wkArrs = this.walks.map((a) => a.array as Float32Array);
+    const counts = [0, 0, 0];
     const f = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3(), p = new THREE.Vector3();
-    let count = 0;
     const all = this.stray ? [...this.trails.values(), this.stray] : this.trails.values();
     for (const tr of all) {
       if (!tr.n) continue;
@@ -304,11 +408,13 @@ export class Ants {
         if (a.s < 0) { a.s = 0; a.dir = 1; }
         const walking = a.rest > 0 ? 0 : 1;
         a.phase += dt * a.speed * 900 * walking; // a stride every few millimetres
-        if (count >= MAX) continue;
         const u = a.s / STEP, i = Math.min(tr.n - 2, Math.floor(u)), k = u - i;
         const P = tr.pts, U = tr.ups;
         p.set(P[i * 3] + (P[i * 3 + 3] - P[i * 3]) * k, P[i * 3 + 1] + (P[i * 3 + 4] - P[i * 3 + 1]) * k, P[i * 3 + 2] + (P[i * 3 + 5] - P[i * 3 + 2]) * k);
-        if (Math.hypot(p.x - px, p.z - pz) > SEE) continue;
+        const dist = Math.hypot(p.x - px, p.z - pz);
+        if (dist > SEE) continue;
+        const lv = dist < ANT_LOD[0] ? 0 : dist < ANT_LOD[1] ? 1 : 2;
+        if (counts[lv] >= MAX) continue;
         f.set(P[i * 3 + 3] - P[i * 3], P[i * 3 + 4] - P[i * 3 + 1], P[i * 3 + 5] - P[i * 3 + 2]).multiplyScalar(a.dir);
         up.set(U[i * 3], U[i * 3 + 1], U[i * 3 + 2]);
         f.addScaledVector(up, -f.dot(up)).normalize();
@@ -318,15 +424,17 @@ export class Ants {
         // a big worker, about 14 mm
         const sc = stray ? 3.1 : 1.55; // the one crossing in front of you twice the size, a cheat that does not show
         this.m.makeBasis(side.multiplyScalar(sc), up.multiplyScalar(sc), f.multiplyScalar(sc)).setPosition(p);
-        this.mesh.setMatrixAt(count, this.m);
-        ph[count] = a.phase;
-        wk[count] = walking;
-        count++;
+        const idx = counts[lv]++;
+        this.levels[lv].setMatrixAt(idx, this.m);
+        phArrs[lv][idx] = a.phase;
+        wkArrs[lv][idx] = walking;
       }
     }
-    this.mesh.count = count;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.phase.needsUpdate = true;
-    this.walk.needsUpdate = true;
+    for (let lv = 0; lv < 3; lv++) {
+      this.levels[lv].count = counts[lv];
+      this.levels[lv].instanceMatrix.needsUpdate = true;
+      this.phases[lv].needsUpdate = true;
+      this.walks[lv].needsUpdate = true;
+    }
   }
 }

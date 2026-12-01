@@ -1,0 +1,239 @@
+/* a dark day: backdrop #0b0b0d, ink #f4f4f2. A light one: a light backdrop, ink #1c1c1c (docs/DESIGN.md) */
+html, body { margin: 0; height: 100%; background: #060403; overflow: hidden; }
+/* Nothing to select or long-press: a drag on the scene or on its furniture must not start a text selection,
+   a callout or a tap flash. A day with real text to copy turns it back on for that text (user-select: text). */
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); left: max(24px, env(safe-area-inset-left));
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  color: #f4f4f2;
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block; white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase;
+}
+.plate .head > i {
+  display: block; margin-top: 6px; font-style: normal;
+  font-weight: 600; font-size: 14px; line-height: 1.15; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.plate .home { color: inherit; text-decoration: none; pointer-events: auto; }
+/* loading: a line under the title while the place is a wireframe drawing, breathing on the compositor so it keeps
+   going even if building the shaders holds the page */
+.plate .head > .loading-label { display: none; opacity: 0.7; }
+body.loading .plate .head > .loading-label { display: block; animation: loading-breathe 1.2s ease-in-out infinite alternate; }
+.plate .loading-label span { letter-spacing: 0; }
+@keyframes loading-breathe { from { opacity: 0.75; } to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { body.loading .plate .head > .loading-label { animation: none; } }
+.plate .home span[lang="ja"] { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; letter-spacing: 0.06em; }
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: 36px; }
+  .plate .head > i { font-size: 10px; }
+}
+.plate b, .plate .head > i { text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35); }
+
+/* ---- the furniture over the scene (src/ui.ts) ---- */
+button { touch-action: manipulation; }
+
+/* top right: the help. A round button on frosted glass, in the ink; turned over while the controls are up */
+/* top right: the help and, left of it, the whole screen. Outlines only: a ring and a glyph, nothing filled */
+.help, .full, .snd {
+  position: fixed; z-index: 6;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: #f4f4f2; cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px rgba(244, 244, 242, 0.7);
+  filter: drop-shadow(0 1px 5px rgba(0, 0, 0, 0.45));
+  font: 600 15px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  transition: background 0.2s, box-shadow 0.2s, transform 0.2s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.full { right: calc(max(24px, env(safe-area-inset-right)) + 44px); }
+.snd { right: calc(max(24px, env(safe-area-inset-right)) + 88px); }
+body.nofull .snd { right: calc(max(24px, env(safe-area-inset-right)) + 44px); }
+.full svg, .snd svg { display: block; }
+.help:active, .full:active, .snd:active { transform: scale(0.93); }
+/* sound off: the ring goes faint, the glyph is struck through */
+.snd.off { box-shadow: inset 0 0 0 1.5px rgba(244, 244, 242, 0.35); color: rgba(244, 244, 242, 0.6); }
+body.nosound .snd { display: none; }
+/* open, or on: the ring at full strength, and the faintest wash inside it */
+.help.on, .full.on { box-shadow: inset 0 0 0 1.5px #f4f4f2; background: rgba(244, 244, 242, 0.14); }
+@media (hover: hover) { .help:hover, .full:hover, .snd:hover { background: rgba(244, 244, 242, 0.12); } }
+/* where the page cannot have the whole screen (an iPhone), there is no button for it */
+body.nofull .full { display: none; }
+/* nothing to press while the place is still a drawing: they come with the picture */
+body.loading .help, body.loading .full, body.loading .snd { display: none; }
+/* the whole screen is the scene's: the plate goes */
+body.fullscreen .plate { display: none; }
+
+/* the controls, over the scene and under the plate, the help and the lock: at the start, and from the help. The scene
+   is dimmed under them, not blurred: a blur the size of the screen costs frames, and slow frames cost the scene its pixels */
+.veil {
+  position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; box-sizing: border-box; padding: 72px 24px;
+  color: #f4f4f2; pointer-events: none; opacity: 0; visibility: hidden;
+  background: radial-gradient(ellipse 75% 70% at 50% 50%, rgba(6, 4, 3, 0.8), rgba(6, 4, 3, 0.5));
+  transition: opacity 0.45s ease-out, visibility 0s 0.45s;
+}
+.veil.open { opacity: 1; visibility: visible; transition: opacity 0.45s ease-out; }
+@keyframes controls-in { from { opacity: 0; transform: translateY(10px); } }
+
+/* a desktop: the key map. Outlined caps and a mouse drawn four times, a word under each; no card, no boxes.
+   It takes no press: the first one goes through it to the scene */
+.keymap {
+  display: flex; flex-direction: column; align-items: center; gap: 38px;
+  font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.veil.open .keymap { animation: controls-in 0.7s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+/* the keys and the mouse side by side, their words on one line; what else there is goes under the keys */
+.keymap .row { display: grid; grid-template-columns: auto auto; align-items: end; justify-items: center; gap: 26px 52px; }
+.keymap .also { grid-column: 1; gap: 12px; }
+.keymap figure { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 0; }
+.keymap figcaption, .keymap p { margin: 0; white-space: nowrap; }
+.keymap svg { display: block; }
+.keymap figure > svg { width: 48px; height: 51px; }
+.keymap .clusters { display: flex; gap: 18px; }
+/* W over S, A S D in a row, as on the keyboard; the arrows the same way */
+.keymap .cluster { display: grid; grid-template-columns: repeat(3, 24px); grid-template-areas: ". u ." "l d r"; gap: 3px; }
+.keymap kbd {
+  display: grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box;
+  border: 1px solid rgba(244, 244, 242, 0.8); border-radius: 5px; box-shadow: 0 1.5px 0 rgba(244, 244, 242, 0.8);
+  font: inherit; letter-spacing: 0;
+}
+.keymap .cluster kbd:nth-child(1) { grid-area: u; }
+.keymap .cluster kbd:nth-child(2) { grid-area: l; }
+.keymap .cluster kbd:nth-child(3) { grid-area: d; }
+.keymap .cluster kbd:nth-child(4) { grid-area: r; }
+.keymap .arrows kbd:nth-child(2) svg { transform: rotate(-90deg); }
+.keymap .arrows kbd:nth-child(3) svg { transform: rotate(180deg); }
+.keymap .arrows kbd:nth-child(4) svg { transform: rotate(90deg); }
+
+/* a phone: day 14's frosted card, headphones recommended, and under it what a finger does. A tap and it goes */
+body.touch .veil { background: rgba(6, 4, 3, 0.35); }
+body.touch .veil.open { pointer-events: auto; cursor: pointer; }
+.veil .card {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: 248px; box-sizing: border-box; padding: 30px 24px 24px; border-radius: 36px;
+  text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: rgba(20, 16, 10, 0.5);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* Apple's continuous corners where the browser has them */
+@supports (corner-shape: squircle) { .veil .card { corner-shape: squircle; border-radius: 56px; } }
+.veil.open .card { animation: controls-in 0.7s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.veil:not(.open) .card { transform: scale(0.94); }
+.veil .card > svg { opacity: 0.95; }
+.veil .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.veil .card i {
+  margin-top: -4px; font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif;
+}
+.veil .card ul {
+  display: grid; justify-content: center; justify-items: start; gap: 8px; margin: 10px 0 0; padding: 18px 0 0;
+  list-style: none; align-self: stretch; box-shadow: inset 0 1px 0 rgba(244, 244, 242, 0.16);
+  font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.veil .card li { display: flex; align-items: center; gap: 10px; }
+.veil .card li svg { flex: none; }
+.veil .card em {
+  margin-top: 12px; font-style: normal; font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em;
+  text-transform: uppercase; opacity: 0.55;
+}
+
+/* desktop, bottom centre: lock the pointer; locked, how to let it go */
+.lockpill, .unlock {
+  position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; width: max-content;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: #f4f4f2;
+  font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.lockpill, .lockask .lock {
+  padding: 11px 15px 10px 13px; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(20, 16, 10, 0.45); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.25);
+  transition: background 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.lockpill svg, .lockask .lock svg { flex: none; margin-top: -1px; }
+.lockpill:active, .lockask .lock:active { transform: scale(0.96); }
+@media (hover: hover) { .lockpill:hover, .lockask .lock:hover { background: rgba(20, 16, 10, 0.7); } }
+/* the same offer once, mid-screen, after the click that sent the key map away (ui.ts): a word, the button, a way past */
+.lockask {
+  position: fixed; z-index: 6; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  color: #f4f4f2; font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  opacity: 0; visibility: hidden; transition: opacity 0.25s ease-in, visibility 0s 0.25s; pointer-events: none;
+}
+/* (in once the key map has gone: the two are in the same place) */
+.lockask.open { opacity: 1; visibility: visible; transition: opacity 0.45s 0.25s ease-out; }
+.lockask p { margin: 0; }
+.lockask button { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.lockask .skip { margin-top: 22px; padding: 8px 12px; border: 0; background: none; cursor: pointer; opacity: 0.7; text-shadow: inherit; }
+@media (hover: hover) { .lockask .skip:hover { opacity: 1; } }
+body.asking .lockpill { display: none; }
+.unlock { display: none; pointer-events: none; opacity: 0.8; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+.unlock kbd {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px; box-sizing: border-box;
+  border: 1px solid currentColor; border-radius: 5px; font: inherit; font-size: 9px; letter-spacing: 0.06em;
+}
+body.locked .lockpill, body.locked .help, body.locked .full, body.locked .snd { display: none; }
+body.locked .unlock { display: inline-flex; }
+body.locked canvas, body.locked canvas:active { cursor: none; }
+/* none of it on a phone (the media query for the moment before the script has said so) */
+body.touch .lockpill, body.touch .unlock, body.touch .lockask { display: none; }
+@media (pointer: coarse) { .lockpill, .unlock { display: none; } }
+
+@media (max-width: 640px) {
+  .help, .full, .snd { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .full { right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  .snd { right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
+  body.nofull .snd { right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+}
+
+/* the little the game says, at the foot of the view */
+.note {
+  position: fixed; z-index: 6; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 48px);
+  bottom: max(76px, calc(env(safe-area-inset-bottom) + 56px)); text-align: center; pointer-events: none;
+  color: #f4f4f2; font: 600 11px/1.5 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); opacity: 0; transform: translateY(6px); transition: opacity 0.6s, transform 0.6s;
+}
+.note.on { opacity: 0.92; transform: none; }
+/* what we are here for, typed out mid-screen */
+.quest {
+  position: fixed; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: max-content; max-width: min(30em, calc(100vw - 48px));
+  text-align: center; pointer-events: none; color: #f4f4f2; opacity: 0.94; transition: opacity 1.2s ease;
+  font: 600 clamp(15px, 2vw, 21px)/1.5 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.01em;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6);
+}
+.quest.off { opacity: 0; }
+.quest .row { display: block; text-wrap: balance; }
+.quest .word { display: inline-block; }
+.quest .word span { opacity: 0; }
+.quest .word span.on { opacity: 1; }
+/* the end: the dark, the egg, a thought */
+.win {
+  position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 24px; box-sizing: border-box; background: #060504; color: #f4f4f2; text-align: center;
+  font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; opacity: 0; pointer-events: none; transition: opacity 2.6s ease;
+}
+.win.on { opacity: 1; pointer-events: auto; }
+.win > * { opacity: 0; transform: translateY(8px); transition: opacity 1.8s ease 2.6s, transform 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) 2.6s; }
+.win.on > * { opacity: 1; transform: none; }
+.win canvas { width: min(300px, 62vw); height: auto; aspect-ratio: 1; margin-bottom: 4px; }
+.win .thought { margin: 0; max-width: 20em; font-size: clamp(19px, 2.6vw, 26px); line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; transition-delay: 3.6s; }
+.win .congrats { margin: 18px 0 0; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0; }
+.win.on .congrats { opacity: 0.62; transition-delay: 4.6s; }
+.win .more { margin: 36px 0 0; font-size: 13px; line-height: 1.7; font-weight: 500; opacity: 0; }
+.win.on .more { opacity: 0.8; transition-delay: 5.4s; }
+.win .more a { color: inherit; text-decoration: underline; text-decoration-color: rgba(244, 244, 242, 0.4); text-underline-offset: 3px; }
+@media (hover: hover) { .win .more a:hover { text-decoration-color: #f4f4f2; } }
+.clean .note, .clean .quest { display: none; }
+
+/* ?clean: the scene alone */
+.clean .plate, .clean .help, .clean .full, .clean .snd, .clean .veil, .clean .lockpill, .clean .unlock, .clean .lockask { display: none; }

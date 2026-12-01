@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 import { FinaleSequence, STUDIO_FLOOR_Y } from './finale';
 import { buildLabyrinthRig } from './labyrinthMesh';
 import { R_BALL_CENTER, R_FLOOR, R_SHELL, computeEffectiveShutters, computeEffectiveWalls, createSphereGrid } from './maze';
@@ -14,10 +15,13 @@ if (params.has('clean')) document.body.classList.add('clean');
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: false, // 4x MSAA handled inside StudioPost HDR target
+  antialias: false, // MSAA handled inside StudioPost HDR target (4x desktop, 2x mobile)
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, DEVICE.maxPixelRatio));
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+});
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;
@@ -585,7 +589,8 @@ canvas.addEventListener('pointermove', (e) => {
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
 
-  if (!tapMoved && Math.hypot(e.clientX - tapStartX, e.clientY - tapStartY) > 10) {
+  const tapSlopPx = e.pointerType === 'touch' ? 16 : 10;
+  if (!tapMoved && Math.hypot(e.clientX - tapStartX, e.clientY - tapStartY) > tapSlopPx) {
     tapMoved = true;
   }
 
@@ -604,7 +609,8 @@ canvas.addEventListener('pointermove', (e) => {
   }
 
   const rect = canvas.getBoundingClientRect();
-  const radiusPx = Math.max(120, Math.min(rect.width, rect.height) * 0.36);
+  const radiusFactor = e.pointerType === 'touch' ? 0.31 : 0.36;
+  const radiusPx = Math.max(110, Math.min(rect.width, rect.height) * radiusFactor);
   const angleY = dx / radiusPx;
   const angleX = dy / radiusPx;
 
@@ -631,6 +637,7 @@ canvas.addEventListener('pointermove', (e) => {
 
 function endDrag(e: PointerEvent) {
   if (!activePointers.has(e.pointerId)) return;
+  const maxTapMs = e.pointerType === 'touch' ? 420 : 340;
   const wasPrimaryTap =
     e.type === 'pointerup' &&
     e.pointerId === primaryPointerId &&
@@ -638,7 +645,7 @@ function endDrag(e: PointerEvent) {
     !twoFingerActive &&
     !suppressSingleUntilAllUp &&
     dragMode === 'sphere' &&
-    (transition?.phase === 'tape' || (!tapMoved && performance.now() - tapStartTime < 340));
+    (transition?.phase === 'tape' || (!tapMoved && performance.now() - tapStartTime < maxTapMs));
 
   activePointers.delete(e.pointerId);
   if (canvas.hasPointerCapture(e.pointerId)) {
@@ -758,6 +765,17 @@ window.addEventListener('focus', () => {
 });
 document.addEventListener('visibilitychange', () => {
   sound.setBackgrounded(document.hidden);
+  if (document.hidden) {
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  } else {
+    lastFrame = performance.now();
+    if (rafId === 0) {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
 });
 
 function resetCurrentLevel() {
@@ -1011,6 +1029,8 @@ if (isDevControls) {
   });
 
   optSsao.addEventListener('input', () => {
+    manualSsaoTouched = true;
+    post.aoPass.enabled = Number(optSsao.value) > 0.001;
     applyStudioSettings({ ...studioSettings, ssao: Number(optSsao.value) }, true);
   });
   optGrade.addEventListener('input', () => {
@@ -1155,8 +1175,13 @@ resize();
   }),
 };
 
-// Main loop
+// Main loop (pauses completely when tab is hidden; includes automatic mobile thermal/FPS guard)
+let rafId = 0;
 let lastFrame = performance.now();
+let avgFrameMs = 16.6;
+let slowMobileSec = 0;
+let mobileAoSteppedDown = false;
+let manualSsaoTouched = false;
 const stepAxis = new THREE.Vector3();
 const stepQuat = new THREE.Quaternion();
 const keyTilt = new THREE.Vector3();
@@ -1170,10 +1195,29 @@ const gravityWorldDir = WORLD_GRAVITY_DIR.clone();
 let aimActive = 0;
 
 function frame(now: number) {
-  requestAnimationFrame(frame);
-  const dt = Math.min((now - lastFrame) * 0.001, 0.05);
+  if (document.hidden) {
+    rafId = 0;
+    return;
+  }
+  rafId = requestAnimationFrame(frame);
+  const rawDtMs = now - lastFrame;
+  const dt = Math.min(rawDtMs * 0.001, 0.05);
   lastFrame = now;
   const t = now * 0.001;
+
+  // Automatic mobile thermal/FPS guard: if sustained < 38 FPS on a mobile GPU, gracefully drop GTAO to stay silky smooth
+  if (DEVICE.isMobile && !mobileAoSteppedDown && !manualSsaoTouched && rawDtMs > 4 && rawDtMs < 120) {
+    avgFrameMs = avgFrameMs * 0.92 + rawDtMs * 0.08;
+    if (avgFrameMs > 26.5) {
+      slowMobileSec += dt;
+      if (slowMobileSec >= 1.8) {
+        mobileAoSteppedDown = true;
+        post.aoPass.enabled = false;
+      }
+    } else {
+      slowMobileSec = Math.max(0, slowMobileSec - dt * 0.6);
+    }
+  }
 
   // Decay toggle button tactile depress bounce
   for (let i = 0; i < togglePulse.length; i++) {
@@ -1588,4 +1632,4 @@ function frame(now: number) {
   });
 }
 
-requestAnimationFrame(frame);
+rafId = requestAnimationFrame(frame);

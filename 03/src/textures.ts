@@ -1,13 +1,40 @@
 import * as THREE from 'three';
 import { clamp, fbm2D, mulberry32, smoothstep } from './rng';
 import { sampleFastFbm3 } from './noise3d';
+import norasPaletasLogoUrl from './assets/noras-paletas-logo.png';
 
 const IS_COMPACT_TEX =
   typeof window !== 'undefined' &&
   (window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 820);
 
-export const CARVE_TEX_W = IS_COMPACT_TEX ? 512 : 1024;
-export const CARVE_TEX_H = IS_COMPACT_TEX ? 170 : 340;
+export const CARVE_TEX_W = IS_COMPACT_TEX ? 960 : 1280;
+export const CARVE_TEX_H = IS_COMPACT_TEX ? 144 : 192;
+
+let cachedNorasLogoImg: HTMLImageElement | null = null;
+const norasLogoWaiters: Array<(img: HTMLImageElement) => void> = [];
+let norasLogoRequested = false;
+
+function requestNorasLogo(onReady: (img: HTMLImageElement) => void) {
+  if (cachedNorasLogoImg) {
+    onReady(cachedNorasLogoImg);
+    return;
+  }
+  norasLogoWaiters.push(onReady);
+  if (norasLogoRequested || typeof Image === 'undefined') return;
+  norasLogoRequested = true;
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    cachedNorasLogoImg = img;
+    const waiters = norasLogoWaiters.splice(0, norasLogoWaiters.length);
+    for (let i = 0; i < waiters.length; i++) waiters[i](img);
+  };
+  img.src = norasPaletasLogoUrl;
+}
+// Kick off async logo decode immediately at module load so carving is ready before first reveal!
+if (typeof Image !== 'undefined') {
+  requestNorasLogo(() => {});
+}
 
 export interface StrawberryTextures {
   albedo: THREE.CanvasTexture;
@@ -398,8 +425,7 @@ export function createWoodTextures(seed = 311): WoodTextures {
   const bump = new THREE.CanvasTexture(bmpCanvas);
   bump.anisotropy = 4;
 
-  // High-res dedicated carving depth + bevel mask mapped strictly to the hidden upper birch stick
-  // underneath the ice cream (1024x340 -> exact 3.01:1 square-texel match to stick span 0.53 x 0.176!)
+  // High-res 1:1 square carving depth + bevel mask for the Nora's Paletas heart emblem on the upper birch shaft!
   const cw = CARVE_TEX_W;
   const ch = CARVE_TEX_H;
   const carveCanvas = document.createElement('canvas');
@@ -407,24 +433,7 @@ export function createWoodTextures(seed = 311): WoodTextures {
   carveCanvas.height = ch;
   const cCtx = carveCanvas.getContext('2d')!;
 
-  const drawTrackedCentered = (
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    cx: number,
-    cy: number,
-    tracking: number,
-  ) => {
-    const chars = Array.from(text);
-    const widths = chars.map((chChar) => ctx.measureText(chChar).width);
-    const totalW = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
-    let cursor = cx - totalW * 0.5;
-    for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], cursor + widths[i] * 0.5, cy);
-      cursor += widths[i] + tracking;
-    }
-  };
-
-  const renderCarving = () => {
+  const renderCarvingFromLogo = (logoImg: HTMLImageElement) => {
     // Scratch crisp pass (R channel = V-groove depth) & soft bevel pass (G channel = pressed edge compression)
     const sharpCanvas = document.createElement('canvas');
     sharpCanvas.width = cw;
@@ -436,27 +445,52 @@ export function createWoodTextures(seed = 311): WoodTextures {
     softCanvas.height = ch;
     const bCtx = softCanvas.getContext('2d')!;
 
-    const paintLetters = (ctx: CanvasRenderingContext2D, blurPx: number) => {
+    const sc = cw / 1280;
+    const logoOffsetX = Math.round(256 * sc);
+    const logoW = cw - logoOffsetX;
+
+    const drawSpacedText = (
+      ctx: CanvasRenderingContext2D,
+      text: string,
+      cx: number,
+      cy: number,
+      tracking: number,
+    ) => {
+      const chars = Array.from(text);
+      const widths = chars.map((ch) => ctx.measureText(ch).width);
+      const totalW = widths.reduce((sum, w) => sum + w, 0) + tracking * Math.max(0, chars.length - 1);
+      let x = cx - totalW * 0.5;
+      for (let i = 0; i < chars.length; i++) {
+        const xPos = x + widths[i] * 0.5;
+        ctx.fillText(chars[i], xPos, cy);
+        ctx.strokeText(chars[i], xPos, cy);
+        x += widths[i] + tracking;
+      }
+    };
+
+    const paintLogo = (ctx: CanvasRenderingContext2D, blurPx: number) => {
       ctx.clearRect(0, 0, cw, ch);
       ctx.save();
       ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
-      ctx.fillStyle = '#ffffff';
+      // Little two-line "MADE IN" / "SWEDEN" stamp carved right before the NORAS ♥ PALETAS pill
+      ctx.fillStyle = '#000000';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1.25 * sc;
+      ctx.lineJoin = 'round';
+      ctx.font = `700 ${(32 * sc).toFixed(2)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-
-      // Crisp artisanal laser/chisel-carved birch lettering centered on the hidden upper shaft (~2x bolder)
-      const sc = cw / 1024;
-      ctx.font = `700 ${Math.round(84 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
-      drawTrackedCentered(ctx, 'THEO TILLBERG', cw * 0.5, ch * 0.34, 9.0 * sc);
-
-      ctx.font = `600 ${Math.round(62 * sc)}px "IBM Plex Sans", "Inter", "Helvetica Neue", system-ui, sans-serif`;
-      drawTrackedCentered(ctx, 'CODEVEMBER 26 - MELT', cw * 0.5, ch * 0.69, 4.5 * sc);
+      const stampCx = 158 * sc;
+      const track = 3.2 * sc;
+      drawSpacedText(ctx, 'MADE IN', stampCx, ch * 0.36, track);
+      drawSpacedText(ctx, 'SWEDEN', stampCx, ch * 0.64, track);
+      // Concentric NORAS ♥ PALETAS pill emblem at top of shaft
+      ctx.drawImage(logoImg, logoOffsetX, 0, logoW, ch);
       ctx.restore();
     };
 
-    const blurSc = cw / 1024;
-    paintLetters(sCtx, 2.2 * blurSc);
-    paintLetters(bCtx, 5.4 * blurSc);
+    paintLogo(sCtx, 1.1 * sc);
+    paintLogo(bCtx, 3.4 * sc);
 
     const sData = sCtx.getImageData(0, 0, cw, ch).data;
     const bData = bCtx.getImageData(0, 0, cw, ch).data;
@@ -470,7 +504,10 @@ export function createWoodTextures(seed = 311): WoodTextures {
     cCtx.putImageData(outImg, 0, 0);
   };
 
-  renderCarving();
+  // Start clean transparent black until logo decode completes (usually <1ms once cached)
+  cCtx.fillStyle = '#000000';
+  cCtx.fillRect(0, 0, cw, ch);
+
   const carving = new THREE.CanvasTexture(carveCanvas);
   carving.anisotropy = 8;
   carving.generateMipmaps = true;
@@ -479,23 +516,16 @@ export function createWoodTextures(seed = 311): WoodTextures {
   carving.wrapS = THREE.ClampToEdgeWrapping;
   carving.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Re-bake cleanly once IBM Plex Sans finishes loading (skip if already loaded or disposed!)
   let carveDisposed = false;
   carving.addEventListener('dispose', () => {
     carveDisposed = true;
   });
-  if (
-    typeof document !== 'undefined' &&
-    document.fonts &&
-    document.fonts.ready &&
-    (!document.fonts.check || !document.fonts.check('700 84px "IBM Plex Sans"'))
-  ) {
-    document.fonts.ready.then(() => {
-      if (carveDisposed) return;
-      renderCarving();
-      carving.needsUpdate = true;
-    });
-  }
+  requestNorasLogo((img) => {
+    if (carveDisposed) return;
+    renderCarvingFromLogo(img);
+    carving.needsUpdate = true;
+    window.dispatchEvent(new Event('day03-texture-dirty'));
+  });
 
   return { albedo, bump, carving };
 }

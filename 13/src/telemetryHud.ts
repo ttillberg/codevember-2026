@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEVICE } from './device';
 import {
   R_BALL_CENTER,
   R_BALL_PIPE,
@@ -329,7 +330,7 @@ export class TelemetryOverlay {
   resize(cssWidth: number, cssHeight: number) {
     this.width = Math.max(1, cssWidth);
     this.height = Math.max(1, cssHeight);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, DEVICE.hudPixelRatio);
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
   }

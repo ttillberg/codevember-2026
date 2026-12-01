@@ -16,6 +16,8 @@ export const DEFAULT_INITIAL_MELT = 0.035;
 export const DEFAULT_BOTTOM_POOL = 1.05;
 /** Global melt threshold at which freezer hoarfrost finishes thawing and structural melt-down begins */
 export const FROST_CLEAR_MELT = 0.18;
+/** Global melt threshold (after frost is completely cleared + wet beat) where active dripping, stick runoff & pendants begin */
+export const DRIP_START_MELT = 0.215;
 
 /**
  * Maps global melt progress [0..1] to structural body melt-down [0..1].
@@ -74,11 +76,59 @@ export function baseHalfWidthAt(hNorm: number): number {
   return hw;
 }
 
-export interface HeatSpot {
-  x: number;
-  y: number;
-  /** Accumulated local thermal melt dose [0..1+] */
-  heat: number;
+const HEAT_GRID_W = 21;
+const HEAT_GRID_H = 33;
+const HEAT_GRID_X_MIN = -0.75;
+const HEAT_GRID_X_MAX = 0.75;
+const HEAT_GRID_Y_MIN = -1.15;
+const HEAT_GRID_Y_MAX = 1.25;
+const HEAT_GRID_DX = (HEAT_GRID_X_MAX - HEAT_GRID_X_MIN) / (HEAT_GRID_W - 1);
+const HEAT_GRID_DY = (HEAT_GRID_Y_MAX - HEAT_GRID_Y_MIN) / (HEAT_GRID_H - 1);
+const HEAT_GRID_INV_DX = (HEAT_GRID_W - 1) / (HEAT_GRID_X_MAX - HEAT_GRID_X_MIN);
+const HEAT_GRID_INV_DY = (HEAT_GRID_H - 1) / (HEAT_GRID_Y_MAX - HEAT_GRID_Y_MIN);
+const HEAT_MAX = 1.35;
+
+/**
+ * Monotonic persistent local-melt carving grid (front +Z and back -Z faces).
+ * Cells only ever accumulate heat upward and are never evicted, guaranteeing carved ice
+ * can never snap back or revert while pressing/dragging across any number of spots.
+ */
+export interface LocalHeatGrid {
+  front: Float32Array;
+  back: Float32Array;
+  hasHeat: boolean;
+  version: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export function createLocalHeatGrid(): LocalHeatGrid {
+  const n = HEAT_GRID_W * HEAT_GRID_H;
+  return {
+    front: new Float32Array(n),
+    back: new Float32Array(n),
+    hasHeat: false,
+    version: 0,
+    minX: 99,
+    maxX: -99,
+    minY: 99,
+    maxY: -99,
+  };
+}
+
+export function resetLocalHeatGrid(grid: LocalHeatGrid): void {
+  if (grid.hasHeat) {
+    grid.front.fill(0);
+    grid.back.fill(0);
+    grid.hasHeat = false;
+    grid.version++;
+    grid.minX = 99;
+    grid.maxX = -99;
+    grid.minY = 99;
+    grid.maxY = -99;
+  }
 }
 
 export interface MeltFieldState {
@@ -88,38 +138,124 @@ export interface MeltFieldState {
   time: number;
   /** Seed offset for deterministic organic melt waves */
   seedOffset: number;
-  /** Persistent local heat spots painted by pointer hover / press */
-  heatSpots: HeatSpot[];
+  /** Persistent monotonic local thermal melt grid painted by pointer hover / press */
+  heatGrid?: LocalHeatGrid;
   /** Current live pointer warmth on popsicle plane (0..1) */
   pointerHeat: number;
   pointerX: number;
   pointerY: number;
+  /** Optional 3D Z coordinate of live pointer hit on the ice surface */
+  pointerZ?: number;
   /** Bottom-rim downward pooling morph intensity (driven by Drop Debug 'Bot Pool' slider) */
   bottomPool?: number;
   /** Live morph target weights [outerLeft, innerLeft, innerRight, outerRight] fed by draining syrup layers */
   bottomLobes?: [number, number, number, number];
   /** Live gravity stretch & elastic capillary recoil [L0, L1, R0, R1] coupled to all 6 hanging bottom drops */
   pendantPull?: [number, number, number, number];
+  /** True for milk/cream paletas: melts smoothly & silkily without craggy crystalline water-ice erosion */
+  creamy?: boolean;
+}
+
+export function hasLocalHeat(state: MeltFieldState): boolean {
+  return state.heatGrid !== undefined && state.heatGrid.hasHeat;
 }
 
 /**
- * Evaluates accumulated local pointer-induced melt boost at (x, y).
+ * Monotonically stamps localized pointer warmth into the persistent front/back melt grid
+ * using an asymmetric gravity-runoff kernel (tighter above, trailing smoothly downward below).
  */
-export function sampleLocalHeat(x: number, y: number, state: MeltFieldState): number {
-  const spots = state.heatSpots;
-  if (spots.length === 0) return 0;
-  let boost = 0;
-  for (let i = 0; i < spots.length; i++) {
-    const s = spots[i];
-    if (s.heat <= 0.0005) continue;
-    const dx = x - s.x;
-    const dy = (y - s.y) * 0.85;
-    const d2 = dx * dx + dy * dy;
-    if (d2 > 0.85) continue;
-    // Soft thermal diffusion radius ~0.34
-    boost += s.heat * Math.exp(-d2 / 0.115);
+export function depositLocalHeat(
+  state: MeltFieldState,
+  sx: number,
+  sy: number,
+  dose: number,
+  sz?: number,
+): void {
+  if (dose <= 0) return;
+  let grid = state.heatGrid;
+  if (!grid) {
+    grid = createLocalHeatGrid();
+    state.heatGrid = grid;
   }
-  return clamp(boost, 0, 0.85);
+  const ix0 = Math.max(0, Math.floor((sx - 0.92 - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX));
+  const ix1 = Math.min(HEAT_GRID_W - 1, Math.ceil((sx + 0.92 - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX));
+  const iy0 = Math.max(0, Math.floor((sy - 1.95 - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY));
+  const iy1 = Math.min(HEAT_GRID_H - 1, Math.ceil((sy + 0.90 - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY));
+  if (ix0 > ix1 || iy0 > iy1) return;
+
+  const frontW = sz === undefined || sz >= -0.02 ? 1.0 : 0.52;
+  const backW = sz === undefined || sz <= 0.02 ? 1.0 : 0.52;
+  const front = grid.front;
+  const back = grid.back;
+  let changed = false;
+
+  for (let iy = iy0; iy <= iy1; iy++) {
+    const gy = HEAT_GRID_Y_MIN + iy * HEAT_GRID_DY;
+    const dyRaw = gy - sy;
+    const dy = dyRaw < 0 ? dyRaw * 0.46 : dyRaw * 1.05;
+    const dy2 = dy * dy;
+    if (dy2 >= 0.88) continue;
+    const row = iy * HEAT_GRID_W;
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const gx = HEAT_GRID_X_MIN + ix * HEAT_GRID_DX;
+      const dx = gx - sx;
+      const d2 = dx * dx + dy2;
+      if (d2 >= 0.88) continue;
+      const u = 1.0 / (1.0 + d2 * 9.5);
+      const add = dose * u * u;
+      if (add <= 1e-6) continue;
+      const idx = row + ix;
+      const nf = front[idx] + add * frontW;
+      const clampedF = nf > HEAT_MAX ? HEAT_MAX : nf;
+      if (clampedF > front[idx]) {
+        front[idx] = clampedF;
+        changed = true;
+      }
+      const nb = back[idx] + add * backW;
+      const clampedB = nb > HEAT_MAX ? HEAT_MAX : nb;
+      if (clampedB > back[idx]) {
+        back[idx] = clampedB;
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    grid.hasHeat = true;
+    grid.version++;
+    if (sx - 0.92 < grid.minX) grid.minX = sx - 0.92;
+    if (sx + 0.92 > grid.maxX) grid.maxX = sx + 0.92;
+    if (sy - 1.95 < grid.minY) grid.minY = sy - 1.95;
+    if (sy + 0.90 > grid.maxY) grid.maxY = sy + 0.90;
+  }
+}
+
+/**
+ * Evaluates accumulated local pointer-induced melt boost at (x, y[, z]) in O(1) via bilinear lookup.
+ */
+export function sampleLocalHeat(x: number, y: number, state: MeltFieldState, z?: number): number {
+  const grid = state.heatGrid;
+  if (!grid || !grid.hasHeat) return 0;
+  const fx = clamp((x - HEAT_GRID_X_MIN) * HEAT_GRID_INV_DX, 0, HEAT_GRID_W - 1.0001);
+  const fy = clamp((y - HEAT_GRID_Y_MIN) * HEAT_GRID_INV_DY, 0, HEAT_GRID_H - 1.0001);
+  const ix = fx | 0;
+  const iy = fy | 0;
+  const tx = fx - ix;
+  const ty = fy - iy;
+  const i00 = iy * HEAT_GRID_W + ix;
+  const i10 = i00 + 1;
+  const i01 = i00 + HEAT_GRID_W;
+  const i11 = i01 + 1;
+  const f = grid.front;
+  const fVal = (f[i00] + (f[i10] - f[i00]) * tx) * (1 - ty) + (f[i01] + (f[i11] - f[i01]) * tx) * ty;
+  if (z === undefined) return fVal;
+  const zNorm = clamp(z * (1.0 / POPSICLE.halfDepth), -1, 1);
+  if (zNorm >= 0.5) return fVal;
+  const b = grid.back;
+  const bVal = (b[i00] + (b[i10] - b[i00]) * tx) * (1 - ty) + (b[i01] + (b[i11] - b[i01]) * tx) * ty;
+  if (zNorm <= -0.5) return bVal;
+  const w = smoothstep(-0.5, 0.5, zNorm);
+  return bVal + (fVal - bVal) * w;
 }
 
 export interface MeltBounds {
@@ -133,13 +269,23 @@ export interface MeltBounds {
   iceGone: boolean;
 }
 
+let _lastMeltBoundsKey = -1;
+const _meltBoundsCache: MeltBounds = {
+  yTop: POPSICLE.yTop,
+  yBot: POPSICLE.yBottom,
+  slideY: 0,
+  iceAmount: 1,
+  iceGone: false,
+};
+
 /**
  * Shared live vertical bounds & endgame dissolve state for a given melt progress [0..1].
- * Keeps 0..0.50 faithful to the classic slow backlit melt, then smoothly collapses the
- * remaining ice sleeve onto the upper wooden stick and lets it slide smoothly downward
- * along the slick wet wood toward the very end until only the bare glazed stick remains.
+ * Returns a cached singleton scratch (all callers destructure immediately -> zero per-call allocation!).
  */
 export function getMeltBounds(melt: number): MeltBounds {
+  if (melt === _lastMeltBoundsKey) return _meltBoundsCache;
+  _lastMeltBoundsKey = melt;
+
   const m = getStructuralMelt(melt);
   const collapse = smoothstep(0.40, 0.975, m);
   const collapse2 = collapse * collapse;
@@ -158,7 +304,12 @@ export function getMeltBounds(melt: number): MeltBounds {
   // in lockstep so no phantom ice collar or mid-stick liquid cutoff lingers once the ice is visibly gone.
   const iceAmount = 1.0 - smoothstep(0.78, 0.885, m);
   const iceGone = m >= 0.895 || yTop - yBot < 0.014;
-  return { yTop, yBot, slideY, iceAmount, iceGone };
+  _meltBoundsCache.yTop = yTop;
+  _meltBoundsCache.yBot = yBot;
+  _meltBoundsCache.slideY = slideY;
+  _meltBoundsCache.iceAmount = iceAmount;
+  _meltBoundsCache.iceGone = iceGone;
+  return _meltBoundsCache;
 }
 
 export interface ProfileFrameCache {
@@ -194,6 +345,7 @@ export interface ProfileFrameCache {
   pullR0: number;
   pullR1: number;
   hasHeatSpots: boolean;
+  creamy: boolean;
 }
 
 export interface ProfileRowCache {
@@ -253,6 +405,7 @@ const _sharedFrameCache: ProfileFrameCache = {
   pullR0: 0,
   pullR1: 0,
   hasHeatSpots: false,
+  creamy: false,
 };
 
 const _sharedRowCache: ProfileRowCache = {
@@ -304,10 +457,11 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.botBevel = 0.072 + bulletTaper * 0.24 + endRound * 0.16;
   out.flatKeep = 0.86 * (1.0 - bulletTaper * 0.62) * (1.0 - endRound * 0.85);
   out.fluteCenter = POPSICLE.fluteX * (1.0 - m * 0.25);
+  out.creamy = Boolean(state.creamy);
   out.waveScale = (1.0 - collapse * 0.78) * iceAmount;
-  // Porous crystalline silhouette erosion emerges after ~1/3 melt once smooth molded skin melts away
-  out.erodeScale = smoothstep(0.30, 0.52, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
-  out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.02, FROST_CLEAR_MELT + 0.05, rawMelt);
+  // Porous crystalline silhouette erosion emerges on water ice; milk/cream paletas stay silky & smooth!
+  out.erodeScale = out.creamy ? 0 : smoothstep(0.185, 0.34, rawMelt) * (1.0 - collapse * 0.42) * iceAmount;
+  out.carveGate = smoothstep(FROST_CLEAR_MELT - 0.01, FROST_CLEAR_MELT + 0.02, rawMelt);
   out.so = state.seedOffset;
   out.timeMacroY = state.time * 0.012;
   out.timeRivY = state.time * 0.035;
@@ -329,15 +483,7 @@ export function prepareProfileFrame(state: MeltFieldState, out: ProfileFrameCach
   out.pullR0 = pull ? pull[2] : 0;
   out.pullR1 = pull ? pull[3] : 0;
 
-  let hasHeat = false;
-  const spots = state.heatSpots;
-  for (let i = 0; i < spots.length; i++) {
-    if (spots[i].heat > 0.0005) {
-      hasHeat = true;
-      break;
-    }
-  }
-  out.hasHeatSpots = hasHeat;
+  out.hasHeatSpots = hasLocalHeat(state);
   return out;
 }
 
@@ -461,11 +607,14 @@ export function evaluatePopsicleVertex(
   const absSinT = Math.abs(sinT);
   const absCosT = Math.abs(cosT);
 
-  let x = sgnX * Math.pow(absSinT, row.invExpX) * row.halfW;
-  let z = sgnZ * Math.pow(absCosT, row.invExpZ) * row.halfD;
+  const baseXNorm = sgnX * Math.pow(absSinT, row.invExpX);
+  const baseZNorm = sgnZ * Math.pow(absCosT, row.invExpZ);
+  let x = baseXNorm * row.halfW;
+  let z = baseZNorm * row.halfD;
 
-  const localHeat = frame.hasHeatSpots ? sampleLocalHeat(x, y, state) * frame.carveGate : 0;
-  const effMelt = clamp(frame.m + localHeat * 0.55, 0, 1);
+  // Local pointer heat carves immediately wherever warmed (no waiting for global frost clear!)
+  const localHeat = frame.hasHeatSpots ? sampleLocalHeat(x, y, state, z) : 0;
+  const effMelt = clamp(frame.m + localHeat * 0.62, 0, 1);
 
   // Twin crisp vertical molded flutes on front (+Z) and back (-Z) faces (skip 4x exp when masked out!)
   const fluteSharpness = Math.max(0, 1.0 - smoothstep(0.04, 0.58, effMelt));
@@ -487,38 +636,55 @@ export function evaluatePopsicleVertex(
       fluteSharpness;
   }
 
-  // Local pointer heat carves a smooth glossy melted depression & slumps downward slightly!
+  // Local pointer heat carves smoothly EVERYWHERE — base, middle, edges & dome — without folding or unmelted feet!
   if (localHeat > 0.001) {
-    const carve = localHeat * 0.22 * (0.4 + 0.6 * row.bodyBlend) * frame.iceAmount;
-    x *= 1.0 - carve * 0.55;
-    z *= 1.0 - carve * 0.78;
-    y -= localHeat * 0.065 * smoothstep(0.05, 0.3, row.hNorm) * frame.iceAmount;
+    const carve = Math.min(0.64, localHeat * 0.44) * frame.iceAmount;
+    // Smooth horizontal taper (full strength right down through the base corners!)
+    x *= 1.0 - carve * 0.56;
+    // Deep Z-depth thinning so melting the middle clearly hollows right down toward the stick & embedded berries!
+    const zMin = POPSICLE.stickDepth * 0.5 + 0.010;
+    const zCarved = z * (1.0 - carve * 0.86);
+    if (Math.abs(x) < POPSICLE.stickEdgeX + 0.02 && y < POPSICLE.stickTopY + 0.04) {
+      z = Math.abs(zCarved) < zMin ? sgnZ * Math.min(Math.abs(z), zMin) : zCarved;
+    } else {
+      z = zCarved;
+    }
+    // Boundary-respecting vertical melt: dome melts downward, heated base corners melt smoothly upward (no shelf fold!)
+    const domeMeltDown = smoothstep(0.54, 0.96, row.hNorm) * carve * 0.26;
+    const baseMeltUp = smoothstep(0.28, 0.02, row.hNorm) * carve * 0.14;
+    y += baseMeltUp - domeMeltDown;
   }
 
-  // Organic wet melt surface undulation + post-1/3 porous crystalline micro-erosion bumps (anchored via yLocal!)
+  // Organic wet melt surface undulation + porous crystalline micro-erosion bumps anchored in material space
+  // so local pointer carving & melt shrinkage never sweep vertices across high-freq noise crests (zero boiling/bounce!).
   const so = frame.so;
-  const yLocal = y - frame.slideY;
-  const nMacro = sampleFastFbm3(x * 2.4 + so, yLocal * 1.7 + frame.timeMacroY, z * 2.4) - 0.5;
-  const nRivulet = sampleFastFbm3(x * 7.8 + so * 1.7, yLocal * 1.9 + frame.timeRivY, z * 4.5) - 0.5;
+  const matX = baseXNorm * POPSICLE.halfWidthBottom;
+  const matY = POPSICLE.yBottom + row.hNorm * (POPSICLE.yTop - POPSICLE.yBottom);
+  const matZ = baseZNorm * POPSICLE.halfDepth;
+  const nMacro = sampleFastFbm3(matX * 2.4 + so, matY * 1.7 + frame.timeMacroY, matZ * 2.4) - 0.5;
+  const nRivulet = sampleFastFbm3(matX * 7.8 + so * 1.7, matY * 1.9 + frame.timeRivY, matZ * 4.5) - 0.5;
   const slushFactor = smoothstep(0.08, 0.45, effMelt);
   const nSlush =
     slushFactor > 0 || frame.erodeScale > 0
-      ? sampleFastFbm3(x * 18.0 + so * 2.3, yLocal * 17.0, z * 18.0) - 0.5
+      ? sampleFastFbm3(matX * 18.0 + so * 2.3, matY * 17.0, matZ * 18.0) - 0.5
       : 0;
-  // Crisp eroded crystalline micro-tooth along the melted silhouette & body after ~1/3 in (calm on bottom liquid pouch!)
+  // Crisp eroded crystalline micro-tooth along the melted silhouette & body (calm on bottom liquid pouch!)
   const erodeBodyMask = 1.0 - row.botProximity * 0.84;
   let crystalErode = 0;
   if (frame.erodeScale > 0.002 && erodeBodyMask > 0.02) {
-    const nToothRaw = sampleFastFbm3(x * 34.0 + so * 4.1, yLocal * 36.0, z * 34.0);
+    const nToothRaw = sampleFastFbm3(matX * 34.0 + so * 4.1, matY * 36.0, matZ * 34.0);
     const nTooth = (nToothRaw - 0.5) * 1.18 + (Math.abs(nToothRaw - 0.5) - 0.22) * 0.55;
     crystalErode = (nSlush * 0.020 + nTooth * 0.018) * frame.erodeScale * erodeBodyMask;
   }
   const meltAmp = (0.004 + effMelt * 0.052) * frame.waveScale;
+  const creamMacroScale = frame.creamy ? 0.62 : 1.0;
+  const creamRivScale = frame.creamy ? 0.18 : 1.0;
+  const creamSlushScale = frame.creamy ? 0.12 : 1.0;
 
   const edgeWave =
-    nMacro * meltAmp * (0.65 + 0.55 * absSinT) +
-    nRivulet * (0.0025 + effMelt * 0.018) * frame.waveScale +
-    nSlush * (0.014 * slushFactor) * frame.waveScale;
+    nMacro * meltAmp * (0.65 + 0.55 * absSinT) * creamMacroScale +
+    nRivulet * (0.0025 + effMelt * 0.018) * frame.waveScale * creamRivScale +
+    nSlush * (0.014 * slushFactor) * frame.waveScale * creamSlushScale;
 
   // Apply crisp crystalline micro-erosion strongly on the X silhouette edges and more gently on Z faces
   // so front faces showcase crisp pixel-level ice-pebble relief instead of coarse vertex lumps!
@@ -553,16 +719,19 @@ export function evaluatePopsicleVertex(
     const stickCenter = Math.exp(-sc * sc);
 
     const underWeight = 0.74 + 0.26 * (1.0 - Math.min(1, Math.abs(z) / Math.max(0.04, row.halfD)));
+    // Locally melted base corners shrink cleanly instead of swelling back out into an unmelted lip
+    const heatCalm = 1.0 - clamp(localHeat * 0.78, 0, 0.82);
     const rawSag =
       ((broadWave + lobeL0 + lobeL1 + lobeR0 + lobeR1) * (1.0 - stickCenter * 0.88) + filletL + filletR) *
-      frame.poolAmt;
+      frame.poolAmt *
+      heatCalm;
     const softMax = 0.088;
     const totalSag = ((softMax * rawSag) / (softMax + rawSag)) * underWeight;
     const sagHere = totalSag * row.botProximity;
     y -= sagHere;
     hangFactor = clamp(sagHere / 0.048, 0, 1);
 
-    const lipSwell = (0.006 + sagHere * 0.34) * row.rimBellyMask;
+    const lipSwell = (0.006 * heatCalm + sagHere * 0.34) * row.rimBellyMask;
     z += sgnZ * lipSwell * (0.58 + 0.42 * absCosT) * (1.0 - stickCenter * 0.58);
     x += sgnX * lipSwell * 0.16 * absSinT;
   }
@@ -602,6 +771,23 @@ export interface IceContainmentInfo {
 
 const _containmentScratch: IceContainmentInfo = { depth: 0, dx: 0, dz: 0, dyBot: 0, dyTop: 0 };
 
+let _cMeltKey = -1;
+let _cM = 0;
+let _cYTop: number = POPSICLE.yTop;
+let _cYBot: number = POPSICLE.yBottom;
+let _cInvSpan = 1 / (POPSICLE.yTop - POPSICLE.yBottom);
+let _cIceAmount = 1;
+let _cIceGone = false;
+let _cEndRound = 0;
+let _cBulletTaper = 0;
+let _cRadialCollapseW = 1;
+let _cRadialCollapseD = 1;
+let _cDomeStart: number = POPSICLE.domeStartNorm;
+let _cBotBevel = 0.072;
+let _cFlatKeep = 0.86;
+let _cExpP = 2.6;
+let _cInvExpP = 1 / 2.6;
+
 /**
  * Full 3D signed-distance containment & per-axis clearance query against the live melted ice body.
  * Positive strictly inside the live melted ice, ~0 on the ice surface, and smoothly negative outside.
@@ -614,9 +800,28 @@ export function sampleIceContainment(
   out: IceContainmentInfo = _containmentScratch,
 ): IceContainmentInfo {
   const rawMelt = clamp(state.melt, 0, 1);
-  const m = getStructuralMelt(rawMelt);
-  const { yTop, yBot, iceAmount, iceGone } = getMeltBounds(rawMelt);
-  if (iceGone) {
+  if (rawMelt !== _cMeltKey) {
+    _cMeltKey = rawMelt;
+    const m = getStructuralMelt(rawMelt);
+    const b = getMeltBounds(rawMelt);
+    _cM = m;
+    _cYTop = b.yTop;
+    _cYBot = b.yBot;
+    _cInvSpan = 1.0 / Math.max(0.02, b.yTop - b.yBot);
+    _cIceAmount = b.iceAmount;
+    _cIceGone = b.iceGone;
+    const collapse = smoothstep(0.40, 0.975, m);
+    _cEndRound = smoothstep(0.72, 0.94, m);
+    _cBulletTaper = smoothstep(0.06, 0.72, m);
+    _cRadialCollapseW = 1.0 - Math.pow(collapse, 1.58) * 0.85;
+    _cRadialCollapseD = 1.0 - Math.pow(collapse, 1.50) * 0.88;
+    _cDomeStart = POPSICLE.domeStartNorm - _cBulletTaper * 0.14 - _cEndRound * 0.08;
+    _cBotBevel = 0.072 + _cBulletTaper * 0.24 + _cEndRound * 0.16;
+    _cFlatKeep = 0.86 * (1.0 - _cBulletTaper * 0.62) * (1.0 - _cEndRound * 0.85);
+    _cExpP = 2.6 - _cBulletTaper * 0.5;
+    _cInvExpP = 1.0 / _cExpP;
+  }
+  if (_cIceGone) {
     out.depth = -99.0;
     out.dx = -99.0;
     out.dz = -99.0;
@@ -625,49 +830,41 @@ export function sampleIceContainment(
     return out;
   }
 
-  const collapse = smoothstep(0.40, 0.975, m);
-  const endRound = smoothstep(0.72, 0.94, m);
-  const yClamped = clamp(y, yBot, yTop);
-  const hNorm = clamp((yClamped - yBot) / Math.max(0.02, yTop - yBot), 0, 1);
-  const bulletTaper = smoothstep(0.06, 0.72, m);
-  const radialCollapseW = 1.0 - Math.pow(collapse, 1.58) * 0.85;
-  const radialCollapseD = 1.0 - Math.pow(collapse, 1.50) * 0.88;
-  const domeStart = POPSICLE.domeStartNorm - bulletTaper * 0.14 - endRound * 0.08;
-  const botBevel = 0.072 + bulletTaper * 0.24 + endRound * 0.16;
-  const flatKeep = 0.86 * (1.0 - bulletTaper * 0.62) * (1.0 - endRound * 0.85);
+  const yClamped = clamp(y, _cYBot, _cYTop);
+  const hNorm = clamp((yClamped - _cYBot) * _cInvSpan, 0, 1);
 
   evalCrossSectionAtHeight(
     hNorm,
-    m,
-    bulletTaper,
-    endRound,
-    radialCollapseW,
-    radialCollapseD,
-    domeStart,
-    botBevel,
-    flatKeep,
+    _cM,
+    _cBulletTaper,
+    _cEndRound,
+    _cRadialCollapseW,
+    _cRadialCollapseD,
+    _cDomeStart,
+    _cBotBevel,
+    _cFlatKeep,
     true,
     _csScratch,
   );
   let halfW = _csScratch.halfW;
   let halfD = _csScratch.halfD;
 
-  const carveGate = smoothstep(FROST_CLEAR_MELT - 0.02, FROST_CLEAR_MELT + 0.05, rawMelt);
-  const localHeat = sampleLocalHeat(x, yClamped, state) * carveGate;
-  const carve = localHeat * 0.22 * iceAmount;
-  halfW *= 1.0 - carve * 0.55;
-  halfD *= 1.0 - carve * 0.78;
+  const localHeat = sampleLocalHeat(x, yClamped, state, z);
+  const carve = Math.min(0.64, localHeat * 0.44) * _cIceAmount;
+  halfW *= 1.0 - carve * 0.56;
+  halfD *= 1.0 - carve * 0.86;
+  const localYTop = _cYTop - carve * 0.24 * smoothstep(0.54, 0.96, hNorm);
+  const localYBot = _cYBot + carve * 0.13 * smoothstep(0.28, 0.02, hNorm);
 
   // Smooth superelliptical boundary in XZ for accurate 3D collision & containment
   const nx = Math.abs(x) / Math.max(0.015, halfW);
   const nz = Math.abs(z) / Math.max(0.012, halfD);
-  const p = 2.6 - bulletTaper * 0.5;
-  const rNorm = Math.pow(Math.pow(nx, p) + Math.pow(nz, p), 1.0 / p);
+  const rNorm = Math.pow(Math.pow(nx, _cExpP) + Math.pow(nz, _cExpP), _cInvExpP);
   const radialScale = Math.min(halfW, halfD) + (Math.max(halfW, halfD) - Math.min(halfW, halfD)) * (nx / Math.max(1e-4, nx + nz));
   const radialDepth = (1.0 - rNorm) * radialScale;
 
-  const dyTop = yTop - y;
-  const dyBot = y - yBot;
+  const dyTop = localYTop - y;
+  const dyBot = y - localYBot;
   const vertDepth = Math.min(dyTop, dyBot);
 
   out.dx = halfW - Math.abs(x);

@@ -134,6 +134,17 @@
       "url": "http://localhost:5120"
     },
     {
+      "name": "28",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "28",
+        "dev"
+      ],
+      "port": 5128,
+      "url": "http://localhost:5128"
+    },
+    {
       "name": "29",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": [
