@@ -12,7 +12,7 @@ export interface DebugTargets {
   smudge: { uFill: U; uTol: U; uBump: U; uLumps: U };
   paint: { uSize: U; uNear: U; uSway: U; uTrace: U; uLumpAmount: U };
   stir: { uStirAmount: U; uStirSpeed: U; uStirWave: U; uStirCount: U };
-  wind: { always: number; stepIn: number };
+  wind: { always: number; stepIn: number; scramble: number };
   wetness: number;
   year: number;
   lens: number | null;
@@ -114,6 +114,7 @@ export function debugPanel(t: DebugTargets) {
   // (the wind in the green: always this much, and this much more as you step in)
   slider('Always', 'wind.always', () => t.wind.always, (v) => (t.wind.always = v), 0, 2, 0.01);
   slider('Step in +', 'wind.stepIn', () => t.wind.stepIn, (v) => (t.wind.stepIn = v), 0, 3, 0.01);
+  slider('Scramble', 'wind.scramble', () => t.wind.scramble, (v) => (t.wind.scramble = v), 0, 1, 0.01); // (everything, as you pass)
   slider('Amount', 'stir.amount', () => t.stir.uStirAmount.value, (v) => (t.stir.uStirAmount.value = v), 0, 1, 0.01);
   slider('Speed', 'stir.speed', () => t.stir.uStirSpeed.value, (v) => (t.stir.uStirSpeed.value = v), 0, 4, 0.05);
   slider('Wave', 'stir.wave', () => t.stir.uStirWave.value, (v) => (t.stir.uStirWave.value = v), 0, 1, 0.01);

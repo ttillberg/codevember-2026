@@ -13,6 +13,7 @@ uniform float uStirAmount; // ?debug: how far, as a part of a stroke's length
 uniform float uStirSpeed;  // ?debug: how fast
 uniform float uStirWave;   // ?debug: 0 each stroke at its own pace, 1 a wave through the garden
 uniform float uStirCount;  // ?debug: how many of the strokes stir, 0 … 1
+uniform float uScramble;  // stepping in, the wind's wave through everything, as a part of a stroke's length (main.ts): 0 the rest of the time
 uniform vec3 uVantage;    // where Monet stood: strokes are sized for the canvas seen from there
 uniform float uNear;      // the longest a stroke may be, as a part of its distance from the eye
 uniform float uSize;      // ?debug: every stroke this much larger
@@ -180,6 +181,16 @@ void main() {
     vec3 way = normalize(mix(T, wind, across));
     way = normalize(mix(way, vec3(way.x, 0.0, way.z) + wind * 1e-3, onWater)); // (on the water: over its face only)
     p += (way * sin(uTime * 2.6 * uStirSpeed + ph) + vec3(0.0, 0.5 * (1.0 - across) * (1.0 - onWater), 0.0) * sin(uTime * 2.1 * uStirSpeed + ph2)) * size.x * uStirAmount * uStir * leaf;
+  }
+
+  // Stepping in, the same wave as the wind goes through everything, not only the green: from nothing to strong
+  // while the eye moves from his to yours, and back to nothing as it settles (main.ts, wind.scramble).
+  if (uScramble > 0.0) {
+    vec3 gust = normalize(vec3(1.0, 0.0, 0.4));
+    float ph = mix(seed * 37.0, dot(p.xz, vec2(0.9, 0.6)) * 1.5, uStirWave), ph2 = mix(seed * 53.0, dot(p.xz, vec2(-0.5, 0.8)) * 1.5, uStirWave);
+    vec3 way = normalize(mix(T, gust, 0.3));
+    way = normalize(mix(way, vec3(way.x, 0.0, way.z) + gust * 1e-3, onWater)); // (the water still only over its face)
+    p += (way * sin(uTime * 2.6 * uStirSpeed + ph) + vec3(0.0, 0.5 * (1.0 - onWater), 0.0) * sin(uTime * 2.1 * uStirSpeed + ph2)) * size.x * uScramble;
   }
 
   // the mark fades out short of its quad (see the fragment shader: wet, softEnd, softSide): do not send

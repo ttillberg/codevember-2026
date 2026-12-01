@@ -179,7 +179,9 @@ const IMMERSED = 0.8; // how much of the screen the canvas covers when the photo
 const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever else
 const OPENING = 3; // seconds the picture takes to open round you, once you are in it
 /** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
-const portal = { fade: 0, open: 0, timed: 0, hold: 1, enterAt: 0.7, step: 0, active: false, near: 0.7, daylight: 0 };
+const portal = { fade: 0, open: 0, timed: 0, hold: 1, enterAt: 0.7, step: 0, active: false, near: 0.7, daylight: 0, out: true, lastZ: 0 };
+/** Being carried in: how far (0 … 1 of CARRY), from where and how fast you were walking. */
+const carried = { on: false, t: 0, x0: 0, z0: 0, v0: 0 };
 // The photograph gives way to the paint as you come up to it, done a little before the canvas covers four
 // fifths of the screen. It stays his, flat, until you are inside its frame: the canvas over all the screen,
 // no frame to be seen. From there it opens round you, in its own time if you stand, sooner if you walk on:
@@ -211,9 +213,22 @@ function approach(dt: number) {
     portal.fade = 0;
     const dP = pose.z - CANVAS_C.z; // (where you are, not the eye: that is on its way from his)
     const facing = Math.cos(pose.yaw) > 0.3 && byRoom(pose.x) && Math.abs(pose.x) < DOOR + 0.3;
-    portal.step = THREE.MathUtils.clamp((portal.enterAt - dP) / (portal.enterAt + PAST), 0, 1);
+    // Once it fills the screen, walking in from the room, you are carried the rest of the way, in your stride
+    // and slowing to a stop 0.9 m in, while the strokes are thrown about and settle (carry, below). Walking
+    // back out it goes back as far as you have walked.
+    const vz = (pose.z - portal.lastZ) / Math.max(dt, 1e-3);
+    portal.lastZ = pose.z;
+    if (!near || dP > portal.enterAt + 0.1) portal.out = dP > 0;
+    if (!carried.on && portal.out && facing && dP < portal.enterAt && dP > 0 && vz < -0.05) {
+      portal.out = false;
+      Object.assign(carried, { on: true, t: 0, x0: pose.x, z0: pose.z, v0: THREE.MathUtils.clamp(vz, -3, -0.6) });
+      wheel = 0;
+    }
+    portal.step = carried.on ? carried.t : THREE.MathUtils.clamp((portal.enterAt - dP) / (portal.enterAt + PAST), 0, 1);
     portal.active = facing && portal.step > 0 && portal.step < 1;
-    portal.near = Math.max(dP, 0.12); // how far off the canvas is, while it is still ahead: the photograph and his view grow with it
+    // how far off the canvas is, while it is still ahead: the photograph and his view grow with it, a little (going
+    // right up to it they dived into the water at its middle before the move drew back)
+    portal.near = Math.max(dP, portal.enterAt * 0.7);
     portal.open = d > 0 ? 0 : 1;
     // the last metre before you step in it stops being paint in the room's light: it is the garden in its own
     // daylight, as it is once you are in it
@@ -245,6 +260,7 @@ const tmp = { r: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(), n: new THRE
 // it is drawn from slides over to yours.)
 const fromHim = query.has('vantage');
 const PAST = 0.9; // metres past the canvas where the move in is done (it starts where the canvas fills the screen; the water is 1.2 m in)
+const CARRY = 2; // seconds you are carried in, once the canvas fills the screen: the whole of the step in
 const morphFrom = new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(VANTAGE.pitch), 0, 0, 'YXZ'));
 const morphTo = new THREE.Quaternion();
 /** The view through the canvas from an eye part of the way from where it is drawn from (0) to where you are (1). */
@@ -405,11 +421,13 @@ photoQuad.frustumCulled = false;
 const photoScene = new THREE.Scene().add(photoQuad);
 const flatCamera = new THREE.Camera(); // (the quad is in clip space already)
 // the wind in the green: always this much, and as you step in up to this much more (?debug, set by eye)
-const wind = { always: 1, stepIn: 1 };
+const wind = { always: 1, stepIn: 1, scramble: 0.6 };
 /** Stepping in: the strokes stirring, most halfway; the photograph over them, where it was on the screen, going first. */
 function stepIn() {
   const t = portal.step, m = photoQuad.material as THREE.ShaderMaterial;
   uniforms.uStir.value = wind.always + (portal.active ? wind.stepIn * Math.sin(Math.PI * t) ** 2 : 0);
+  // and the wave through everything as you pass: up to strong while the eye moves, back to nothing as it settles
+  uniforms.uScramble.value = portal.active ? wind.scramble * THREE.MathUtils.smoothstep(t, 0, 0.4) * (1 - THREE.MathUtils.smoothstep(t, 0.4, 1)) : 0;
   const tanV = Math.tan(THREE.MathUtils.degToRad(WALK_FOV / 2));
   // (the part of the canvas the screen holds: the screen's half extent at that distance over the canvas's)
   m.uniforms.uScale.value.set((portal.near * tanV * camera.aspect) / (CANVAS_W / 2), (portal.near * tanV) / (CANVAS_H / 2));
@@ -551,6 +569,18 @@ let time = 0;
 let wheel = 0; // metres still to walk, from the wheel
 let turning = 0; // rad/s, the keys turning you
 let finger: 0 | 1 | -1 = 0; // a finger held down walks (low on the screen, backwards)
+/** Carried in: from where you were, at the pace you were walking, to 0.9 m in, slowing to a stop; your own steps go for nothing meanwhile. */
+function carry(dt: number) {
+  if (!carried.on) return;
+  carried.t = Math.min(1, carried.t + dt / CARRY);
+  const t = carried.t, z1 = CANVAS_C.z - PAST;
+  // a cubic from where you were, leaving at your pace (its tangent: the pace over the whole time), arriving at rest
+  const h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = 3 * t ** 2 - 2 * t ** 3;
+  pose.z = h00 * carried.z0 + h10 * carried.v0 * CARRY + h01 * z1;
+  pose.x = THREE.MathUtils.lerp(carried.x0, THREE.MathUtils.clamp(carried.x0, -DOOR * 0.8, DOOR * 0.8), THREE.MathUtils.smoothstep(t, 0, 0.3));
+  portal.lastZ = pose.z;
+  if (t >= 1) carried.on = false;
+}
 function tick(dt: number) {
   time += dt;
   const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger;
@@ -576,6 +606,7 @@ function tick(dt: number) {
   uniforms.uTime.value = time;
   uniforms.uYear.value = year;
   uniforms.uSmudge.value = smudge;
+  if (!studio) carry(dt);
   placeCamera();
   if (!studio) approach(dt);
   years();
