@@ -83,7 +83,7 @@ pnpm -C 28 dev                                                             # htt
 - The page opens on the hive: 2000 bees (`?hive=500` for another number; `?detail` is the one bee on its bench, `hive →` and `← one bee` go between). All of them are three
   draws, body, wings and eyes, instanced: a bee is a row in two tables, where it stands and how much of each
   target it wears, so each has its own pose. It walks, wandering, round the others and out of a crowd; stops and
-  looks about, or cleans its face; puts its head down as into a cell; now and then fans. Its legs turn by the
+  looks about, or cleans its face; puts its head down as into a cell (its wings stay folded: only the demo's bar of open wings fans them). Its legs turn by the
   ground it has covered, not by the clock. They are on white, with no floor to see and no shadows, as a
   photograph on a light table, and seen from straight above as the page opens. The bench has the same scale slider
   as the one bee's, and says how many pixels a cm of the bee in the middle is.

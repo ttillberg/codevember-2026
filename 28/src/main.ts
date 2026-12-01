@@ -1799,20 +1799,6 @@ function frame(t: number) {
   requestAnimationFrame(frame);
 }
 
-// Hovering a bee in the hive scares it: it takes off (and comes back to some other place, as the ones in the air do)
-const hoverRay = new THREE.Raycaster(), hoverAt = new THREE.Vector2();
-let hoverLast = 0;
-canvas.addEventListener('pointermove', (e) => {
-  if (!hive || e.buttons || paused) return; // (a drag is looking round, not a hand over them)
-  const now = performance.now();
-  if (now - hoverLast < 50) return;
-  hoverLast = now;
-  const r = canvas.getBoundingClientRect();
-  hoverAt.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  hoverRay.setFromCamera(hoverAt, camera);
-  hive.scare(hoverRay.ray.origin, hoverRay.ray.direction);
-});
-
 // The camera's dance, to the beat (?bpm, 120). A step is a bar, four beats (?step=), a round four steps, on one bee on the ground;
 // the next round goes over to a bee near it. Its first two steps are a place each round the bee (above it, in front of its face, at its side, behind
 // it; nearer or further), reached quick (a third of a step). Its last two are one of:
@@ -1872,7 +1858,8 @@ function choreograph() {
   choreFocus = undefined;
   choreSlow = 1;
   if (hive) (hive.view.hideAir = false), (hive.view.letter = null);
-  if (!CHORE || !demo || !hive || paused || performance.now() < choreLeft) return;
+  if (!CHORE || !hive || paused || performance.now() < choreLeft) return (idleOn = false), undefined;
+  if (!demo) return drift();
   const bpm = Number(query.get('bpm') ?? 120) || 120;
   // (a step of the dance is a bar, four beats: ?step=2 for twice as many moves)
   const heard = buzz?.beats();
@@ -2027,6 +2014,69 @@ function choreograph() {
   choreOn = true;
 }
 /** after the controls: the camera looks where the dance has it look (the bee) */
+// ---- without the demo: a slow drift ------------------------------------------------------------------------------------
+// The camera over the ball, looking straight down at the bees under it, turning slowly about its own axis; it glides
+// (by the ball's polar coordinates, a great circle) to another place on the ball, and another, and all the while rises,
+// from a bee's length over their backs to where the whole ball is in the picture, and stays there. A hand on it takes
+// over; let go, it eases back into the drift from where it was left.
+const DRIFT = { from: 2.2, to: 22, out: Number(query.get('out')) || 150, glide: 12, roll: 0.05 }; // (cm over the backs, at first and at last; s to get out there (?out=), s a glide; radians a second)
+let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1;
+const idleA = new THREE.Vector3(), idleB = new THREE.Vector3(0, 0, 1), idleDir = new THREE.Vector3(), idleUp = new THREE.Vector3(0, 1, 0);
+const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
+function drift() {
+  const R = hive!.radius, now = performance.now() / 1000;
+  if (!idleOn) {
+    // (re)starting: from where the camera is; the first time at once, after a hand on it over two seconds
+    idleOn = true;
+    idleBlend = idleLast ? 0 : 1;
+    idleA.copy(camera.position).normalize();
+    idleB.copy(idleA);
+    idleGlide = 0;
+    idleUp.copy(camera.up);
+    idleCaught.pos.copy(camera.position);
+    idleCaught.look.copy(controls.target);
+    idleCaught.up.copy(camera.up);
+    idleLast = now;
+  }
+  const dt = Math.min(0.1, now - idleLast);
+  idleLast = now;
+  idleT += dt;
+  idleBlend = Math.min(1, idleBlend + dt / 2);
+  // the glide: from one place to the next, easing in and out, then on to another, 35 to 70 degrees off
+  idleGlide += dt / DRIFT.glide;
+  if (idleGlide >= 1) {
+    idleGlide = 0;
+    idleA.copy(idleB);
+    const ang = THREE.MathUtils.degToRad(35 + 35 * Math.random()), turn = Math.random() * Math.PI * 2;
+    idleDir.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).cross(idleA).normalize(); // (any way across)
+    idleB.copy(idleA).applyAxisAngle(idleDir.applyAxisAngle(idleA, turn).normalize(), ang);
+    if (Math.abs(idleB.y) > 0.85) idleB.y *= 0.85 / Math.abs(idleB.y), idleB.normalize(); // (not over the poles: the holes are there)
+  }
+  const k = smooth(idleGlide), cosA = THREE.MathUtils.clamp(idleA.dot(idleB), -1, 1), arc = Math.acos(cosA);
+  if (arc < 1e-4) idleDir.copy(idleA);
+  else idleDir.copy(idleA).multiplyScalar(Math.sin((1 - k) * arc) / Math.sin(arc)).addScaledVector(idleB, Math.sin(k * arc) / Math.sin(arc));
+  idleDir.normalize();
+  // the rise, and the roll (up carried along with the camera, and turned about its view)
+  const h = THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out)));
+  idleUp.addScaledVector(idleDir, -idleUp.dot(idleDir));
+  if (idleUp.lengthSq() < 1e-6) idleUp.set(1, 0, 0).addScaledVector(idleDir, -idleDir.x);
+  idleUp.normalize().applyAxisAngle(idleDir, DRIFT.roll * dt);
+  // a hand holding it: a little shake, and the distance breathing in and out a tiny bit, never twice the same
+  // (sums of sines at frequencies that do not meet), each by how far out it is
+  const n = (f: number, k: number) => Math.sin(idleT * f + k) * 0.6 + Math.sin(idleT * f * 2.17 + k * 3.1) * 0.4;
+  const zoom = 1 + 0.05 * n(0.21, 1.3);
+  sB.crossVectors(idleDir, idleUp); // (its right)
+  sPos.copy(idleDir).multiplyScalar(R + h * zoom).addScaledVector(sB, h * 0.012 * n(1.1, 4.2)).addScaledVector(idleUp, h * 0.012 * n(0.93, 7.7));
+  sLook.set(0, 0, 0).addScaledVector(sB, h * 0.015 * n(1.37, 2.9)).addScaledVector(idleUp, h * 0.015 * n(1.21, 5.6));
+  const w = smooth(idleBlend);
+  camera.position.lerpVectors(idleCaught.pos, sPos, w);
+  choreLook.lerpVectors(idleCaught.look, sLook, w);
+  choreUp.lerpVectors(idleCaught.up, idleUp, w).normalize();
+  choreHead.copy(idleUp);
+  choreFocus = camera.position.length() - R - 0.5; // (sharp on the backs of the bees under it)
+  choreOn = true;
+}
+
 function choreLookAt() {
   if (!choreOn) return;
   camera.up.copy(choreUp);

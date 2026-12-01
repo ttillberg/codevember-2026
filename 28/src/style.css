@@ -33,7 +33,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 /* the bench (dev or ?settings): poses, then a slider per morph target */
 .bench {
   position: fixed; z-index: 2; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
-  width: 250px; max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 12px;
+  width: 290px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-x: hidden; box-sizing: border-box; padding: 12px;
   border-radius: 14px; background: rgba(255, 255, 255, 0.5); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   color: #1c1c1c; font: 600 10px/1.2 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
 }
@@ -46,7 +46,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench summary { cursor: pointer; padding: 8px 0 6px; font-size: 11px; }
 .bench label { display: grid; grid-template-columns: 100px 1fr; align-items: center; gap: 8px; height: 20px; white-space: nowrap; }
 .bench input[type="range"] { width: 100%; margin: 0; accent-color: #1c1c1c; }
-@media (max-width: 640px) { .bench { max-height: 45vh; width: 220px; } }
+@media (max-width: 640px) { .bench { max-height: 45vh; width: 270px; } }
 
 .bench .refs button { border-style: dashed; }
 /* folded away: only the button that opens it again */
@@ -59,8 +59,8 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench details.post { margin-bottom: 6px; }
 .bench details.post summary { padding: 2px 0 6px; }
 .bench .quality button { padding: 4px 8px; }
-.bench label.size { grid-template-columns: 40px 1fr 46px; min-width: 220px; margin-bottom: 4px; }
-.bench label.lens { grid-template-columns: 40px 1fr 70px; min-width: 244px; }
+.bench label.size { grid-template-columns: 54px 1fr 46px; margin-bottom: 4px; }
+.bench label.lens { grid-template-columns: 54px 1fr 84px; }
 .bench .lod { font-size: 10px; line-height: 1.5; opacity: 0.6; margin-bottom: 8px; max-width: 240px; }
 .bench.shut .lod { margin: 4px 2px 0; }
 

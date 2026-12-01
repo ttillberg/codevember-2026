@@ -48,11 +48,9 @@ export type Hive = {
   /** the script: send a bee on the ground up (it flies to its place in view.airAt), or one in the air home */
   lift(i: number): void;
   recall(i: number): void;
-  /** along a ray (a pointer over the picture): the nearest bee on the ball's face, if it is on it, takes off; whether one did */
-  scare(origin: THREE.Vector3, direction: THREE.Vector3): boolean;
   info(i: number): { lv: number; layer: number; hero: boolean; air: number; mP: THREE.Vector3; f: THREE.Vector3; size: number }; // (for looking: its level, ball, whether a hero, whether in the air)
 };
-type State = 'walk' | 'pause' | 'inspect' | 'fan';
+type State = 'walk' | 'pause' | 'inspect';
 
 const LEGS = ['fl', 'fr', 'ml', 'mr', 'hl', 'hr'];
 const TRIPOD = new Set(['fl', 'mr', 'hl']); // the three feet that move together
@@ -66,7 +64,7 @@ const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2; // (SINK: how far down into the b
 const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
 const FLY = Number(new URLSearchParams(location.search).get('fly') ?? 3); // how quick a bee in the air is, against how it was first made (?fly=1)
-const BALL = new THREE.Color(new URLSearchParams(location.search).get('ball') ?? '#0d0d0d'); // the ball's colour: black, polished (?ball=%23ffffff chalk white, %23c9781f the bees' amber) // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
+const BALL = new THREE.Color(new URLSearchParams(location.search).get('ball') ?? '#ffffff'); // the ball's colour: chalk white (?ball=%230d0d0d black, polished, %23c9781f the bees' amber) // cm: the footprint of a bee on the ground, an ellipse (two bees' ellipses do not overlap)
 const CROWD = 2.4; // cm: within this the others are a crowd, and a bee leans out of it
 const BEE_LENGTH = 1.85; // cm, head to sting, as modelled
 // ?hide=cells,coat,body,wing,eye: leave a kind of thing out of the picture, to see what the frame costs (with ?gpu); a level
@@ -77,7 +75,7 @@ const AWAY = Number(new URLSearchParams(location.search).get('away') ?? 0.5); //
 const CELLS_PER_BEE = 2.75; // a bee is so many cells long (across their flats)
 const CELL_DEPTH = 1.1; // cm
 const CELL_WALL = 0.09; // cm: thick and rough, the rim a bee walks on
-const FAR_OFF = 9; // cm: a bee out on its round keeps this far from the camera
+const FAR_OFF = 9; // cm: a bee in the air keeps this far from the camera; none lands or takes off nearer than that
 const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the middle of it
 
 const clamp = THREE.MathUtils.clamp;
@@ -733,7 +731,7 @@ export function makeHive(
       // a place that is free: nobody there (the grid of the bees on the ground is of this frame)
       for (let tries = 0; tries < 10; tries++) {
         b.back.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(R);
-        if (!occupied(b.back)) break;
+        if (!occupied(b.back) && b.back.distanceTo(camLocal) > FAR_OFF + 2) break; // (not under the lens: it would come in low past it)
       }
     }
     const r = b.F.length();
@@ -766,10 +764,10 @@ export function makeHive(
     if ((b.air === 1 || b.app) && r < R * 1.06) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.06 - r / R) * 5);
     // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
     const cam = view.camera;
-    if (b.air === 1 && cam) {
+    if (cam && (b.air === 1 || b.F.distanceTo(b.back) > 3)) {
       fa.subVectors(b.F, camLocal);
       const d = fa.length();
-      if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * 0.5);
+      if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * (view.airLock ? 0.5 : 1.2)); // (the script's figures: as they were)
     }
     b.V.addScaledVector(fb.sub(b.V), ease(5)); // (quicker to turn, as quick as it flies)
     b.F.addScaledVector(b.V, dt);
@@ -912,7 +910,7 @@ export function makeHive(
       for (let n = 0; airborne < want && n < 10; n++) {
         for (let tries = 0; tries < 12; tries++) {
           const b = flyers[Math.floor(rand() * flyers.length)];
-          if (b.air || b.mode || b.hero || b.held || t < b.rest) continue;
+          if (b.air || b.mode || b.hero || b.held || t < b.rest || b.P.distanceTo(camLocal) < FAR_OFF) continue; // (none up from under the lens)
           launch(b, true);
           break;
         }
@@ -983,7 +981,7 @@ export function makeHive(
       }
       if (t > b.until) {
         const r = rand(), long = rand();
-        b.state = r < 0.56 ? 'walk' : r < 0.79 ? 'pause' : r < 0.95 ? 'inspect' : 'fan';
+        b.state = r < 0.58 ? 'walk' : r < 0.82 ? 'pause' : 'inspect'; // (none fans of its own accord: only in the script's bar)
         b.until = t + (b.state === 'walk' ? 3 + 7 * long : b.state === 'pause' ? 1 + 3 * long : 2 + 5 * long);
       }
       const walking = b.state === 'walk';
@@ -995,7 +993,7 @@ export function makeHive(
       b.still += ((b.state === 'pause' ? 1 : 0) - b.still) * ease(4);
       b.down += ((b.state === 'inspect' ? 1 : 0) - b.down) * ease(3);
       const inBar = view.bar !== null && Math.abs(b.P.y / R - view.bar) < 0.12; // (the copper bar: a band of open wings)
-      b.fan += ((b.state === 'fan' || inBar ? 1 : 0) - b.fan) * ease(inBar ? 8 : 5);
+      b.fan += ((inBar ? 1 : 0) - b.fan) * ease(inBar ? 8 : 5);
 
       if (withPose) pose(b);
     }
@@ -1193,22 +1191,6 @@ export function makeHive(
     hold(i) {
       for (const b of bees) b.held = false;
       if (i >= 0) bees[i].held = true;
-    },
-    scare(origin, direction) {
-      localCamera();
-      origin = origin.clone().applyMatrix4(toLocal);
-      direction = direction.clone().transformDirection(toLocal);
-      let best: (typeof bees)[number] | undefined, along = Infinity;
-      for (const b of bees) {
-        if (b.air || b.mode || b.layer > 0 || b.held) continue; // (only the outer ball's bees can fly, and not the one the camera is on)
-        bd.subVectors(b.wp, origin);
-        const t = bd.dot(direction);
-        if (t < 0 || t >= along) continue;
-        if (bd.addScaledVector(direction, -t).length() < 0.7 * b.size) (best = b), (along = t);
-      }
-      if (!best) return false;
-      launch(best, true);
-      return true;
     },
     info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air, mP: bees[i].mP, f: bees[i].f, size: bees[i].size }),
   };
