@@ -2089,6 +2089,315 @@ function beeFrame(i: number) {
 const toWorld = (v: THREE.Vector3) => v.applyMatrix4(hive!.group.matrixWorld);
 const BASE_EXPOSURE = renderer.toneMappingExposure;
 
+// ---- 9. The whole machine, then landing ---------------------------------------------------------------------------------
+// Everything at once, quietly, as the song thins: the comb marching all over the ball with the copper bar sweeping;
+// in the air the gyroscope's rings inside (half of them) and a sunflower shell outside at 26 cm (the other half), the air
+// at half speed. 304 to 312 they come down, sixty-odd a beat, in order from one pole to the other; then everyone on the
+// ground is held, only breathing.
+let landed = false;
+const landOrder: number[] = [];
+function wholeMachine(song: number) {
+  const h = hive!, v = h.view, R = h.radius;
+  cInv.copy(h.group.matrixWorld).invert();
+  ballTurn = 1;
+  lensOpen = 1;
+  v.bar = song < 304 ? 1 - 2 * ((song % 4) / 4) : null;
+  // the ground: the comb, all of it, marching till 312
+  v.groundSpare = false;
+  v.groundWeight = 0.95;
+  const s = song - 288, into = s - Math.floor(s);
+  if (song < 312) march = (Math.floor(song - 72) + smooth(Math.min(1, into / 0.3))) * 0.5;
+  v.groundSpeed = song < 312 && into < 0.3 ? 6.5 : 0;
+  v.groundAt = song < 304 ? (i, place, heading) => {
+    const slot = beeSlot[i];
+    return slot >= 0 && ringPlace(slotCell[slot], slotIndex[slot], place, heading);
+  } : null;
+  // the air: rings inside, a shell outside; then landing
+  const N = Math.max(1, beeLid.reduce((m, k) => Math.max(m, k + 1), 0)), pulse = 1 + 0.08 * Math.exp(-(song - Math.floor(song)) * 6);
+  v.airTime = 0.5;
+  v.airWeight = 1;
+  v.airAt = (i, place) => {
+    const k = beeLid[i];
+    if (k < 0) return false;
+    if (k % 2) {
+      const y = 1 - (2 * (k + 0.5)) / N, r = Math.sqrt(1 - y * y), phi = k * 2.39996 + song * 0.04;
+      place.set(Math.cos(phi) * r, y, Math.sin(phi) * r).multiplyScalar(26 * pulse);
+    } else {
+      const ring = (k >> 1) % 3, m = Math.floor(k / 6), ang = (m / Math.ceil(N / 6)) * Math.PI * 2 + song * [0.4, 0.8, 1.6][ring], rad = [14, 17, 20][ring] * pulse;
+      place.set(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+      if (ring === 1) place.set(0, place.x, place.z);
+      if (ring === 2) place.set(place.x, place.z, 0);
+    }
+    return !!place.applyMatrix4(cInv);
+  };
+  v.noLaunch = true;
+  v.airLock = song < 304;
+  if (song >= 304 && !landed) {
+    // the order they come down in: from one pole to the other
+    landed = true;
+    landOrder.length = 0;
+    const at = new THREE.Vector3();
+    for (let i = 0; i < h.count; i++) if (h.info(i).air === 1 && i !== showA.bee) landOrder.push(i);
+    landOrder.sort((a, b) => h.where(b, at).y - h.where(a, at).y);
+  }
+  if (song >= 304) {
+    const upTo = Math.min(landOrder.length, Math.floor((song - 304 + 1) * 62));
+    for (let n = 0; n < upTo; n++) h.recall(landOrder[n]);
+  }
+  void R;
+}
+
+// ---- 10. CODEVEMBER 2026 ------------------------------------------------------------------------------------------------
+// From station S3 (85 cm out in the middle plane, square on to the print), dead still: fourteen glyphs, one every two
+// beats from 324, each a puff of some seventy bees lifting off the ball under where its letter stands and settling into
+// it in two beats; CODEVEMBER in an arc over the ball, 2026 under it. Each bee up to 15 cm nearer or further along its
+// ray from S3 (anamorphic, quietly). The standing letters swell on each beat; on 352 a bar of open wings runs through them
+// left to right. 352 to 360 everything slows to nothing, still on 360.
+const S3 = new THREE.Vector3();
+function station3(out: THREE.Vector3) {
+  S3.set(0, 0, 1).transformDirection(hive!.group.matrixWorld).setY(0).normalize().multiplyScalar(85);
+  return out.copy(S3);
+}
+const TITLE = 'CODEVEMBER2026';
+const titleBee = new Int32Array(4096).fill(-1), titleTaken = new Uint8Array(4096);
+let titleLetter = -1;
+const tAt = new THREE.Vector3(), tFoot = new THREE.Vector3();
+/** where a letter stands, as S3 sees it (x right, y up, on the plane through the ball's middle) */
+function letterSpot(L: number) {
+  if (L < 10) {
+    const a = ((L - 4.5) / 10) * 2.1;
+    return [Math.sin(a) * 30, Math.cos(a) * 30 - 12];
+  }
+  return [(L - 11.5) * 7.5, -19];
+}
+function title(song: number) {
+  const h = hive!, v = h.view, R = h.radius;
+  cInv.copy(h.group.matrixWorld).invert();
+  station3(S3);
+  ballTurn = song < 328 ? 1 - smooth((song - 320) / 8) : 0;
+  lensOpen = song < 324 ? 1 : 0.12;
+  v.noLaunch = true;
+  v.airLock = song >= 324;
+  v.airWeight = 1;
+  v.groundAt = null;
+  v.groundWeight = 0;
+  v.bar = null;
+  // the clocks slow to nothing over the last bar of eight beats
+  const slow = song < 352 ? 1 : 1 - smooth((song - 352) / 8);
+  choreSlow = slow;
+  v.airTime = slow;
+  // a letter every two beats: its bees, the nearest on the ground under its spot, sent up
+  const upTo = Math.min(TITLE.length - 1, Math.floor((song - 324) / 2));
+  while (titleLetter < upTo) {
+    const L = ++titleLetter;
+    const [x, y] = letterSpot(L);
+    const right = tAt.crossVectors(tFoot.copy(S3).negate().normalize(), WORLD_UP).normalize();
+    tFoot.set(0, y, 0).addScaledVector(right, x).normalize().applyMatrix4(cInv).normalize(); // (the ball under the letter)
+    const near: [number, number][] = [];
+    for (let i = 0; i < h.count; i++) if (onGround(i) && !titleTaken[i] && i !== showA.bee) near.push([h.where(i, tAt).normalize().dot(tFoot), i]);
+    near.sort((a, b) => b[0] - a[0]);
+    for (const [, i] of near.slice(0, 70)) (titleBee[i] = L), (titleTaken[i] = 1), h.lift(i);
+  }
+  const pulse = 1 + 0.06 * Math.exp(-(song - Math.floor(song)) * 6);
+  const barX = song >= 352 && song < 356 ? -45 + ((song - 352) / 4) * 90 : 1e9;
+  v.bar = null;
+  v.airAt = (i, place) => {
+    const L = titleBee[i];
+    if (L < 0) return false;
+    const g = glyph(TITLE[L]), n = g.length / 2, j = (i * 7) % n;
+    const [x0, y0] = letterSpot(L), size = 9 * pulse;
+    const x = x0 + g[j * 2] * size, y = y0 + g[j * 2 + 1] * size;
+    const depth = 85 + (((i * 0.7548776) % 1) * 2 - 1) * 15;
+    onRay(S3, x, y, depth, R, place);
+    if (Math.abs(x - barX) < 3) place.addScaledVector(WORLD_UP, 0.6); // (the bar passing: a lift of the wings)
+    return !!place.applyMatrix4(cInv);
+  };
+  // a lens zoom of 5 per cent across the hold
+  camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 45, FOV[0], FOV[1]) * (1 - 0.05 * smooth(THREE.MathUtils.clamp((song - 328) / 32, 0, 1)));
+  camera.updateProjectionMatrix();
+}
+
+// ---- 8. Two pictures: anamorphic 2 --------------------------------------------------------------------------------------
+// One swarm, two pictures, from two stations a quarter turn apart in the ball's middle plane, 80 cm out: from S2a a
+// giant honeybee, upright, 80 cm tall, the black ball her thorax (head, antennae, a striped abdomen, four wings, six
+// legs); from S2b (square on to the print) "2 8", numerals 60 cm high either side of the ball. Built as the script's
+// fallback: each picture its own anamorphic figure (every bee on the ray from its station through its point, at a depth
+// of its own), the swarm going from one to the other in the quarter turn between (a wave through it). On 268 and 272 the
+// giant's wings open 20 degrees and close. The walkers ring the ball's rim as seen from S2a: her fur. The ball stopped,
+// the lens closed, the whole part.
+const S2a = new THREE.Vector3(), S2b = new THREE.Vector3();
+function stations() {
+  S2b.set(0, 0, 1).transformDirection(hive!.group.matrixWorld).setY(0).normalize().multiplyScalar(80);
+  S2a.copy(S2b).applyAxisAngle(WORLD_UP, -Math.PI / 2);
+}
+const BEE_PICTURE: number[] = [], WING_FROM = { start: 0, end: 0 };
+{
+  const add = (x: number, y: number) => BEE_PICTURE.push(x, y);
+  const ring = (cx: number, cy: number, rx: number, ry: number, n: number, turn = 0) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, x = Math.cos(a) * rx, y = Math.sin(a) * ry;
+      add(cx + x * Math.cos(turn) - y * Math.sin(turn), cy + x * Math.sin(turn) + y * Math.cos(turn));
+    }
+  };
+  const line = (x0: number, y0: number, x1: number, y1: number, n: number) => {
+    for (let i = 0; i < n; i++) add(x0 + ((x1 - x0) * (i + 0.5)) / n, y0 + ((y1 - y0) * (i + 0.5)) / n);
+  };
+  ring(0, 18, 6, 6, 40); // (head)
+  for (const s of [-1, 1]) line(s * 2, 23, s * 9, 34, 12); // (antennae)
+  ring(0, -27, 8, 15, 50); // (abdomen)
+  for (const y of [-20, -26, -32, -38]) line(-7.5 * Math.sqrt(1 - ((y + 27) / 15) ** 2), y, 7.5 * Math.sqrt(1 - ((y + 27) / 15) ** 2), y, 8); // (its stripes)
+  for (const s of [-1, 1]) for (const [y, n] of [[0, 6], [-4, 6], [-8, 6]]) line(s * 8, y, s * 22, y + (y === 0 ? 6 : y === -4 ? -8 : -18), n); // (legs)
+  WING_FROM.start = BEE_PICTURE.length / 2;
+  for (const s of [-1, 1]) ring(s * 16, 8, 13, 6, 30, s * 0.35), ring(s * 13, -2, 10, 4.5, 24, s * 0.2); // (wings)
+  WING_FROM.end = BEE_PICTURE.length / 2;
+}
+let NUMERALS: number[] | null = null;
+function numerals() {
+  if (NUMERALS) return NUMERALS;
+  NUMERALS = [];
+  for (const [ch, cx] of [['2', -24], ['8', 24]] as const) {
+    const g = glyph(ch);
+    for (let i = 0; i < g.length; i += 2) NUMERALS.push(cx + g[i] * 60, g[i + 1] * 60);
+  }
+  return NUMERALS;
+}
+const p2a = new THREE.Vector3(), p2b = new THREE.Vector3(), pr = new THREE.Vector3(), pRight = new THREE.Vector3();
+const rimToward = new THREE.Vector3(), rimU = new THREE.Vector3(), rimV = new THREE.Vector3(); // (the ring round the ball's rim, as S2a sees it)
+/** a point of a picture seen from a station (x right, y up, on the plane through the ball's middle), put on its ray at a depth */
+function onRay(station: THREE.Vector3, x: number, y: number, depth: number, R: number, out: THREE.Vector3) {
+  pRight.crossVectors(pr.copy(station).negate().normalize(), WORLD_UP).normalize();
+  pr.set(0, y, 0).addScaledVector(pRight, x).sub(station).normalize(); // (the ray's way)
+  out.copy(station).addScaledVector(pr, depth);
+  if (out.length() < R + 3) out.copy(station).addScaledVector(pr, Math.max(10, depth - (R + 3) * 2));
+  return out;
+}
+function twoPictures(song: number) {
+  const h = hive!, v = h.view, R = h.radius;
+  cInv.copy(h.group.matrixWorld).invert();
+  stations();
+  ballTurn = song < 262 ? 1 - smooth((song - 256) / 6) : song < 286 ? 0 : 1;
+  lensOpen = song < 260 ? 1 : song < 286 ? 0.12 : 1;
+  v.airTime = 1;
+  v.airLock = true;
+  v.airWeight = Math.min(1, (song - 256) / 3);
+  v.bar = null;
+  const nums = numerals(), nA = BEE_PICTURE.length / 2, nB = nums.length / 2;
+  const flap = song >= 268 && song < 270 ? Math.sin(((song - 268) / 2) * Math.PI) : song >= 272 && song < 274 ? Math.sin(((song - 272) / 2) * Math.PI) : 0;
+  v.airAt = (i, place) => {
+    const k = beeLid[i];
+    if (k < 0) return false;
+    const depth = 25 + ((k * 0.7548776) % 1) * 95;
+    // picture A: the giant bee (its wings opening on 268 and 272)
+    const a = k % nA;
+    let x = BEE_PICTURE[a * 2], y = BEE_PICTURE[a * 2 + 1];
+    if (a >= WING_FROM.start && a < WING_FROM.end && flap > 0) {
+      const root = x < 0 ? -6 : 6, turn = (x < 0 ? 1 : -1) * 0.35 * flap, dx = x - root, dy = y - 4;
+      x = root + dx * Math.cos(turn) - dy * Math.sin(turn);
+      y = 4 + dx * Math.sin(turn) + dy * Math.cos(turn);
+    }
+    onRay(S2a, x * 0.8, y * 0.8, depth, R, p2a); // (a little smaller than drawn, so all of her fits the picture)
+    // picture B: "2 8"
+    const b = k % nB;
+    onRay(S2b, nums[b * 2], nums[b * 2 + 1], depth, R, p2b);
+    // from A to B in the quarter turn, each bee a little after the last
+    const late = ((k * 0.618034) % 1) * 2, w = smooth(THREE.MathUtils.clamp((song - 274 - late) / 4, 0, 1));
+    return !!place.lerpVectors(p2a, p2b, w).applyMatrix4(cInv);
+  };
+  // the ground: a ring round the ball's rim as seen from S2a (her fur)
+  v.groundSpare = false;
+  v.groundWeight = 0.95;
+  const toward = rimToward.copy(S2a).normalize().applyMatrix4(cInv).normalize(), rim = Math.acos(R / S2a.length());
+  const ua = rimU.crossVectors(toward, WORLD_UP).normalize(), va = rimV.crossVectors(toward, ua);
+  v.groundAt = (i, place, heading) => {
+    const k = groundRank[i];
+    if (k < 0) return false;
+    const ang = ((k + 0.5) / Math.max(1, groundCount)) * Math.PI * 2;
+    place.copy(ua).multiplyScalar(Math.cos(ang)).addScaledVector(va, Math.sin(ang)).multiplyScalar(Math.sin(rim)).addScaledVector(toward, Math.cos(rim)).normalize();
+    heading.copy(ua).multiplyScalar(-Math.sin(ang)).addScaledVector(va, Math.cos(ang));
+    return true;
+  };
+}
+
+// ---- 7. Megaburst ------------------------------------------------------------------------------------------------------
+// A figure a bar, in the air and on the ground together, the ball spinning four times as fast and turning back each bar,
+// time gated on the last beat of each (eighth notes: still, going, still, going). In the air: the kaleidoscope, a trefoil
+// knot round the ball, a shell breathing in a standing wave, a Lissajous curve filling a 30 cm box; on the ground the
+// same kaleidoscope, the knot's shadow, the wave's still lines, the comb. On 240 the air stops dead, wings mid-stroke,
+// and the camera flies in through it; 248 to 252 it comes back through the gate.
+const fromC = new THREE.Vector3();
+const mk = new THREE.Vector3();
+/** a place in the cube's kaleidoscope (unit sphere): a motif of ten points, forty-eight copies */
+function kaleidoMain(s: number, out: THREE.Vector3) {
+  const slot = Math.floor(s * 480), g = slot % 48, k = Math.floor(slot / 48);
+  const h1 = (x: number) => (((Math.sin(x) * 43758.5453) % 1) + 1) % 1;
+  const v = [0.15 + h1(k * 12.9 + 7.1), 0.15 + h1(k * 78.2 + 3.7), 0.15 + h1(k * 39.4 + 5.3)].sort((a, b) => b - a);
+  const p = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][g % 6], sg = Math.floor(g / 6);
+  out.set(v[p[0]] * (sg & 1 ? -1 : 1), v[p[1]] * (sg & 2 ? -1 : 1), v[p[2]] * (sg & 4 ? -1 : 1));
+  return out.normalize();
+}
+function knotAt(t: number, out: THREE.Vector3) {
+  const r = 15 + 5 * Math.cos(3 * t);
+  return out.set(r * Math.cos(2 * t), 5 * Math.sin(3 * t), r * Math.sin(2 * t));
+}
+function megaburst(song: number) {
+  const h = hive!, v = h.view, R = h.radius;
+  cInv.copy(h.group.matrixWorld).invert();
+  const bar = Math.floor((song - 224) / 4), within = song - 224 - bar * 4, fig = Math.min(3, bar);
+  const gate = Math.floor(song * 2) % 2 === 1 ? 0 : 1; // (still on the off eighth)
+  ballTurn = song < 240 ? 4 * (bar % 2 ? -1 : 1) : 1;
+  lensOpen = 1;
+  v.airTime = song < 240 ? (within >= 3 ? gate : 1) : song < 248 ? 0 : song < 252 ? gate : 1;
+  v.airLock = true;
+  v.airWeight = 1;
+  v.bar = null;
+  const N = Math.max(1, beeLid.reduce((m, k) => Math.max(m, k + 1), 0)), pulse = 1 + (1.5 / 16) * Math.exp(-(song - Math.floor(song)) * 6);
+  v.airAt = (i, place) => {
+    const k = beeLid[i];
+    if (k < 0) return false;
+    const s = (k + 0.5) / N;
+    if (fig === 0) kaleidoMain((k * 0.618034) % 1, place).multiplyScalar(17);
+    else if (fig === 1) {
+      knotAt(s * Math.PI * 2 + song * 0.15, place);
+      knotAt(s * Math.PI * 2 + song * 0.15 + 0.01, mk);
+      place.add(mk.subVectors(mk, place).normalize().cross(WORLD_UP).normalize().multiplyScalar(((k * 0.7548) % 1) * 2 - 1)); // (a tube 2 cm across)
+    } else if (fig === 2) {
+      const y = 1 - 2 * s, r = Math.sqrt(1 - y * y), phi = k * 2.39996, th = Math.acos(y);
+      const breathe = 4 * Math.sin(4 * phi) * Math.sin(6 * th) * Math.cos(Math.PI * song);
+      place.set(Math.cos(phi) * r, y, Math.sin(phi) * r).multiplyScalar(16 + breathe);
+    } else {
+      const t = s * Math.PI * 2 + song * 0.05;
+      place.set(15 * Math.sin(3 * t + 0.5), 15 * Math.sin(4 * t), 15 * Math.sin(5 * t + 1.1));
+      if (place.length() < R + 3) place.setLength(R + 3);
+    }
+    place.multiplyScalar(pulse);
+    return !!place.applyMatrix4(cInv);
+  };
+  // the ground: the same figure (on the ball, in its frame)
+  v.groundSpare = false;
+  v.groundWeight = 0.9;
+  v.groundAt = (i, place, heading) => {
+    const k = groundRank[i];
+    if (k < 0) return false;
+    const s = (k + 0.5) / Math.max(1, groundCount);
+    if (fig === 0) kaleidoMain((k * 0.618034) % 1, place);
+    else if (fig === 1) knotAt(s * Math.PI * 2, place).normalize();
+    else if (fig === 2) {
+      const line = k % 10, u = s * Math.PI * 2; // (the still lines: four meridians, six parallels)
+      if (line < 4) place.set(Math.cos((line * Math.PI) / 4) * Math.sin(u), Math.cos(u), Math.sin((line * Math.PI) / 4) * Math.sin(u));
+      else {
+        const th = ((line - 3) * Math.PI) / 7;
+        place.set(Math.sin(th) * Math.cos(u), Math.cos(th), Math.sin(th) * Math.sin(u));
+      }
+    } else {
+      const slot = k % Math.max(1, slotCell.length);
+      return slotCell.length ? ringPlace(slotCell[slot], slotIndex[slot], place, heading) : false;
+    }
+    heading.copy(place).cross(WORLD_UP).normalize();
+    if (heading.lengthSq() < 0.5) heading.set(1, 0, 0);
+    return true;
+  };
+}
+
 // ---- 6. Seven cells: anamorphic 1 ----------------------------------------------------------------------------------------
 // A honeycomb flower of seven hexagons that is only one from station S1 (70 cm out in the ball's middle plane, square on to
 // the print): each bee in the air on the ray from S1 through its point of the figure, at a depth of its own from 25 to
@@ -2503,11 +2812,11 @@ function comb(song: number) {
   v.bar = song >= 64 ? 1 - 2 * ((song % 4) / 4) : null;
 }
 function scripted(song: number): boolean {
-  if (!hive || song >= 224) {
+  if (!hive || song >= 360) {
     fade.style.opacity = '0';
     if (hive) {
       const v = hive.view;
-      (v.airShown = 1e9), (v.groundAt = null), (v.groundWeight = 0), (v.groundSpare = false), (v.airAt = null), (v.airWeight = 0), (v.airLock = false), (v.bar = null), (v.airTime = 1);
+      (v.airShown = 1e9), (v.groundAt = null), (v.groundWeight = 0), (v.groundSpare = false), (v.airAt = null), (v.airWeight = 0), (v.airLock = false), (v.bar = null), (v.airTime = 1), (v.noLaunch = false);
       (lensOpen = 1), (ballTurn = 1);
       renderer.toneMappingExposure = BASE_EXPOSURE;
     }
@@ -2521,7 +2830,7 @@ function scripted(song: number): boolean {
     hive.hold(showA.bee);
   }
   // which segment, and how far into it
-  const SEGS = [0, 32, 36, 48, 60, 64, 80, 88, 96, 112, 120, 128, 144, 152, 160, 168, 184, 192, 208, 220, 224];
+  const SEGS = [0, 32, 36, 48, 60, 64, 80, 88, 96, 112, 120, 128, 144, 152, 160, 168, 184, 192, 208, 220, 224, 240, 248, 256, 264, 274, 280, 286, 288, 304, 312, 320, 328, 360];
   let seg = 0;
   while (seg < SEGS.length - 2 && song >= SEGS[seg + 1]) seg++;
   const t0 = SEGS[seg], t1 = SEGS[seg + 1], into = song - t0, of = t1 - t0;
@@ -2541,6 +2850,19 @@ function scripted(song: number): boolean {
       segLocal.dir.set(0, Math.sin(0.35), Math.cos(0.35)).transformDirection(hive.group.matrixWorld);
     }
     if (seg === 8) segLocal.dir.copy(camera.position).normalize(); // (the globe: from where the camera is)
+    if (seg === 20) burstBeat = -1;
+    if (seg === 29 || seg === 31) {
+      // back to bee A (if she is not on the ground now, another near where she was)
+      if (showA.bee < 0 || !onGround(showA.bee)) showA.bee = pickBee();
+      hive.hold(showA.bee);
+      if (seg === 31) hive.view.airLock = false, hive.lift(showA.bee), hive.where(showA.bee, flyerWas).applyMatrix4(hive.group.matrixWorld);
+    }
+    if (seg === 21) {
+      // the bee in the air to fly through to, and the way the camera comes at her
+      showC.bee = pickFlyer();
+      if (showC.bee >= 0) hive.where(showC.bee, sLook).applyMatrix4(hive.group.matrixWorld);
+      fromC.copy(camera.position).sub(sLook).normalize();
+    }
     if (seg === 10) {
       // bee C: one in the air on the camera's side, to lift off to
       showC.bee = pickFlyer();
@@ -2565,9 +2887,13 @@ function scripted(song: number): boolean {
   if (song >= 96 && song < 128) scroller(song);
   if (song >= 128 && song < 160) tunnel(song);
   if (song >= 160 && song < 192) flower(song);
-  if (song >= 192) sevenCells(song);
+  if (song >= 192 && song < 224) sevenCells(song);
+  if (song >= 224 && song < 256) megaburst(song);
+  if (song >= 256 && song < 288) twoPictures(song);
+  if (song >= 288 && song < 320) wholeMachine(song);
+  if (song >= 320) title(song);
   // KICK: on a part's first beat the light dips and comes back within the beat
-  const kickAt = song >= 208 ? 208 : song >= 168 ? 168 : song >= 128 ? 128 : song >= 96 ? 96 : song >= 88 ? 88 : song >= 64 ? 64 : -1;
+  const kickAt = song >= 328 ? 328 : song >= 280 ? 280 : song >= 264 ? 264 : song >= 224 ? 224 : song >= 208 ? 208 : song >= 168 ? 168 : song >= 128 ? 128 : song >= 96 ? 96 : song >= 88 ? 88 : song >= 64 ? 64 : -1;
   renderer.toneMappingExposure = BASE_EXPOSURE * (kickAt >= 0 && song - kickAt < 1 ? 1 - 0.15 * (1 - (song - kickAt)) : 1);
   if (seg === 0) {
     // 0. Cold open: from white; a half turn round bee A, 1.8 cm over her back, looking down at her wing roots
@@ -2692,6 +3018,87 @@ function scripted(song: number): boolean {
       sPos.addScaledVector(sB, 25 * k);
       sLook.addScaledVector(sB, 25 * k);
     }
+  } else if (seg === 20) {
+    // 7. Megaburst: four bars, each two close places on bees (a beat each, 1.5 to 2 cm, quick) and one wide, 40 cm,
+    // held two beats
+    const b = Math.floor(into), q = smooth(Math.min(1, (into - b) / 0.35)), wide = b % 4 >= 2;
+    if (b !== burstBeat) {
+      burstBeat = b;
+      burstFrom.copy(camera.position);
+      burstLookFrom.copy(choreLook);
+      burstBee = wide ? -1 : b % 2 ? pickBee() : pickFlyer();
+    }
+    if (wide) {
+      burstAt.set(0, 0, 0);
+      burstTo.copy(camera.position).normalize().applyAxisAngle(WORLD_UP, 0.6 * (b % 8 < 4 ? 1 : -1)).setY(0.25).normalize().multiplyScalar(40);
+      if (b % 4 === 3) burstTo.copy(burstFrom); // (held)
+    } else if (burstBee >= 0) {
+      hive.where(burstBee, burstAt).applyMatrix4(hive.group.matrixWorld);
+      sN.copy(burstAt).normalize();
+      burstTo.copy(burstAt).addScaledVector(sN, 1.2).addScaledVector(sB.copy(camera.position).sub(burstAt).setLength(1), 1.2);
+    }
+    sPos.lerpVectors(burstFrom, burstTo, q);
+    sLook.lerpVectors(burstLookFrom, burstAt, q);
+    sUp.copy(wide ? WORLD_UP : sN.copy(burstAt).normalize());
+  } else if (seg === 21) {
+    // through the frozen swarm, from 40 cm to 3 cm from one bee in the air, half way round her
+    if (showC.bee >= 0) hive.where(showC.bee, sLook).applyMatrix4(hive.group.matrixWorld);
+    const k = smooth(into / of), dist = 40 + (3 - 40) * k;
+    sPos.copy(fromC).applyAxisAngle(WORLD_UP, Math.PI * k).multiplyScalar(dist).add(sLook);
+    sUp.copy(WORLD_UP);
+  } else if (seg === 22) {
+    // out round the globe to 50 cm
+    const k = smooth(into / of);
+    sPos.copy(segFrom.pos).normalize().applyAxisAngle(WORLD_UP, 0.8 * k).multiplyScalar(segFrom.pos.length() + (50 - segFrom.pos.length()) * k);
+    sLook.set(0, 0, 0);
+    sUp.copy(WORLD_UP);
+  } else if (seg >= 23 && seg <= 26) {
+    // 8. Two pictures: in from 50 cm onto S2a (264, held to 274), a quarter turn round at 80 cm onto S2b (280, held to 286)
+    stations();
+    sLook.set(0, 0, 0);
+    sUp.copy(WORLD_UP);
+    if (seg === 23) {
+      const k = smooth(into / of);
+      sPos.copy(S2a).normalize().applyAxisAngle(WORLD_UP, -0.8 * (1 - k)).multiplyScalar(50 + 30 * k);
+    } else if (seg === 24) sPos.copy(S2a);
+    else if (seg === 25) sPos.copy(S2a).applyAxisAngle(WORLD_UP, (Math.PI / 2) * smooth(into / of));
+    else sPos.copy(S2b);
+  } else if (seg === 27) {
+    // burst 3: a dive between the numerals to 3 cm over the print
+    stations();
+    sLook.copy(S2b).setLength(R);
+    sPos.copy(S2b).setLength(R + 3);
+    sUp.copy(WORLD_UP);
+  } else if (seg === 28) {
+    // 9. The whole machine: the longest move, a rising spiral half a turn, from 3 cm out to 55 cm
+    const k = smooth(into / of), out = 3 + 52 * k;
+    sPos.copy(segFrom.pos).setY(0).normalize().applyAxisAngle(WORLD_UP, Math.PI * k).multiplyScalar(R + out);
+    sPos.y = Math.sin(0.6 * k) * (R + out);
+    sLook.set(0, 0, 0);
+    sUp.copy(WORLD_UP);
+  } else if (seg === 29 || seg === 30) {
+    // down to bee A, then a quarter turn round her 1.8 cm over her shoulders: the circle closed
+    beeFrame(showA.bee);
+    const a = Math.PI + (seg === 30 ? (into / of) * (Math.PI / 2) : 0);
+    sPos.copy(sB).addScaledVector(sF, Math.cos(a) * 2.5).addScaledVector(sL, Math.sin(a) * 2.5).addScaledVector(sN, 1.8);
+    sLook.copy(sB).addScaledVector(sN, 0.25);
+    sUp.copy(sN);
+  } else if (seg === 31) {
+    // 10. CODEVEMBER 2026: bee A takes off, the camera after her 4 beats, then backing off to station S3 by 328
+    hive.where(showA.bee, sLook).applyMatrix4(hive.group.matrixWorld);
+    if (sLook.distanceToSquared(flyerWas) > 1e-6) flyerWay.subVectors(sLook, flyerWas).normalize();
+    flyerWas.copy(sLook);
+    sB.copy(sLook).addScaledVector(flyerWay, -4).addScaledVector(sN.copy(sLook).normalize(), 1.2);
+    station3(sF);
+    const k = smooth(THREE.MathUtils.clamp((into - 3) / 5, 0, 1));
+    sPos.lerpVectors(sB, sF, k);
+    sLook.lerp(sN.set(0, 0, 0), k);
+    sUp.copy(WORLD_UP);
+  } else if (seg === 32) {
+    // dead still at S3 to the end (a lens zoom of 5 per cent is all that moves)
+    station3(sPos);
+    sLook.set(0, 0, 0);
+    sUp.copy(WORLD_UP);
   } else {
     // lift off to bee C in the air, 4 cm behind her
     if (showC.bee >= 0) {

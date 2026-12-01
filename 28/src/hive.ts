@@ -25,7 +25,7 @@ export type Hive = {
   view: {
     camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
     groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
-    airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number;
+    airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
     order: number; groundOrder: number; motif: number;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
   };
@@ -42,6 +42,9 @@ export type Hive = {
   hide(i: number, on: boolean): void;
   /** the one bee the camera is on: it stays on the ground (no flying off, no going into a hole); -1 for none */
   hold(i: number): void;
+  /** the script: send a bee on the ground up (it flies to its place in view.airAt), or one in the air home */
+  lift(i: number): void;
+  recall(i: number): void;
   /** along a ray (a pointer over the picture): the nearest bee on the ball's face, if it is on it, takes off; whether one did */
   scare(origin: THREE.Vector3, direction: THREE.Vector3): boolean;
   info(i: number): { lv: number; layer: number; hero: boolean; air: number; mP: THREE.Vector3; f: THREE.Vector3; size: number }; // (for looking: its level, ball, whether a hero, whether in the air)
@@ -896,7 +899,7 @@ export function makeHive(
     for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
     cells.clear();
     let lists = 0;
-    if (AWAY > 0 && !view.airLock) {
+    if (AWAY > 0 && !view.airLock && !view.noLaunch) {
       // one in the air for every one down
       const want = Math.min(flyers.length, Math.round(AWAY * count));
       for (let n = 0; airborne < want && n < 10; n++) {
@@ -1003,6 +1006,7 @@ export function makeHive(
     groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
     airAt: null as ((i: number, place: THREE.Vector3) => boolean) | null, airWeight: 0, airLock: false, bar: null as number | null,
     airTime: 1, // (how fast the air's clock runs against the ground's)
+    noLaunch: false, // (no one takes off of its own accord: only those the script lifts)
     order: 0, groundOrder: 0, motif: 0, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
   };
   const counts = [0, 0, 0, 0];
@@ -1162,6 +1166,14 @@ export function makeHive(
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
     hide: (i, on) => (bees[i].hero = on),
+    lift(i) {
+      const b = bees[i];
+      if (!b.air && !b.mode && b.layer === 0) launch(b, true);
+    },
+    recall(i) {
+      const b = bees[i];
+      if (b.air === 1) b.away = -1;
+    },
     hold(i) {
       for (const b of bees) b.held = false;
       if (i >= 0) bees[i].held = true;
