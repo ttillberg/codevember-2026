@@ -1,5 +1,5 @@
 // A piece made of Clair de lune (Debussy, published 1905; the score: clair.ts), never the same twice, played
-// on struck things: marimba, bells, glass. Quiet, under everything, from the first key or click on (a browser
+// on glass, mostly bowed, and soft bells. Quiet, under everything, from the first key or click on (a browser
 // plays nothing before one), `P` to stop it and start it again.
 //
 // The making: the score cut into its 36 pairs of bars, and played on in an order of its own, each next pair
@@ -7,15 +7,15 @@
 // its top near theirs), the calmer and the lower more often. Now and then a pair is thinned to its top and
 // bottom, slowed, or its second bar answered an octave down, softer; now and then a breath between two. And
 // the further into the years you are, the darker and the gloomier (years, from main.ts): in 1899 as he wrote
-// it and brisk, on marimbas; later more and more of it in D flat minor (the third, sixth and seventh of the
+// it and brisker; later more and more of it in D flat minor (the third, sixth and seventh of the
 // scale a half step down, so each chord keeps its place and turns to minor; the middle, in C sharp minor
-// already, is left as it is), slower, lower, the bells and the glass taking over and the glass bowed, longer
-// silences, more of the room's ring, and muffled by 1922, as his eyes were.
+// already, is left as it is), slower, lower, longer silences, more of the room's ring, and muffled by 1922,
+// as his eyes were.
 //
 // The instruments: each a handful of sine modes, each dying away in its own time (modal synthesis). Who
-// plays the tune, the middle and the bass changes from pair to pair; a marimba's note bends as it is hit, a
-// bell's modes are now and then a little out of place, the glass beats, and is sometimes bowed instead of
-// struck. Into a room: a reverb made of noise dying away. In the gallery it is faint and far, muffled and
+// plays the tune, the middle and the bass changes from pair to pair; a bell's modes are now and then a little
+// out of place, the glass beats, and is mostly bowed rather than struck. (There was a marimba too, a bar
+// whose note bent as it was hit: the glass and the bells were the sound, so they play throughout.) Into a room: a reverb made of noise dying away. In the gallery it is faint and far, muffled and
 // mostly that ring, as if it came from in the picture; it comes close as you go through (near, from main.ts).
 
 import { clairDeLune } from './clair';
@@ -27,8 +27,9 @@ const SHARP_MIDDLE = [36, 42]; // the bars in C sharp minor (key signature of fo
 
 type Inst = 'marimba' | 'bell' | 'glass';
 type Voice = { at: number; hold: number; key: number; dark: number; loud: number; role: 0 | 1 | 2; inst?: Inst; bowed?: boolean };
-// who plays what, changing from pair to pair: [the tune, the middle, the bass], from the light of 1899 to the dark of 1922
-const ENSEMBLES: Inst[][] = [['marimba', 'marimba', 'marimba'], ['bell', 'marimba', 'marimba'], ['marimba', 'glass', 'marimba'], ['bell', 'glass', 'marimba'], ['glass', 'marimba', 'bell'], ['bell', 'glass', 'bell'], ['glass', 'glass', 'bell']];
+// who plays what, changing from pair to pair: [the tune, the middle, the bass]. Glass, mostly bowed, and soft
+// bells, all the way through (the marimbas went: this was the sound)
+const ENSEMBLES: Inst[][] = [['glass', 'glass', 'bell'], ['bell', 'glass', 'bell'], ['glass', 'bell', 'bell']];
 const smooth = (x: number, a: number, b: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 type Pair = { notes: Voice[]; bass: number; top: number; calm: number; low: number };
 
@@ -101,9 +102,7 @@ function composer(dark: () => number) {
       notes = notes.concat(echo);
     }
     const length = Math.max(2 * BAR, ...notes.map((n) => n.at)) + (pick >= 0.35 && pick < 0.47 ? BAR : 0);
-    // who plays: the brighter ensembles early, the bells and the glass late
-    const e = Math.floor(Math.min(0.999, Math.max(0, d + (rand() - 0.5) * 0.45)) * ENSEMBLES.length);
-    const band = ENSEMBLES[e], bowed = rand() < 0.05 + 0.5 * d;
+    const band = ENSEMBLES[Math.floor(rand() * ENSEMBLES.length)], bowed = rand() < 0.75;
     const tail = notes.filter((n) => n.at >= length - BAR);
     if (tail.length) last = { bass: Math.min(...tail.map((n) => n.key)), top: Math.max(...tail.map((n) => n.key)) };
     return {
@@ -226,7 +225,7 @@ export function createMusic() {
       o.start(t);
       o.stop(t + attack + tau * 6);
     }
-    if (!v.bowed && inst !== 'glass') {
+    if (inst === 'marimba') {
       // the mallet: a tick of noise round the note
       click ??= (() => {
         const b = c.createBuffer(1, Math.round(c.sampleRate * 0.04), c.sampleRate), d = b.getChannelData(0);
