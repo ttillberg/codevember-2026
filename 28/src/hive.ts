@@ -60,7 +60,11 @@ const LOOK = 0.8; // cm: closer than this to another (the gap between their bodi
 // Six small holes in the ball, one on each axis, to crawl into: a hole is HOLE_R cm across from its middle (a bee's width), and
 // a bee within HOLE_PULL of one may be drawn to it (some are). It sinks in, the ball being thick it is gone, and some while
 // later it comes up out of the same hole.
-const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2; // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
+const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2;
+// The ball's skin is seamed in a fine net of hexagons (and twelve pentagons), as a ship's hull is: the dual of an
+// icosahedron cut in HEX to an edge, a cell a third of a centimetre (even: then a cell sits on each axis, and the hole
+// round it is a hexagon set as the cells are). ?hex=N, ?hex=0 for a plain ball.
+const HEX = Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('hex') ?? 30) / 2) * 2); // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
 const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
 const FLY = Number(new URLSearchParams(location.search).get('fly') ?? 3); // how quick a bee in the air is, against how it was first made (?fly=1)
@@ -401,17 +405,82 @@ export function makeHive(
         return chalk;
       })()
     : new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0, emissive: 0xffffff, emissiveMap: decal('HIVE-28'), emissiveIntensity: 0.85 });
+  // the icosahedron the panels are cut from: its twenty faces, each a corner and its two edges from it
+  const faceA: THREE.Vector3[] = [], faceE1: THREE.Vector3[] = [], faceE2: THREE.Vector3[] = [];
+  {
+    const ico = new THREE.IcosahedronGeometry(1, 0), pos = ico.getAttribute('position');
+    for (let f = 0; f < pos.count; f += 3) {
+      const a = new THREE.Vector3().fromBufferAttribute(pos, f), b = new THREE.Vector3().fromBufferAttribute(pos, f + 1), c = new THREE.Vector3().fromBufferAttribute(pos, f + 2);
+      faceA.push(a);
+      faceE1.push(b.sub(a));
+      faceE2.push(c.sub(a));
+    }
+  }
   shell.onBeforeCompile = (shader) => {
-    shader.uniforms.uCos = { value: holeCos };
+    Object.assign(shader.uniforms, {
+      uHoleR: { value: HOLE_R / R }, uHex: { value: HEX }, uSeam: { value: 0.05 },
+      uFaceA: { value: faceA }, uFaceE1: { value: faceE1 }, uFaceE2: { value: faceE2 },
+    });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vDir;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCos;\nvarying vec3 vDir;')
+      .replace('#include <common>', `#include <common>
+        uniform float uHoleR, uHex, uSeam;
+        uniform vec3 uFaceA[20], uFaceE1[20], uFaceE2[20];
+        varying vec3 vDir;
+        // how far inside a hexagon (flat sides facing t1 and 60 degrees either side of it) of inradius 1 a point is: 1 at its middle, 0 on its edge
+        float hexIn(vec2 d) { return 1.0 - max(abs(d.x), max(abs(0.5 * d.x + 0.8660254 * d.y), abs(0.5 * d.x - 0.8660254 * d.y))); }
+        // The panel a point of the ball is on: the icosahedron's face it is over, the point brought onto that face's plane
+        // (gnomonic: great circles stay straight, so a seam meets itself across a face's edge), and there the nearest
+        // point of the face's triangular lattice, HEX to an edge. A panel is the hexagon round a lattice point. Returns
+        // how far inside its panel the point is (0 on a seam, 1 at its middle, in half lattice steps) and, in id, the
+        // panel's middle on the ball.
+        float panel(vec3 p, out vec3 id) {
+          int f = 0; float best = -2.0;
+          for (int i = 0; i < 20; i++) {
+            float d = dot(p, normalize(uFaceA[i] + (uFaceE1[i] + uFaceE2[i]) / 3.0));
+            if (d > best) { best = d; f = i; }
+          }
+          vec3 A = uFaceA[f], e1 = uFaceE1[f], e2 = uFaceE2[f], n = normalize(cross(e1, e2));
+          vec3 q = p * (dot(A, n) / dot(p, n)) - A;
+          vec3 c1 = cross(e2, n), c2 = cross(e1, n);
+          float U = dot(q, c1) / dot(c1, e1) * uHex, V = dot(q, c2) / dot(c2, e2) * uHex;
+          // the nearest lattice point (cube rounding of the axial coordinates)
+          vec3 cube = vec3(U, V, -U - V), rc = floor(cube + 0.5), df = abs(rc - cube);
+          if (df.x > df.y && df.x > df.z) rc.x = -rc.y - rc.z; else if (df.y > df.z) rc.y = -rc.x - rc.z;
+          vec2 d = vec2(U - rc.x + 0.5 * (V - rc.y), (V - rc.y) * 0.8660254);
+          id = normalize(A + (rc.x * e1 + rc.y * e2) / uHex);
+          // neighbours lie along e1, e2 and e2 - e1: the panel's sides face them, half a step out
+          float out_ = max(abs(d.x), max(abs(0.5 * d.x + 0.8660254 * d.y), abs(-0.5 * d.x + 0.8660254 * d.y)));
+          return 1.0 - 2.0 * out_;
+        }
+        float panelHash(vec3 id) { return fract(sin(dot(floor(id * 400.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        // a line of half width w at distance d, as much of it as a pixel (aa) can show: thinner than a pixel, it fades
+        // rather than flickers
+        float ink(float d, float w, float aa) { return (1.0 - smoothstep(w - aa, w + aa, d)) * clamp(1.5 * w / aa, 0.0, 1.0); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         {
           vec3 dir = normalize(vDir);
-          if (abs(dir.x) > uCos || abs(dir.y) > uCos || abs(dir.z) > uCos) discard; // (a hole on each axis, both ways)
+          // a hole on each axis, both ways: a hexagon set the way the panel round it is
+          vec3 a = abs(dir);
+          if (uHex > 0.0) {
+            vec2 t = a.z > 0.9 ? dir.yx : a.x > 0.9 ? dir.zy : a.y > 0.9 ? dir.xz : vec2(9.0);
+            if (hexIn(t / uHoleR) > 0.0) discard;
+          } else if (max(a.x, max(a.y, a.z)) > cos(uHoleR)) discard;
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (uHex > 0.0) {
+          vec3 id;
+          float inside = panel(normalize(vDir), id);
+          // the seam, a hairline (fading where it is under a pixel); each cell a breath of a shade of its own
+          float seam = ink(inside, uSeam, fwidth(inside));
+          diffuseColor.rgb *= 0.985 + 0.03 * panelHash(id);
+          #ifdef CHALK
+          diffuseColor.rgb *= 1.0 - 0.5 * seam;
+          #else
+          diffuseColor.rgb += 0.08 * seam;
+          #endif
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         #ifdef CHALK
@@ -434,10 +503,15 @@ export function makeHive(
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.03 + 0.97 * pow(vLip, 3.0);');
   };
   const floorOfHole = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  const tunnelGeometry = new THREE.CylinderGeometry(HOLE_R, HOLE_R * 0.96, DEPTH, 24, 1, true);
-  const bottomGeometry = new THREE.CircleGeometry(HOLE_R * 0.96, 24).rotateX(-Math.PI / 2);
+  // with panels the tunnels are hexagonal shafts (the hole's hexagon is its inradius HOLE_R: a corner is further out)
+  const sides = HEX ? 6 : 24, corner = HEX ? HOLE_R / Math.cos(Math.PI / 6) : HOLE_R;
+  const tunnelGeometry = new THREE.CylinderGeometry(corner, corner * 0.96, DEPTH, sides, 1, true).toNonIndexed();
+  tunnelGeometry.computeVertexNormals(); // (flat walls)
+  const bottomGeometry = new THREE.CircleGeometry(corner * 0.96, sides).rotateX(-Math.PI / 2).rotateY(Math.PI / 2);
   for (const h of HOLES) {
-    const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), h);
+    // its corners where the hole's are: on the axis after the one it is on (z: x, x: y, y: z), at its local +z
+    const along = new THREE.Vector3(Math.abs(h.z) > 0.5 ? 1 : 0, Math.abs(h.x) > 0.5 ? 1 : 0, Math.abs(h.y) > 0.5 ? 1 : 0);
+    const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(h, along), h, along));
     const tunnel = new THREE.Mesh(tunnelGeometry, wall);
     tunnel.quaternion.copy(turn);
     tunnel.position.copy(h).multiplyScalar(R - 0.05 - DEPTH / 2);
