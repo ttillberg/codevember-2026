@@ -10,6 +10,7 @@ import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
 import { createSky } from './sky';
+import { createJuxtapose } from './juxtapose';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -92,6 +93,18 @@ let smudge = Number(query.get('smudge') ?? 2); // wet into wet, 0…2
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
 const wade = query.has('wade'); // stepping into the canvas holds you back until it has opened
 
+// J: the canvas and the garden from his eye, side by side (juxtapose.ts). You are put where he stood while
+// it is on, and back where you were after.
+const jux = studio ? null : createJuxtapose(VANTAGE.aspect);
+let beforeJux = { ...start };
+function juxtapose() {
+  if (!jux) return;
+  if (!jux.on) { beforeJux = { ...pose }; toVantage(); } else Object.assign(pose, beforeJux);
+  carried.on = false;
+  wheel = 0;
+  jux.toggle();
+}
+
 function toVantage() {
   pose.x = vantage.x;
   pose.z = vantage.z;
@@ -138,6 +151,17 @@ function keepIn(from: { x: number; z: number }) {
 
 function placeCamera() {
   const aspect = canvas.clientWidth / canvas.clientHeight;
+  if (jux?.on) {
+    // his eye, as he framed it: the whole canvas in the window, as the photograph is laid beside it
+    const half = Math.tan(THREE.MathUtils.degToRad(VANTAGE.fov / 2));
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(aspect >= VANTAGE.aspect ? half : (half * VANTAGE.aspect) / aspect));
+    camera.aspect = aspect;
+    camera.position.copy(vantage);
+    camera.rotation.set(THREE.MathUtils.degToRad(VANTAGE.pitch), 0, 0);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return;
+  }
   if (studio) {
     // as painted: the whole canvas fits the window, whatever its shape
     const half = Math.tan(THREE.MathUtils.degToRad(VANTAGE.fov / 2));
@@ -345,10 +369,11 @@ function years() {
   const line = lineOf(pose.x, pose.z);
   const onLine = line === null ? here : THREE.MathUtils.clamp(year + line, 0, 1);
   timeline?.update(onLine, inRoom);
+  // (in the room, none: the canvas is on the wall in front of you)
   // top right the canvas of the station you are nearest on the line, once you are on the way (over the bridge
   // it turns to the willow halfway); round the pond the canvas of the place
   const station = ['bank', 'water', 'willow', 'allee', 'house'][Math.round(lineAt(onLine))];
-  preview?.update(inRoom ? 'gallery' : line === null ? placeOf(pose.x, pose.z).at : station);
+  preview?.update(inRoom ? 'none' : line === null ? placeOf(pose.x, pose.z).at : station);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
@@ -455,7 +480,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   strokes.cull(camera.position);
   renderer.setRenderTarget(target);
   renderer.setScissorTest(false);
-  if (studio) {
+  if (studio || jux?.on) {
     renderer.setClearColor(ground(target));
     renderer.clear();
     renderer.render(gardenScene, camera);
@@ -583,8 +608,9 @@ function carry(dt: number) {
 }
 function tick(dt: number) {
   time += dt;
-  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger;
-  const lr = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  const still = jux?.on ? 0 : 1; // (side by side with the canvas you stand where he stood)
+  const f = still * ((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger);
+  const lr = still * ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0));
   // left and right turn your head, slower late, eased in and out
   const turnTo = -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
   turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
@@ -627,6 +653,7 @@ window.addEventListener('resize', resize);
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyV') toVantage();
+  if (e.code === 'KeyJ') juxtapose();
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
   if (e.code === 'Period') smudge = Math.min(2, smudge + 0.1); // (up to the default and the ?debug panel's top, 2)

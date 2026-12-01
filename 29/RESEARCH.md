@@ -212,6 +212,7 @@ Built (`main.ts`, `room.ts`).
 
 ## 7. Open
 
+- Parity with the 1899 canvas, now that the two can be laid side by side on one frame (`J`, `juxtapose.ts`). First look: the water is greyer, without the dark of the trees reflected in bands across it; the grass of the right bank is a bigger, browner mass; the yellow flowers stand over the deck, his are under it.
 - Which other canvases hang in the room (the late Japanese Bridges would show where the walk ends).
 - The willow and the house against their canvases for form, as the allée has been: a willow that can be seen whole, the house from the rose garden.
 - The trellis on the bridge (1903–04): it should be there when you look back from later years.

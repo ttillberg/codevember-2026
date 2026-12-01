@@ -1,5 +1,5 @@
-// Top right: the canvas the place you stand in is painted from, small, with its title. In the gallery it is
-// the one on the wall; where he painted nothing in those years there is none. For the water, one of the
+// Top right: the canvas the place you stand in is painted from, small, with its title. In the gallery there
+// is none (the canvas is on the wall in front of you); where he painted nothing in those years there is none. For the water, one of the
 // forty-eight Water Lilies of 1903–08 he showed in 1909: the Art Institute of Chicago's, of 1906.
 
 import footbridge from './thumbs/japanese-footbridge-1899-nga.jpg';
@@ -10,7 +10,6 @@ import lilies from './thumbs/water-lilies-1906-aic.jpg';
 
 type Canvas = { src: string | null; title: string; when: string; where: string };
 const CANVASES: Record<string, Canvas> = {
-  gallery: { src: footbridge, title: 'The Japanese Footbridge', when: '1899', where: 'On the wall · National Gallery of Art' },
   bank: { src: footbridge, title: 'The Japanese Footbridge', when: '1899', where: 'National Gallery of Art, Washington' },
   water: { src: lilies, title: 'Water Lilies', when: '1906', where: 'One of the forty-eight shown in 1909 · Art Institute of Chicago' },
   willow: { src: willow, title: 'Weeping Willow', when: '1918–19', where: 'One of several' },
@@ -25,7 +24,7 @@ export function createPreview() {
   const img = box.querySelector('img')!;
   const [title, when, where] = [box.querySelector('i')!, box.querySelector('b')!, box.querySelector('span')!];
   let shown = '';
-  /** `at`: the station of the place you stand in (garden.ts, placeOf), or 'gallery'. */
+  /** `at`: the station of the place you stand in (garden.ts, placeOf), or 'none' in the gallery. */
   function update(at: string) {
     if (at === shown) return;
     shown = at;

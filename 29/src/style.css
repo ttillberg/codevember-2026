@@ -30,7 +30,7 @@ canvas:active { cursor: grabbing; }
   .plate b { font-size: 36px; }
   .plate .head > i { font-size: 10px; }
 }
-/* the help: the keys bottom left on a desktop, one above the other; a finger's way bottom centre on a phone */
+/* the help: the keys bottom left on a desktop, walking over running and looking; a finger's way bottom centre on a phone */
 .keymap, .dock {
   position: fixed; z-index: 2; color: #f4f4f2; user-select: none; -webkit-user-select: none; pointer-events: none;
   font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
@@ -40,7 +40,9 @@ canvas:active { cursor: grabbing; }
   left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
   display: flex; flex-direction: column; align-items: flex-start; gap: 9px; opacity: 0.6; transition: opacity 0.4s;
 }
-.keymap span { display: inline-flex; align-items: flex-end; gap: 6px; white-space: nowrap; }
+/* (the label as tall as a key and level with its middle: with W A S D, the row of A S D) */
+.keymap span { display: inline-flex; align-items: flex-end; gap: 6px; white-space: nowrap; line-height: 15px; }
+.keymap .row { display: flex; gap: 14px; }
 .keymap kbd {
   display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
   border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(11, 11, 13, 0.18);
@@ -128,3 +130,15 @@ body.notimeline .tube { opacity: 0; }
 
 /* ?clean: the scene alone */
 .clean .plate, .clean .keymap, .clean .dock, .clean .tube, .clean .preview { display: none !important; }
+
+/* J: the museum's photograph left of the line, the garden painted from his eye right of it (juxtapose.ts) */
+.juxtapose { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+body.juxtaposed .juxtapose { display: block; }
+.juxtapose img { position: absolute; display: block; }
+.juxtapose b { position: absolute; box-shadow: 0 0 0 100vmax rgba(11, 11, 13, 0.72); }
+.juxtapose i { position: absolute; width: 1px; margin-left: -0.5px; background: rgba(244, 244, 242, 0.85); box-shadow: 0 0 0 1px rgba(11, 11, 13, 0.25); }
+.juxtapose span { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); color: #f4f4f2; text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+.juxtapose .l { left: max(24px, env(safe-area-inset-left)); }
+.juxtapose .r { right: max(24px, env(safe-area-inset-right)); }
+body.juxtaposed .plate, body.juxtaposed .keymap, body.juxtaposed .dock, body.juxtaposed .tube, body.juxtaposed .preview { display: none; }
