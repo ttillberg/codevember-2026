@@ -1776,6 +1776,7 @@ function frame(t: number) {
     hive.view.force = held;
     // who is a hero is settled before the crowd is filled: a bee let go after it was filled would be in neither for a frame
     if (heroTick++ % 6 === 0) chooseHeroes();
+    snapTick();
     if (paused) hive.refresh();
     else hive.step(dt * slowNow); // (slowed, or held, in the dance's bullet time)
     lighting(dt);
@@ -1841,7 +1842,10 @@ const hash = (n: number, k: number) => (((Math.sin(n * k + 4.1) * 43758.5453) % 
 const shotOf = (beat: number) => SHOTS[Math.floor(hash(beat, 12.9898) * SHOTS.length)];
 const moveOf = (round: number) => MOVES[Math.floor(hash(round, 39.346) * MOVES.length)];
 let choreLeft = 0;
-canvas.addEventListener('pointerdown', () => (choreLeft = performance.now() + 8000));
+// (a drag, not a click: a click on the ball is for the bees, and leaves the camera be)
+canvas.addEventListener('pointermove', (e) => {
+  if (e.buttons && Math.hypot(e.clientX - clickFrom.x, e.clientY - clickFrom.y) > 6) choreLeft = performance.now() + 8000;
+});
 canvas.addEventListener('wheel', () => (choreLeft = performance.now() + 8000), { passive: true });
 let choreHeard = false, ended = false;
 let choreFirst: number | undefined; // (the round the dance began on: the intro counts from it)
@@ -2020,7 +2024,7 @@ function choreograph() {
 // from a bee's length over their backs to where the whole ball is in the picture, and stays there. A hand on it takes
 // over; let go, it eases back into the drift from where it was left.
 const DRIFT = { from: 2.2, to: 22, out: Number(query.get('out')) || 150, glide: 12, roll: 0.05 }; // (cm over the backs, at first and at last; s to get out there (?out=), s a glide; radians a second)
-let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1;
+let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1, idleBias = 0; // (idleBias: cm nearer or further than the rise, where a hand left it)
 const idleA = new THREE.Vector3(), idleB = new THREE.Vector3(0, 0, 1), idleDir = new THREE.Vector3(), idleUp = new THREE.Vector3(0, 1, 0);
 const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
 function drift() {
@@ -2032,7 +2036,9 @@ function drift() {
     idleA.copy(camera.position).normalize();
     idleB.copy(idleA);
     idleGlide = 0;
-    idleUp.copy(camera.up);
+    if (!idleLast) idleUp.copy(camera.up); // (after a hand on it, the roll it had)
+    // (and as far out as the hand left it: the drift never pulls it in or out to where the rise had got to)
+    else idleBias = camera.position.length() - hive!.radius - THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out)));
     idleCaught.pos.copy(camera.position);
     idleCaught.look.copy(controls.target);
     idleCaught.up.copy(camera.up);
@@ -2057,7 +2063,7 @@ function drift() {
   else idleDir.copy(idleA).multiplyScalar(Math.sin((1 - k) * arc) / Math.sin(arc)).addScaledVector(idleB, Math.sin(k * arc) / Math.sin(arc));
   idleDir.normalize();
   // the rise, and the roll (up carried along with the camera, and turned about its view)
-  const h = THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out)));
+  const h = Math.max(0.9, THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out))) + idleBias);
   idleUp.addScaledVector(idleDir, -idleUp.dot(idleDir));
   if (idleUp.lengthSq() < 1e-6) idleUp.set(1, 0, 0).addScaledVector(idleDir, -idleDir.x);
   idleUp.normalize().applyAxisAngle(idleDir, DRIFT.roll * dt);
@@ -2076,6 +2082,150 @@ function drift() {
   choreFocus = camera.position.length() - R - 0.5; // (sharp on the backs of the bees under it)
   choreOn = true;
 }
+
+// ---- a click on the ball: a moment of order ------------------------------------------------------------------------------
+// The swarm goes on buzzing and, as if by chance, exactly SNAP_AT seconds after the click it is a figure, for SNAP_HOLD,
+// and goes on. Each bee walks or flies to its place as it would anywhere (the script's hands: groundAt, airAt), setting
+// off only when it must to be there on time; what is left of the way in the last SNAP_TRUE is made up in how it is
+// drawn (snapWeight), so that for the hold the figure is exact; then they are let go from where they are, and the
+// drawing eases back onto them.
+// ?snap=N: N times slower, for a look. Seen from close up it is easy to miss. The ones on the ball stand on the walls
+// of a comb, alveoli, a bee to a wall, along it; the ones in the air on the edges of a prism round the ball (six-sided,
+// three, four: a click each, in turn). Each takes the free place nearest to it, so the order comes out of the swarm.
+const SNAP_SLOW = Number(query.get('snap')) || 1, SNAP_AT = 1.8 * SNAP_SLOW, SNAP_HOLD = 0.2 * SNAP_SLOW, SNAP_OUT = 0.5 * SNAP_SLOW, SNAP_TRUE = 0.35 * SNAP_SLOW;
+// (each sets off when it must to be there on time, by how far it has to go: a walker at a centimetre a second, a flyer at
+// ten; until then it goes about as before, so the order does not show before it is due)
+const WALK = 1, FLIGHT = 10;
+const snapStart = new Float32Array(4096);
+let snapFrom = -1e9, snapKind = 0;
+const snapCell = new Int32Array(4096).fill(-1), snapEdge = new Int32Array(4096).fill(-1);
+const combWalls: { p: THREE.Vector3; h: THREE.Vector3 }[] = [], prismPlaces: { p: THREE.Vector3; h: THREE.Vector3 }[] = [];
+/** the walls of a comb of cells the size of a bee and a half round the ball (the dual of an icosahedron cut in 4) */
+function buildWalls() {
+  const ico = new THREE.IcosahedronGeometry(1, 0), pos = ico.getAttribute('position'), n = 4, centres: THREE.Vector3[] = [], seen = new Set<string>();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let f = 0; f < pos.count; f += 3) {
+    a.fromBufferAttribute(pos, f);
+    b.fromBufferAttribute(pos, f + 1).sub(a);
+    c.fromBufferAttribute(pos, f + 2).sub(a);
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; i + j <= n; j++) {
+        const p = a.clone().addScaledVector(b, i / n).addScaledVector(c, j / n).normalize(), key = p.toArray().map((x) => x.toFixed(4)).join();
+        if (!seen.has(key)) seen.add(key), centres.push(p);
+      }
+  }
+  let step = Infinity;
+  for (let i = 1; i < centres.length; i++) step = Math.min(step, centres[0].distanceTo(centres[i]));
+  for (let i = 0; i < centres.length; i++)
+    for (let j = i + 1; j < centres.length; j++) {
+      if (centres[i].distanceTo(centres[j]) > step * 1.25) continue;
+      const p = centres[i].clone().add(centres[j]).normalize();
+      combWalls.push({ p, h: new THREE.Vector3().crossVectors(p, centres[j].clone().sub(centres[i])).normalize() });
+    }
+}
+/** the edges of a prism round the ball, in the world, a place on them for each of `count` bees (in the ball's frame) */
+function buildPrism(kind: number, count: number) {
+  const sides = [6, 3, 4][kind % 3], r = [19, 23, 20][kind % 3], high = [13, 15, 14][kind % 3], spin = Math.random() * Math.PI * 2;
+  const corner = (k: number, y: number) => new THREE.Vector3(Math.cos(spin + (k / sides) * Math.PI * 2) * r, y, Math.sin(spin + (k / sides) * Math.PI * 2) * r);
+  const edges: [THREE.Vector3, THREE.Vector3][] = [];
+  for (let k = 0; k < sides; k++) edges.push([corner(k, high), corner(k + 1, high)], [corner(k, -high), corner(k + 1, -high)], [corner(k, -high), corner(k, high)]);
+  const total = edges.reduce((t, [p, q]) => t + p.distanceTo(q), 0);
+  cInv.copy(hive!.group.matrixWorld).invert();
+  prismPlaces.length = 0;
+  let e = 0, from = 0;
+  for (let k = 0; k < count; k++) {
+    const at = ((k + 0.5) / count) * total;
+    while (from + edges[e][0].distanceTo(edges[e][1]) < at && e < edges.length - 1) from += edges[e][0].distanceTo(edges[e][1]), e++;
+    const [p, q] = edges[e], len = p.distanceTo(q);
+    prismPlaces.push({ p: p.clone().lerp(q, (at - from) / len).applyMatrix4(cInv), h: q.clone().sub(p).normalize().transformDirection(cInv) });
+  }
+}
+/** each bee to the free place nearest to it */
+function nearestFree(bees: number[], places: { p: THREE.Vector3 }[], out: Int32Array, unit: boolean) {
+  const taken = new Uint8Array(places.length), at = new THREE.Vector3();
+  out.fill(-1);
+  for (const i of bees.sort(() => Math.random() - 0.5)) {
+    hive!.where(i, at);
+    if (unit) at.normalize();
+    let best = -1, bestD = Infinity;
+    for (let k = 0; k < places.length; k++) {
+      if (taken[k]) continue;
+      const d = at.distanceToSquared(places[k].p);
+      if (d < bestD) (bestD = d), (best = k);
+    }
+    if (best < 0) continue;
+    taken[best] = 1;
+    out[i] = best;
+    const cm = Math.sqrt(bestD) * (unit ? hive!.radius : 1);
+    snapStart[i] = Math.max(0, SNAP_AT - cm / (unit ? WALK : FLIGHT) - 0.3);
+  }
+}
+function flashOrder() {
+  const h = hive!;
+  if (!combWalls.length) buildWalls();
+  const ground: number[] = [], air: number[] = [];
+  for (let i = 0; i < h.count; i++) {
+    const o = h.info(i);
+    if (o.layer > 0) continue;
+    if (o.air === 1) air.push(i); // (out on its round: one coming home goes home)
+    else if (onGround(i)) ground.push(i);
+  }
+  buildPrism(snapKind++, air.length);
+  nearestFree(ground, combWalls, snapCell, true);
+  nearestFree(air, prismPlaces, snapEdge, false);
+  snapFrom = performance.now() / 1000;
+}
+// They do not stop there but go through it: each place moves, along its wall or edge (one way or the other, by the
+// bee), at a walk or a flight, and is where the figure has it at SNAP_AT; so the figure, for its blink, is made by
+// bees passing through it.
+const snapWay = (i: number) => (i % 2 ? 1 : -1); // (a way along it, by the bee)
+const snapLate = () => performance.now() / 1000 - snapFrom - SNAP_AT; // (s from the moment)
+const snapOnGround = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => {
+  const k = snapCell[i];
+  if (k < 0) return false;
+  heading.copy(combWalls[k].h).multiplyScalar(snapWay(i));
+  place.copy(combWalls[k].p).addScaledVector(heading, (WALK * snapLate()) / hive!.radius).normalize();
+  return true;
+};
+const snapDue = (i: number) => performance.now() / 1000 - snapFrom >= snapStart[i];
+const snapWalkTo = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => snapDue(i) && snapOnGround(i, place, heading);
+const snapInAir = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => {
+  const k = snapEdge[i];
+  if (k < 0) return false;
+  heading.copy(prismPlaces[k].h).multiplyScalar(snapWay(i));
+  place.copy(prismPlaces[k].p).addScaledVector(heading, FLIGHT * snapLate());
+  return true;
+};
+const snapHeading = new THREE.Vector3();
+const snapFlyTo = (i: number, place: THREE.Vector3) => snapDue(i) && snapInAir(i, place, snapHeading);
+let snapSteering = false;
+/** the moment of order, each frame: steering them there, then letting go; how much of the rest of the way is drawn */
+function snapTick() {
+  const v = hive!.view, since = performance.now() / 1000 - snapFrom;
+  const on = since < SNAP_AT + SNAP_HOLD + SNAP_OUT, steer = !demo && since < SNAP_AT + SNAP_HOLD;
+  v.snapGround = on ? snapOnGround : null;
+  v.snapAir = on ? snapInAir : null;
+  v.snapWeight = !on ? 0 : since < SNAP_AT ? smooth(THREE.MathUtils.clamp((since - SNAP_AT + SNAP_TRUE) / SNAP_TRUE, 0, 1)) : since < SNAP_AT + SNAP_HOLD ? 1 : 1 - smooth((since - SNAP_AT - SNAP_HOLD) / SNAP_OUT);
+  if (demo || steer === snapSteering) return;
+  // (the hands on, or off, once)
+  snapSteering = steer;
+  v.groundAt = steer ? snapWalkTo : null;
+  v.groundWeight = steer ? 0.95 : 0; // (under 1: walked to, never pinned)
+  v.airAt = steer ? snapFlyTo : null;
+  v.airWeight = steer ? 1 : 0;
+  v.airLock = steer; // (no one lands or leaves while it is made)
+}
+// a click (not a drag) that falls on the ball
+const clickFrom = { x: 0, y: 0, t: 0 }, clickRay = new THREE.Raycaster(), clickAt = new THREE.Vector2(), clickHit = new THREE.Vector3();
+canvas.addEventListener('pointerdown', (e) => Object.assign(clickFrom, { x: e.clientX, y: e.clientY, t: performance.now() }));
+canvas.addEventListener('pointerup', (e) => {
+  if (!hive || demo || Math.hypot(e.clientX - clickFrom.x, e.clientY - clickFrom.y) > 6 || performance.now() - clickFrom.t > 400) return;
+  const r = canvas.getBoundingClientRect();
+  clickAt.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  clickRay.setFromCamera(clickAt, camera);
+  if (!clickRay.ray.intersectSphere(new THREE.Sphere(hive.group.position, hive.radius), clickHit)) return;
+  flashOrder(); // (the camera is left as it is)
+});
 
 function choreLookAt() {
   if (!choreOn) return;

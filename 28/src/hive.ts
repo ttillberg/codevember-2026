@@ -26,6 +26,7 @@ export type Hive = {
     camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
     groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
     airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
+    snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
     order: number; groundOrder: number; motif: number;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
   };
@@ -64,7 +65,8 @@ const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2;
 // The ball's skin is seamed in a fine net of hexagons (and twelve pentagons), as a ship's hull is: the dual of an
 // icosahedron cut in HEX to an edge, a cell a third of a centimetre (even: then a cell sits on each axis, and the hole
 // round it is a hexagon set as the cells are). ?hex=N, ?hex=0 for a plain ball.
-const HEX = Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('hex') ?? 30) / 2) * 2); // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
+const HEX = Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('hex') ?? 30) / 2) * 2);
+const HEX_BIG = Math.max(1, Number(new URLSearchParams(location.search).get('hexbig') ?? 5)); // (the bigger seams cut out of it: a big cell about six small ones across, ?hexbig=) // (SINK: how far down into the ball, cm, a bee goes before it is hidden by it)
 const HOLES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const HALF_LENGTH = 0.92, HALF_WIDTH = 0.34;
 const FLY = Number(new URLSearchParams(location.search).get('fly') ?? 3); // how quick a bee in the air is, against how it was first made (?fly=1)
@@ -418,7 +420,7 @@ export function makeHive(
   }
   shell.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
-      uHoleR: { value: HOLE_R / R }, uHex: { value: HEX }, uSeam: { value: 0.05 },
+      uHoleR: { value: HOLE_R / R }, uHex: { value: HEX }, uHexBig: { value: HEX_BIG }, uSeam: { value: 0.05 },
       uFaceA: { value: faceA }, uFaceE1: { value: faceE1 }, uFaceE2: { value: faceE2 },
     });
     shader.vertexShader = shader.vertexShader
@@ -426,7 +428,7 @@ export function makeHive(
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uHoleR, uHex, uSeam;
+        uniform float uHoleR, uHex, uHexBig, uSeam;
         uniform vec3 uFaceA[20], uFaceE1[20], uFaceE2[20];
         varying vec3 vDir;
         // how far inside a hexagon (flat sides facing t1 and 60 degrees either side of it) of inradius 1 a point is: 1 at its middle, 0 on its edge
@@ -436,7 +438,7 @@ export function makeHive(
         // point of the face's triangular lattice, HEX to an edge. A panel is the hexagon round a lattice point. Returns
         // how far inside its panel the point is (0 on a seam, 1 at its middle, in half lattice steps) and, in id, the
         // panel's middle on the ball.
-        float panel(vec3 p, out vec3 id) {
+        float panel(vec3 p, float freq, out vec3 id, out vec3 across) {
           int f = 0; float best = -2.0;
           for (int i = 0; i < 20; i++) {
             float d = dot(p, normalize(uFaceA[i] + (uFaceE1[i] + uFaceE2[i]) / 3.0));
@@ -445,15 +447,18 @@ export function makeHive(
           vec3 A = uFaceA[f], e1 = uFaceE1[f], e2 = uFaceE2[f], n = normalize(cross(e1, e2));
           vec3 q = p * (dot(A, n) / dot(p, n)) - A;
           vec3 c1 = cross(e2, n), c2 = cross(e1, n);
-          float U = dot(q, c1) / dot(c1, e1) * uHex, V = dot(q, c2) / dot(c2, e2) * uHex;
+          float U = dot(q, c1) / dot(c1, e1) * freq, V = dot(q, c2) / dot(c2, e2) * freq;
           // the nearest lattice point (cube rounding of the axial coordinates)
           vec3 cube = vec3(U, V, -U - V), rc = floor(cube + 0.5), df = abs(rc - cube);
           if (df.x > df.y && df.x > df.z) rc.x = -rc.y - rc.z; else if (df.y > df.z) rc.y = -rc.x - rc.z;
           vec2 d = vec2(U - rc.x + 0.5 * (V - rc.y), (V - rc.y) * 0.8660254);
-          id = normalize(A + (rc.x * e1 + rc.y * e2) / uHex);
-          // neighbours lie along e1, e2 and e2 - e1: the panel's sides face them, half a step out
-          float out_ = max(abs(d.x), max(abs(0.5 * d.x + 0.8660254 * d.y), abs(-0.5 * d.x + 0.8660254 * d.y)));
-          return 1.0 - 2.0 * out_;
+          id = normalize(A + (rc.x * e1 + rc.y * e2) / freq);
+          // neighbours lie along e1, e2 and e2 - e1: the panel's sides face them, half a step out; across: the
+          // middle of the one over the nearest side
+          float s1 = d.x, s2 = 0.5 * d.x + 0.8660254 * d.y, s3 = -0.5 * d.x + 0.8660254 * d.y;
+          vec2 step_ = abs(s1) >= abs(s2) && abs(s1) >= abs(s3) ? vec2(sign(s1), 0.0) : abs(s2) >= abs(s3) ? vec2(0.0, sign(s2)) : vec2(-1.0, 1.0) * sign(s3);
+          across = normalize(A + ((rc.x + step_.x) * e1 + (rc.y + step_.y) * e2) / freq);
+          return 1.0 - 2.0 * max(abs(s1), max(abs(s2), abs(s3)));
         }
         float panelHash(vec3 id) { return fract(sin(dot(floor(id * 400.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
         // a line of half width w at distance d, as much of it as a pixel (aa) can show: thinner than a pixel, it fades
@@ -471,15 +476,21 @@ export function makeHive(
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if (uHex > 0.0) {
-          vec3 id;
-          float inside = panel(normalize(vDir), id);
-          // the seam, a hairline (fading where it is under a pixel); each cell a breath of a shade of its own
-          float seam = ink(inside, uSeam, fwidth(inside));
-          diffuseColor.rgb *= 0.985 + 0.03 * panelHash(id);
+          vec3 id, across, bigId, bigAcross, unused;
+          float inside = panel(normalize(vDir), uHex, id, across), w = fwidth(inside);
+          // the seam, a hairline (fading where it is under a pixel)
+          float seam = ink(inside, uSeam, w);
+          // and the bigger seams cut out of the net: the cells are gathered into big ones (each to the big cell its
+          // middle is in), and where the side a point is near parts two big cells the seam is a deeper groove
+          panel(id, uHexBig, bigId, unused);
+          panel(across, uHexBig, bigAcross, unused);
+          float big = dot(bigId - bigAcross, bigId - bigAcross) > 1e-6 ? ink(inside, uSeam * 2.2, w) : 0.0;
+          // each big cell a breath of a shade of its own
+          diffuseColor.rgb *= 0.98 + 0.04 * panelHash(bigId);
           #ifdef CHALK
-          diffuseColor.rgb *= 1.0 - 0.5 * seam;
+          diffuseColor.rgb *= 1.0 - 0.4 * seam - 0.45 * big;
           #else
-          diffuseColor.rgb += 0.08 * seam;
+          diffuseColor.rgb += 0.06 * seam + 0.1 * big;
           #endif
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -702,6 +713,8 @@ export function makeHive(
   const flyers = bees.filter((b) => b.layer === 0);
   let airborne = 0;
   const fa = new THREE.Vector3(), fb = new THREE.Vector3(), fup = new THREE.Vector3();
+  const snapP = new THREE.Vector3(), snapH = new THREE.Vector3(), snapUp = new THREE.Vector3(), snapA = new THREE.Vector3(), snapB = new THREE.Vector3(), snapS = new THREE.Vector3();
+  const snapM = new THREE.Matrix4(), snapQa = new THREE.Quaternion(), snapQb = new THREE.Quaternion();
   const fc = new THREE.Vector3(), fd = new THREE.Vector3(), fax = new THREE.Vector3(); // (the way home round the ball)
   // The figures the page can ask the bees for (view): a kaleidoscope, a figure with the symmetry of a cube (forty-eight
   // copies of a motif of a few points, each turned and mirrored onto the others: the axes are the holes'), on the ground
@@ -959,6 +972,20 @@ export function makeHive(
       m.setPosition(b.P.x - up.x * floor * b.size - n.x * b.sink, b.P.y - up.y * floor * b.size - n.y * b.sink, b.P.z - up.z * floor * b.size - n.z * b.sink);
       b.wp.copy(b.P).addScaledVector(n, 0.4);
     }
+    // a moment of order: drawn part of the way to its place in the figure, facing part of the way along it
+    const snap = view.snapWeight > 0 ? (b.air ? view.snapAir : b.mode === 0 && b.layer === 0 ? view.snapGround : null) : null;
+    if (snap && snap(b.id, snapP, snapH)) {
+      const w = view.snapWeight, up = b.air ? snapUp.copy(snapP).normalize() : snapUp.copy(snapP);
+      snapH.addScaledVector(up, -snapH.dot(up)).normalize();
+      bleft.crossVectors(up, snapH);
+      snapM.makeBasis(bleft, up, snapH).scale(s.setScalar(b.size));
+      if (!b.air) snapP.multiplyScalar(radiusOf(b.layer));
+      snapM.setPosition(snapP.x - up.x * floor * b.size, snapP.y - up.y * floor * b.size, snapP.z - up.z * floor * b.size);
+      m.decompose(snapA, snapQa, snapS);
+      snapM.decompose(snapB, snapQb, snapS);
+      m.compose(snapA.lerp(snapB, w), snapQa.slerp(snapQb, w), snapS);
+      b.wp.lerp(snapP.addScaledVector(up, 0.4), w);
+    }
     b.local.copy(m);
   }
 
@@ -1086,6 +1113,12 @@ export function makeHive(
     airAt: null as ((i: number, place: THREE.Vector3) => boolean) | null, airWeight: 0, airLock: false, bar: null as number | null,
     airTime: 1, // (how fast the air's clock runs against the ground's)
     noLaunch: false, // (no one takes off of its own accord: only those the script lifts)
+    // A moment of order: a bee is drawn as far towards the place these give as snapWeight says (0 where it is, 1 there;
+    // ground: a unit vector on the ball and a way to face; air: a place, in the ball's frame, and a way), and where it
+    // is goes on as before.
+    snapWeight: 0,
+    snapGround: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
+    snapAir: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
     order: 0, groundOrder: 0, motif: 0, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
   };
   const counts = [0, 0, 0, 0];

@@ -214,9 +214,19 @@ pnpm -C 28 dev                                                             # htt
   beat N, to look at a part.
 - The ball's skin is seamed in a fine net of hexagons, as a ship's hull is: hexagons a third of a centimetre across
   and twelve pentagons (the dual of an icosahedron cut in 30 to an edge, `?hex=N`, even, `?hex=0` for a plain ball),
-  hairline seams that fade where they are thinner than a pixel. All in the ball's fragment shader: each point taken
+  hairline seams that fade where they are thinner than a pixel; and bigger seams cut out of the net, deeper, along the
+  sides of the small cells where they part big ones (each small cell to the big cell of a net cut in 5, `?hexbig=`, its
+  middle is in): jagged hexagons, each a shade of its own. All in the ball's fragment shader: each point taken
   onto its icosahedron face's plane and there to the nearest point of a triangular lattice. A cell sits on each axis,
   so the six holes are hexagons set as the cells are, and the tunnels under them hexagonal shafts.
+- A click on the ball (not a drag) is a moment of order: the swarm goes on buzzing and, as if by chance, exactly 1.8 s
+  later it is a figure for 0.2 s, and goes on. Each bee walks or flies to its place as it would anywhere (the script's
+  hands, `groundAt` and `airAt`), setting off only when it must to be there on time (by how far it has to go, a walker
+  at a centimetre a second, a flyer at ten), so the order does not show before it is due; what is left of the way in
+  the last 0.35 s is made up in how it is drawn (`view.snapWeight`), so the figure is exact; then they are let go from
+  where they are. On the ball they stand on the walls of a comb of cells a bee and a half across, a bee to a wall,
+  along it; in the air on the edges of a prism round the ball (six-sided, three, four: a click each in turn). Each takes
+  the free place nearest to it. `?snap=N` N times slower, to look at. From close up it is easy to miss.
 - What is further from the hive is darker (`dim` in the post chain, by distance from the middle in the fluff pass):
   nothing within a radius and a half and a bit, nearly black at 2.6 radii.
 
