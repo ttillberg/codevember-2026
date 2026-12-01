@@ -124,6 +124,15 @@ export function yearOfPlace(x: number, z: number) {
   return pondYear(z) + (axisYear(t) - pondYear(z)) * out;
 }
 /**
+ * How far from the pond you are, for its sound: 0 round it and on the bridge, going up through the willows and
+ * over the road, 1 from the Clos Normand on, among the flowers (music.ts: the wind and the water fade, the bees
+ * come).
+ */
+export function fromPond(x: number, z: number) {
+  const t = along(x, z), l = Math.abs(aside(x, z));
+  return ss(t, 3, 17) * (t > 6 ? 1 : 1 - ss(l, 2, 5));
+}
+/**
  * Where you are on the timeline (0 = 1899 … 1 = 1922), or null round the pond, where it is the year of the
  * place. Its stations are canvases, not years: over the bridge you go from the water lilies to the weeping
  * willow, at its far foot you are at the willow, and at the first arch at the rose arches, until the top of

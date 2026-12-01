@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, fromPond, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -639,6 +639,7 @@ function tick(dt: number) {
   if (!studio) approach(dt);
   // the music: faint and far in the gallery, as if from in the picture; close once you are in it
   music?.near(THREE.MathUtils.smoothstep(through(pose), -1.5, 1.2));
+  music?.away(fromPond(pose.x, pose.z)); // (the wind and the water by the pond, the bees among the flowers)
   years();
   render();
 }
@@ -666,7 +667,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-// Clair de lune, quiet, from the first key or click (a browser plays nothing before one); P stops it (music.ts)
+// the garden's sound and the first Gymnopédie in it, quiet, from the first key or click (a browser plays nothing before one); P stops it (music.ts)
 const music = studio ? null : createMusic();
 let hushed = query.has('quiet');
 const firstGesture = (e: Event) => {
@@ -802,6 +803,7 @@ if (import.meta.env.DEV) {
 // ?debug: the panel for the smudge, the paint and the traces of the brush (debug.ts)
 if (query.has('debug')) {
   void import('./debug').then(({ debugPanel }) => debugPanel({
+    music,
     wet,
     smudge: smudger.uniforms,
     paint: { uSize: uniforms.uSize, uNear: uniforms.uNear, uSway: uniforms.uSway, uTrace: uniforms.uTrace, uLumpAmount: uniforms.uLumpAmount },
