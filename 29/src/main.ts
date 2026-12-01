@@ -11,6 +11,7 @@ import { createPreview } from './preview';
 import { createSmudge } from './smudge';
 import { createSky } from './sky';
 import { createJuxtapose } from './juxtapose';
+import { createMusic } from './music';
 
 const query = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -373,6 +374,7 @@ function years() {
   // top right the canvas of the station you are nearest on the line, once you are on the way (over the bridge
   // it turns to the willow halfway); round the pond the canvas of the place
   const station = ['bank', 'water', 'willow', 'allee', 'house'][Math.round(lineAt(onLine))];
+  music?.years(here); // (the further into the years, the darker the music)
   preview?.update(inRoom ? 'none' : line === null ? placeOf(pose.x, pose.z).at : station);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
@@ -635,6 +637,8 @@ function tick(dt: number) {
   if (!studio) carry(dt);
   placeCamera();
   if (!studio) approach(dt);
+  // the music: faint and far in the gallery, as if from in the picture; close once you are in it
+  music?.near(THREE.MathUtils.smoothstep(through(pose), -1.5, 1.2));
   years();
   render();
 }
@@ -654,6 +658,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyV') toVantage();
   if (e.code === 'KeyJ') juxtapose();
+  if (e.code === 'KeyP' && music) { music.toggle(); hushed = !music.on; }
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
   if (e.code === 'Period') smudge = Math.min(2, smudge + 0.1); // (up to the default and the ?debug panel's top, 2)
@@ -661,6 +666,15 @@ window.addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+// Clair de lune, quiet, from the first key or click (a browser plays nothing before one); P stops it (music.ts)
+const music = studio ? null : createMusic();
+let hushed = query.has('quiet');
+const firstGesture = (e: Event) => {
+  if (e instanceof KeyboardEvent && e.code === 'KeyP') return; // (P itself decides)
+  if (music && !hushed && !music.on) music.play();
+};
+window.addEventListener('keydown', firstGesture, { once: true });
+window.addEventListener('pointerdown', firstGesture, { once: true });
 window.addEventListener('blur', () => { keys.clear(); finger = 0; });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
@@ -761,6 +775,7 @@ if (import.meta.env.DEV) {
       room: room.uniforms,
       /** the strokes' uniforms (uTrace 3: a colour per thing) */
       strokes: uniforms,
+      music,
       /** the year where you stand, 0…1 */
       get here() { return here; },
       set year(v: number) { year = v; },

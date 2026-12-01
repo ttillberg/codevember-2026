@@ -159,11 +159,10 @@ export function groundAt(x: number, z: number) {
   return onDeck(x, z) ? Math.max(0, deckTop(Math.max(-BRIDGE.half, Math.min(BRIDGE.half, x)))) : 0;
 }
 /**
- * Where you can walk: round the pond and over the bridge, and on to the house. Through the canvas you are
- * on the strip of bank where he stood, the water at your feet. Not on the open water of his picture: down
- * its left bank, or wading through the left of the pond and its reeds, to the bridge, over it, and out at its
- * north foot. The right bank and the far one are
- * shut (trees, reeds), so the bridge is the only way.
+ * Where you can walk: round the pond, on it, over the bridge, and on to the house. Through the canvas you are
+ * on the strip of bank where he stood, the water at your feet, and you walk straight on out over the water of
+ * his picture (stopped at its edge you were stuck, coming in): to the bridge, over it, and out at its north
+ * foot. The land of the right bank and the far one are shut (trees, reeds), so the bridge is the only way.
  */
 export function walkable(x: number, z: number) {
   if (onDeck(x, z)) return true;
@@ -171,10 +170,8 @@ export function walkable(x: number, z: number) {
   if (x > -9.8 && x < 7 && z > -1.5 && z < 9.6) {
     // (round the pond, inside the trees: on the left out past the corner of the water, which widens toward him)
     if (z < -0.7) return false; // the far bank, behind the bridge
-    // the water and its reeds; on the left you may wade in, from the reeds out, and cut across to the bridge
-    // (the open water of his picture, between the reeds, is not for walking on)
-    if (z < WATER.z1 && Math.abs(x) < Math.abs(bankX(Math.sign(x) || 1, z)) + 0.4 && !(x < -edge(z) * 0.8)) return false;
-    if (x > 0 && z > 1.7 && z < WATER.z1 + 0.3) return false; // the right bank: only by its north foot
+    // the water, all of it, and the land of the left bank; the land of the right bank only by its north foot
+    if (x > bankX(1, z) + 0.4 && z > 1.7 && z < WATER.z1 + 0.3) return false;
     return true;
   }
   const t = along(x, z), l = aside(x, z);
