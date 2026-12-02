@@ -197,6 +197,12 @@ pnpm -C 28 dev                                                             # htt
   ball from one place to another, as far out as scale 0.72 (the ball, the bees in the air and the meadow round them in
   the picture) from the first frame. `?out=N`: it opens instead a bee's length over their backs and rises out there in
   N s. A hand on it takes over; let go, it eases back into the drift from where it was left.
+- `f` (or `?ride`, `?ride=N` for N cm back): ride a bee. The camera goes six centimetres behind the bee in the air
+  nearest it, a little over it, out to a flower, back to the comb and round again. Its way (where it moved, or its
+  heading when it hovers or walks) is eased; the camera hangs after it on a loose spring (it falls behind when the bee
+  speeds off and swings past a little when it stops), banks into a turn and sways a touch; its up kept square to the
+  look. A bee that goes
+  into a hole is left for another. `f` again lets go to the drift.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
   And a folded `meadow` section: its radius (in radii of the ball; the meadow made again once the slider rests, the same

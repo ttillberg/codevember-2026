@@ -87,31 +87,6 @@ const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the 
 
 const clamp = THREE.MathUtils.clamp;
 
-/** A word printed on the ball, as a picture laid on it by the sphere's own coordinates (longitude across, latitude down):
- * white on black, centred on the equator where the ball faces +z (a quarter of the way across), where the camera first
- * looks. A degree is as wide as it is high there, so the letters are true. Drawn again once the title's face has come. */
-function decal(text: string, dark = false) {
-  const W = 4096, H = 2048, canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d')!, texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  const draw = () => {
-    ctx.fillStyle = dark ? '#fff' : '#000';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = dark ? '#151310' : '#fff';
-    ctx.font = '700 200px "IBM Plex Sans", system-ui, sans-serif';
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '-6px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, W * 0.25, H * 0.5);
-    texture.needsUpdate = true;
-  };
-  draw();
-  document.fonts?.load('700 200px "IBM Plex Sans"').then(draw);
-  return texture;
-}
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const RING = 24; // points round a cell's outline
@@ -396,18 +371,15 @@ export function makeHive(
   // A polished ball under the bees, amber like them (?ball=): what they stand on, now that there is no comb (their feet are at R). Its six holes
   // are tunnels, as in a bowling ball: a wall of the same dark, lit, and a floor at the bottom, deeper than a bee goes.
   const holeCos = Math.cos(HOLE_R / R);
-  // and the name on it, big, printed in white where the camera first looks (see decal)
-  // (on a light ball the word is printed dark, in its colour; on a dark one, white, lit)
   const lightBall = BALL.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
   const shell = lightBall
     ? (() => {
-        // chalk: matt, and white under the warm light (a little light of its own, kept off the word)
-        const word = decal('HIVE-28', true);
-        const chalk = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.95, metalness: 0.0, map: word, emissive: BALL, emissiveMap: word, emissiveIntensity: 0.5 });
+        // chalk: matt, and white under the warm light (a little light of its own)
+        const chalk = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.95, metalness: 0.0, emissive: BALL, emissiveIntensity: 0.5 });
         chalk.defines = { CHALK: '' }; // (and grey where it is shaded, not orange: the lamp is warm)
         return chalk;
       })()
-    : new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0, emissive: 0xffffff, emissiveMap: decal('HIVE-28'), emissiveIntensity: 0.85 });
+    : new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0 });
   // the icosahedron the panels are cut from: its twenty faces, each a corner and its two edges from it
   const faceA: THREE.Vector3[] = [], faceE1: THREE.Vector3[] = [], faceE2: THREE.Vector3[] = [];
   {
