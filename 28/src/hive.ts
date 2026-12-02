@@ -28,6 +28,7 @@ export type Hive = {
     airAt: ((i: number, place: THREE.Vector3) => boolean | number) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
     snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
     order: number; groundOrder: number; motif: number;
+    forage: { heads: THREE.Vector3[]; faces: THREE.Vector3[] } | null;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
   };
   /** how many bees wear each body: low, tiny, speck, and how many are heroes */
@@ -422,13 +423,17 @@ export function makeHive(
     Object.assign(shader.uniforms, {
       uHoleR: { value: HOLE_R / R }, uHex: { value: HEX }, uHexBig: { value: HEX_BIG }, uSeam: { value: 0.05 },
       uFaceA: { value: faceA }, uFaceE1: { value: faceE1 }, uFaceE2: { value: faceE2 },
+      uComb: { value: combTex }, uCombN: { value: CN },
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vDir;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uHoleR, uHex, uHexBig, uSeam;
+        uniform float uHoleR, uHex, uHexBig, uSeam, uCombN;
+        uniform sampler2D uComb;
+        float honeyAmt = 0.0, waxAmt = 0.0;
+        vec3 honeyCol = vec3(0.0);
         uniform vec3 uFaceA[20], uFaceE1[20], uFaceE2[20];
         varying vec3 vDir;
         // how far inside a hexagon (flat sides facing t1 and 60 degrees either side of it) of inradius 1 a point is: 1 at its middle, 0 on its edge
@@ -458,6 +463,27 @@ export function makeHive(
           float s1 = d.x, s2 = 0.5 * d.x + 0.8660254 * d.y, s3 = -0.5 * d.x + 0.8660254 * d.y;
           vec2 step_ = abs(s1) >= abs(s2) && abs(s1) >= abs(s3) ? vec2(sign(s1), 0.0) : abs(s2) >= abs(s3) ? vec2(0.0, sign(s2)) : vec2(-1.0, 1.0) * sign(s3);
           across = normalize(A + ((rc.x + step_.x) * e1 + (rc.y + step_.y) * e2) / freq);
+          return 1.0 - 2.0 * max(abs(s1), max(abs(s2), abs(s3)));
+        }
+        // the comb's cell a point is in (the lattice uCombN to a face's edge): how far inside it (1 middle, 0 wall), and
+        // where its state is in uComb (a row a face, a texel a lattice point)
+        float combCell(vec3 p, out vec2 uv) {
+          int f = 0; float best = -2.0;
+          for (int i = 0; i < 20; i++) {
+            float d = dot(p, normalize(uFaceA[i] + (uFaceE1[i] + uFaceE2[i]) / 3.0));
+            if (d > best) { best = d; f = i; }
+          }
+          vec3 A = uFaceA[f], e1 = uFaceE1[f], e2 = uFaceE2[f], n = normalize(cross(e1, e2));
+          vec3 q = p * (dot(A, n) / dot(p, n)) - A;
+          vec3 c1 = cross(e2, n), c2 = cross(e1, n);
+          float U = dot(q, c1) / dot(c1, e1) * uCombN, V = dot(q, c2) / dot(c2, e2) * uCombN;
+          vec3 cube = vec3(U, V, -U - V), rc = floor(cube + 0.5), df = abs(rc - cube);
+          if (df.x > df.y && df.x > df.z) rc.x = -rc.y - rc.z; else if (df.y > df.z) rc.y = -rc.x - rc.z;
+          vec2 d = vec2(U - rc.x + 0.5 * (V - rc.y), (V - rc.y) * 0.8660254);
+          float s1 = d.x, s2 = 0.5 * d.x + 0.8660254 * d.y, s3 = -0.5 * d.x + 0.8660254 * d.y;
+          vec2 ij = clamp(rc.xy, 0.0, uCombN);
+          float w = (uCombN + 1.0) * (uCombN + 1.0);
+          uv = vec2((ij.x * (uCombN + 1.0) + ij.y + 0.5) / w, (float(f) + 0.5) / 20.0);
           return 1.0 - 2.0 * max(abs(s1), max(abs(s2), abs(s3)));
         }
         float panelHash(vec3 id) { return fract(sin(dot(floor(id * 400.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -492,11 +518,18 @@ export function makeHive(
           #else
           diffuseColor.rgb += 0.06 * seam + 0.1 * big;
           #endif
+          // the comb: a full cell is covered flat yellow, as printed, up to the seam round it (it comes in as it fills)
+          vec2 cuv;
+          float cin = combCell(normalize(vDir), cuv), cw = fwidth(cin), WALL = 0.12;
+          vec4 cs = texture(uComb, cuv);
+          honeyCol = vec3(1.0, 0.72, 0.04);
+          honeyAmt = smoothstep(0.2, 0.8, cs.r) * smoothstep(WALL - cw, WALL + cw, cin);
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         #ifdef CHALK
-        gl_FragColor.rgb = vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
-        #endif`);
+        gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114))), gl_FragColor.rgb, max(honeyAmt, waxAmt)); // (grey, but the comb)
+        #endif
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, honeyCol, honeyAmt); // (flat: no light, no shade on it)`);
   };
   const ground = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), shell);
   ground.scale.setScalar(R - 0.05);
@@ -539,6 +572,7 @@ export function makeHive(
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
       gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, cool: 0, held: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
       P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
+      task: 'idle' as 'idle' | 'forage' | 'nurse', job: 0, jobT: 0, cell: -1, flower: -1, atFlower: false, // (its work: see the hive at work)
       air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
       F: new THREE.Vector3(), V: new THREE.Vector3(), ou: new THREE.Vector3(), ow: new THREE.Vector3(), back: new THREE.Vector3(),
     };
@@ -551,6 +585,107 @@ export function makeHive(
     b.f.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
     b.f.addScaledVector(b.P, -b.f.dot(b.P) / (rk * rk)).normalize();
   }
+
+  // ---- the hive at work (view.forage: the page's meadow, when it has one). Most bees on the outer ball forage: they
+  // fly out to a flower, take its pollen, fly home to a cell of the comb, work on it a while, and go again. A cell
+  // worked on enough is full, and turns yellow-orange; full cells are emptied after a while, and a cell left half done
+  // falls back, so the comb lives. Some are nurses: they go in at the holes, to the brood, and come out again. The rest
+  // wander as before.
+  // The comb: the seams' net's own cells (as many to an icosahedron's edge), a full one flat yellow; its state (honey,
+  // work) in a texture the ball's shader reads by face and cell.
+  const CN = Math.max(2, HEX || 30), CW = (CN + 1) * (CN + 1);
+  const combData = new Float32Array(CW * 20 * 4);
+  const combTex = new THREE.DataTexture(combData, CW, 20, THREE.RGBAFormat, THREE.FloatType);
+  combTex.magFilter = combTex.minFilter = THREE.NearestFilter;
+  combTex.needsUpdate = true;
+  const combDir: THREE.Vector3[] = [], combTexels: number[][] = [], combNear: number[][] = [];
+  {
+    const key = new Map<string, number>(), r4 = (x: number) => Math.round(x * 1e4) | 0;
+    const at = new Int32Array(20 * CW); // (a face's lattice point: its cell)
+    for (let f = 0; f < 20; f++)
+      for (let i = 0; i <= CN; i++)
+        for (let j = 0; i + j <= CN; j++) {
+          const d = faceA[f].clone().addScaledVector(faceE1[f], i / CN).addScaledVector(faceE2[f], j / CN).normalize(), k = `${r4(d.x)},${r4(d.y)},${r4(d.z)}`;
+          let c = key.get(k);
+          if (c === undefined) key.set(k, (c = combDir.length)), combDir.push(d), combTexels.push([]);
+          combTexels[c].push(f * CW + i * (CN + 1) + j);
+          at[f * CW + i * (CN + 1) + j] = c;
+        }
+    // a cell's neighbours: the six lattice steps round it, on every face it is on (one on an edge or a corner is on
+    // two or five, and so gets the ones over the edge too)
+    const near = combDir.map(() => new Set<number>());
+    for (let f = 0; f < 20; f++)
+      for (let i = 0; i <= CN; i++)
+        for (let j = 0; i + j <= CN; j++)
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]]) {
+            const a = i + di, b = j + dj;
+            if (a < 0 || b < 0 || a + b > CN) continue;
+            const c = at[f * CW + i * (CN + 1) + j], o = at[f * CW + a * (CN + 1) + b];
+            if (o !== c) near[c].add(o);
+          }
+    for (const n of near) combNear.push([...n]);
+  }
+  const CELLS = combDir.length, WORK = 1, SLACK = 0.004; // (a visit's work: one fills a small cell; how much a cell left half done loses a second)
+  const work = new Float32Array(CELLS), honey = new Float32Array(CELLS), full = new Uint8Array(CELLS), life = new Float32Array(CELLS);
+  // (not in a hole: the cell on each axis is the hole)
+  const usable = combDir.map((d) => HOLES.every((h) => Math.acos(Math.min(1, d.dot(h))) * R > HOLE_R * 1.8));
+  const fillCell = (c: number, at: number) => ((full[c] = 1), (work[c] = 1), (life[c] = at + 60 + 120 * rand()));
+  for (let k = 0; k < 30; k++) {
+    // some comb there already: patches of full cells, a cell and most of the two rings round it
+    const c = Math.floor(rand() * CELLS);
+    if (!usable[c]) continue;
+    fillCell(c, -40 * rand());
+    for (const o of combNear[c]) {
+      if (usable[o] && rand() < 0.8) fillCell(o, -40 * rand());
+      for (const p of combNear[o]) if (usable[p] && rand() < 0.35) fillCell(p, -40 * rand());
+    }
+  }
+  for (let c = 0; c < CELLS; c++) {
+    honey[c] = full[c]; // (the comb there already, in the texture from the start: combTick sends only what moves)
+    for (const x of combTexels[c]) (combData[x * 4] = honey[c]), (combData[x * 4 + 1] = work[c]);
+  }
+  const cv = new THREE.Vector3(), lv = new THREE.Vector3();
+  const combTick = (dt: number) => {
+    const k = 1 - Math.exp(-dt * 2.5);
+    let changed = false; // (the texture sent again only when a cell's honey has moved)
+    for (let c = 0; c < CELLS; c++) {
+      if (full[c] && t > life[c]) (full[c] = 0), (work[c] = 0); // (emptied)
+      else if (!full[c]) work[c] = Math.max(0, work[c] - SLACK * dt);
+      const was = honey[c];
+      honey[c] += (full[c] - honey[c]) * k;
+      if (Math.abs(honey[c] - full[c]) < 1e-3) honey[c] = full[c];
+      if (honey[c] === was) continue;
+      changed = true;
+      for (const x of combTexels[c]) (combData[x * 4] = honey[c]), (combData[x * 4 + 1] = work[c]);
+    }
+    if (changed) combTex.needsUpdate = true;
+  };
+  /** a cell for a forager to bring its load to: one begun, or next to full ones, more likely; not under the lens */
+  const pickCell = () => {
+    let best = -1, bestScore = -1;
+    cv.copy(camLocal).normalize();
+    for (let k = 0; k < 10; k++) {
+      const c = Math.floor(rand() * CELLS);
+      if (!usable[c] || full[c] || combDir[c].distanceTo(cv) * R < FAR_OFF + 2) continue;
+      let next = 0;
+      for (const o of combNear[c]) next += full[o];
+      const score = work[c] * 2 + next * 0.35 + rand() * 0.4;
+      if (score > bestScore) (bestScore = score), (best = c);
+    }
+    return best;
+  };
+  const deposit = (c: number) => {
+    if (c < 0 || full[c]) return;
+    work[c] += WORK;
+    if (work[c] >= 1) fillCell(c, t);
+  };
+  if (count > 1)
+    for (const b of bees) {
+      if (b.layer > 0) continue;
+      const r = rand();
+      b.task = r < 0.72 ? 'forage' : r < 0.87 ? 'nurse' : 'idle';
+      if (b.task === 'forage') (b.job = 3), (b.rest = rand() * 15), (b.pollen = 0);
+    }
 
   // One bee (?hive=1) is for looking at: on the big ball, where the camera starts, facing up, standing still
   if (count === 1) {
@@ -583,7 +718,7 @@ export function makeHive(
     const n = bn.copy(b.P).multiplyScalar(1 / rk), left = bleft.crossVectors(n, b.f);
     let steer = (Math.sin(t * 0.55 + b.seed) * 0.6 + Math.sin(t * 1.5 + b.seed * 2.3) * 0.4) * 1.2;
     // the script's place for it, if it has one
-    let toPlace = 0, spare = false;
+    let toPlace = 0, spare = false, slow = 1;
     if (view.groundAt && view.groundWeight > 0 && !b.held) {
       const pull = +view.groundAt(b.id, gPlace, gHead);
       if (pull) {
@@ -601,6 +736,21 @@ export function makeHive(
         if (far < 0.4) walking = false;
         else if (pull > 0.5) walking = true;
       } else if (view.groundSpare) spare = true;
+    }
+    // a forager home with its load: to its cell, and there it works (head down: 'inspect')
+    if (view.forage && !view.groundAt && b.job === 1 && b.cell >= 0 && !b.held) {
+      const cd = combDir[b.cell], dot = n.dot(cd), far = Math.acos(Math.min(1, dot)) * rk;
+      if (far < 0.45) {
+        b.job = 2;
+        b.state = 'inspect';
+        b.until = t + 2 + 2 * rand();
+        walking = false;
+      } else {
+        bd.copy(cd).addScaledVector(n, -dot);
+        if (bd.lengthSq() > 1e-8) toPlace = 3.5 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        walking = b.state !== 'pause'; // (just down: a breath first)
+        slow = Math.min(1, 0.3 + far / 1.5); // (slower as it gets there, or it circles it)
+      }
     }
     if (spare && b.mode === 0) {
       // one of the spare: to the nearest hole, and in
@@ -668,7 +818,7 @@ export function makeHive(
       }
     }
     // some are drawn to a hole near them, and go in
-    if (b.curious && walking && t > b.cool && !b.held && view.groundOrder < 0.3) {
+    if ((view.forage ? b.task === 'nurse' : b.curious) && walking && t > b.cool && !b.held && view.groundOrder < 0.3) {
       let best = 0, bestDot = -1;
       for (let k = 0; k < 6; k++) {
         const dk = n.dot(HOLES[k]);
@@ -692,13 +842,13 @@ export function makeHive(
     // Not getting through, for a little while: it stops and waits, and does not turn right round
     if (walking && blocked > 0.3) b.stuck += dt;
     else b.stuck = Math.max(0, b.stuck - dt * 2);
-    if (walking && b.stuck > 0.6) {
+    if (walking && b.stuck > 0.6 && b.job !== 1) { // (a forager with its load pushes on)
       b.stuck = 0;
       b.state = 'pause';
       b.until = t + 1 + 2 * rand();
       walking = false;
     }
-    b.speed += ((walking ? b.pace * (1 - Math.min(1, blocked)) : 0) - b.speed) * ease(6);
+    b.speed += ((walking ? b.pace * slow * (1 - Math.min(b.job === 1 ? 0.6 : 1, blocked)) : 0) - b.speed) * ease(6);
     b.turn += ((walking ? steer : 0) - b.turn) * ease(5);
     const a = b.turn * dt;
     b.f.multiplyScalar(Math.cos(a)).addScaledVector(left, Math.sin(a));
@@ -767,6 +917,19 @@ export function makeHive(
     // most of them nearer the ball (a half to one radius out from it), the rest far out (two to four and a half radii)
     b.orad = R * (rand() < 0.7 ? 1.5 + 0.5 * rand() : 3.1 + 2.4 * rand());
     b.ph0 = rand() * 6.283 - b.om * ta;
+    // a forager: to a flower, one on its side of the ball, more likely
+    b.flower = -1;
+    b.atFlower = false;
+    if (view.forage && b.task === 'forage') {
+      const H = view.forage.heads;
+      lv.copy(b.P).normalize();
+      let bestDot = -9;
+      for (let k = 0; k < 6; k++) {
+        const j = Math.floor(rand() * H.length), dd = cv.copy(H[j]).normalize().dot(lv) + rand() * 0.6;
+        if (dd > bestDot) (bestDot = dd), (b.flower = j);
+      }
+      b.away = t + 40; // (until it is there; then a little while)
+    }
     b.fsp = Math.min(14 * FLY, Math.max((6 + 3 * rand()) * FLY, 1.15 * Math.abs(b.om) * b.orad)); // (as fast as its round is, or it lags it for ever)
     if (fromGround) {
       fb.copy(b.P).normalize();
@@ -812,19 +975,36 @@ export function makeHive(
     b.rest = t + 4 + 4 * rand();
     b.state = 'pause';
     b.until = t + 1 + 2 * rand();
+    if (view.forage && b.task === 'forage') (b.job = b.cell >= 0 ? 1 : 3), (b.jobT = t), (b.rest = t + 1);
   }
   function fly(b: (typeof bees)[number], dt: number, ease: (k: number) => number) {
     if (b.air === 1 && t > b.away && !view.airLock) {
       b.air = 2;
       b.app = false; // (no hovering over its place: it comes in round the ball)
+      // a forager: near the cell it will work on
+      b.cell = view.forage && b.task === 'forage' ? pickCell() : -1;
+      if (b.cell >= 0) {
+        const d = combDir[b.cell];
+        lv.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).cross(d).normalize();
+        b.back.copy(d).addScaledVector(lv, (0.4 + 0.8 * rand()) / R).normalize().multiplyScalar(R);
+      }
       // a place that is free: nobody there (the grid of the bees on the ground is of this frame)
-      for (let tries = 0; tries < 10; tries++) {
+      for (let tries = 0; tries < 10 && b.cell < 0; tries++) {
         b.back.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize().multiplyScalar(R);
         if (!occupied(b.back) && b.back.distanceTo(camLocal) > FAR_OFF + 2) break; // (not under the lens: it would come in low past it)
       }
     }
     const r = b.F.length();
-    if (b.air === 1) figureAt(b, ta + 0.4, fa); // (a little ahead of the point it follows; on the air's own clock)
+    const bloom = view.forage && b.flower >= 0 && !view.airAt && view.order <= 0 && !view.letter ? b.flower : -1;
+    if (b.air === 1 && bloom >= 0) {
+      // at a flower: hovering in front of its face, a little this way and that, filling its baskets
+      fa.copy(view.forage!.heads[bloom]).addScaledVector(view.forage!.faces[bloom], 0.75 + 0.15 * Math.sin(t * 3 + b.seed));
+      fa.x += 0.25 * Math.sin(t * 2.3 + b.seed);
+      fa.y += 0.25 * Math.sin(t * 1.7 + b.seed * 2);
+      fa.z += 0.25 * Math.sin(t * 2.9 + b.seed * 3);
+      if (!b.atFlower && b.F.distanceTo(fa) < 1) (b.atFlower = true), (b.away = t + 3 + 3 * rand());
+      if (b.atFlower) b.pollen = Math.min(1, b.pollen + dt * 0.8);
+    } else if (b.air === 1) figureAt(b, ta + 0.4, fa); // (a little ahead of the point it follows; on the air's own clock)
     else {
       // Home, as a bird comes in and not as a helicopter: round the ball towards its place, following a point some
       // way ahead of it along the ball, lower the nearer the place is, gliding down onto it at the last.
@@ -848,7 +1028,7 @@ export function makeHive(
     const dist = fb.length();
     // coming home it slows; on its round it goes as fast as the point does once near it (or it overshoots and loops)
     // (coming home it slows to a walk's pace at its place, however fast it came)
-    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 * FLY : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5 * FLY);
+    const speed = Math.min(b.fsp, b.air === 2 ? 1.5 + dist * 1.5 * FLY : bloom >= 0 ? 0.8 + dist * 1.5 * FLY : 1.1 * Math.abs(b.om) * b.orad + dist * 1.5 * FLY);
     fb.multiplyScalar(speed / Math.max(dist, 1e-3));
     if ((b.air === 1 || b.app) && r < R * 1.06) fb.addScaledVector(fa.copy(b.F).multiplyScalar(1 / Math.max(r, 1e-3)), speed * (1.06 - r / R) * 5);
     // and out of the way of the camera: a bee close to the lens is a big dark shape crossing the picture, a blink
@@ -998,8 +1178,26 @@ export function makeHive(
   const airEaseAt: number[] = [], airEase = (k: number) => airEaseAt[k];
   // the lists of the grid, kept and reused (a step allocates none)
   const listPool: number[][] = [];
+  // the meadow the bees last flew to: a bee's flower is a number in it, so when the page makes the meadow again (other
+  // plants, more or fewer) each bee on its way to one goes on to the nearest in the new meadow to where its was
+  let meadowOf: NonNullable<typeof view.forage> | null = null;
+  function remeadow(now: NonNullable<typeof view.forage>) {
+    if (meadowOf) for (const b of bees) {
+      if (b.flower < 0) continue;
+      const was = meadowOf.heads[b.flower];
+      let best = -1, near = Infinity;
+      if (was) for (let i = 0; i < now.heads.length; i++) {
+        const d = now.heads[i].distanceToSquared(was);
+        if (d < near) (near = d), (best = i);
+      }
+      b.flower = best;
+      if (best < 0) b.atFlower = false;
+    }
+    meadowOf = now;
+  }
   function simulate(dt: number, withPose = true) {
     t += dt;
+    if (view.forage && view.forage !== meadowOf) remeadow(view.forage);
     // the air's own clock (view.airTime: the script slows the bees in the air and not those on the ground)
     const dtA = dt * view.airTime;
     ta += dtA;
@@ -1007,7 +1205,16 @@ export function makeHive(
     for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
     cells.clear();
     let lists = 0;
-    if (AWAY > 0 && !view.airLock && !view.noLaunch) {
+    if (view.forage) combTick(dt);
+    if (view.forage && !view.airLock && !view.noLaunch) {
+      // foragers ready to go, go (a few a frame)
+      for (let n = 0, k = 0; k < 40 && n < 6; k++) {
+        const b = flyers[Math.floor(rand() * flyers.length)];
+        if (b.task !== 'forage' || b.job !== 3 || b.air || b.mode || b.hero || b.held || t < b.rest || b.P.distanceTo(camLocal) < FAR_OFF) continue;
+        launch(b, true);
+        n++;
+      }
+    } else if (!view.forage && AWAY > 0 && !view.airLock && !view.noLaunch) {
       // one in the air for every one down
       const want = Math.min(flyers.length, Math.round(AWAY * count));
       for (let n = 0; airborne < want && n < 10; n++) {
@@ -1045,7 +1252,7 @@ export function makeHive(
           b.P.lerp(fb, Math.min(1, dt * 2)).normalize().multiplyScalar(R);
           if (b.sink >= SINK) {
             b.mode = 2;
-            b.until = t + 4 + 8 * rand();
+            b.until = t + (view.forage && b.task === 'nurse' ? 12 + 20 * rand() : 4 + 8 * rand()); // (a nurse stays with the brood)
           }
         } else if (b.mode === 2) {
           if (b.spare && view.groundSpare) b.until = t + 1; // (a spare one: in until the script lets it go)
@@ -1058,7 +1265,7 @@ export function makeHive(
             b.mode = 0;
             b.state = 'walk';
             b.until = t + 3 + 3 * rand();
-            b.cool = t + 25 + 20 * rand();
+            b.cool = t + (view.forage && b.task === 'nurse' ? 6 + 8 * rand() : 25 + 20 * rand());
           }
         }
         if (b.mode === 2) {
@@ -1082,7 +1289,16 @@ export function makeHive(
         if (withPose) pose(b);
         continue;
       }
-      if (t > b.until) {
+      if (view.forage && (b.job === 1 || b.job === 2)) {
+        if (b.job === 2 && t > b.until) {
+          // done: the load in, and off again
+          deposit(b.cell);
+          b.pollen = 0;
+          (b.job = 3), (b.cell = -1), (b.rest = t + 0.5 + 1.5 * rand());
+          (b.state = 'walk'), (b.until = t + 3);
+        } else if (b.job === 1 && t > b.jobT + 30) (b.job = 3), (b.rest = t); // (could not get to it: off again)
+        else if (b.job === 1 && t > b.until) (b.state = 'walk'), (b.until = t + 2);
+      } else if (t > b.until) {
         const r = rand(), long = rand();
         b.state = r < 0.58 ? 'walk' : r < 0.82 ? 'pause' : 'inspect'; // (none fans of its own accord: only in the script's bar)
         b.until = t + (b.state === 'walk' ? 3 + 7 * long : b.state === 'pause' ? 1 + 3 * long : 2 + 5 * long);
@@ -1122,7 +1338,7 @@ export function makeHive(
     snapWeight: 0,
     snapGround: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
     snapAir: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
-    order: 0, groundOrder: 0, motif: 0, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
+    order: 0, groundOrder: 0, motif: 0, forage: null as { heads: THREE.Vector3[]; faces: THREE.Vector3[] } | null, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
   };
   const counts = [0, 0, 0, 0];
   const BOUND = [90, Number(new URLSearchParams(location.search).get("lod2") ?? 38)]; // pixels to a cm (spent) under which the next sparser body is enough (main.ts: BODY_LOD)

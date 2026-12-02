@@ -93,9 +93,9 @@ pnpm -C 28 dev                                                             # htt
 - The lens: a slider of the field of view in degrees with the focal length it would be on a 35 mm camera, 8 to 90
   (`?fov=`). It moves the camera as it changes (a dolly zoom, so that the subject stays as large and only the
   perspective changes; `?nodolly` leaves the camera where it is and zooms), and the scale, the distances and the
-  levels of detail follow. A crowd opens at 90, the ball put at a distance that fills the viewport
-  (1.3 radii from the middle, with the wide lens close), not dollied from 30, which would put the camera a
-  centimetre from the comb. The depth of field follows the lens too: the blur on the sensor is as the focal
+  levels of detail follow. A crowd (the hive) opens at 30, 45 mm, the ball put at a distance that fills the
+  viewport, not dollied, which would put the camera a centimetre from the comb (the flower lab looks through the
+  same lens). The depth of field follows the lens too: the blur on the sensor is as the focal
   length, so a wide lens at a subject the same size is in focus much deeper (at 90, 0.27 times the blur of 30).
 - The hive is bees climbing all over a ball of comb: a flat floor has little depth to it, and a ball has curved edges,
   every direction up, and a front and a back. A bee has a place on the ball (a point at radius R) and a way it faces along it (a vector in the tangent
@@ -128,9 +128,9 @@ pnpm -C 28 dev                                                             # htt
     only if its own blur reaches the pixel so that a sharp bee in front does not bleed into a blurred one behind;
     a little bloom; a colour grade in display space (an S curve, shadows to blue or, with the light on, to brown,
     highlights to amber, saturation, a vignette, grain), which follows the room's light.
-  In a crowd all of it, `?dof=`, `?ssao=` and `?look=` are how much (0 off, 1 as it is); on the one bee, on its
-  paper (which may not be graded), only the fluff unless asked. The focus is the target, and on a ball the near
-  side of it. `?debug=1` shows each pixel's blur, `?debug=2` its distance.
+  In a crowd all of it, `?dof=`, `?ssao=` and `?look=` are how much (0 off, 1 as it is; the hive starts at dof 1,
+  ssao 1.8, grade 0.4: a little blur, a light grade); on the one bee, on its paper (which may not be graded), only
+  the fluff unless asked. The focus is the target, and on a ball the near side of it: the hive's ball and the bees on it always sharp. `?debug=1` shows each pixel's blur, `?debug=2` its distance.
 - Each bee in the crowd wears the body its own distance from the camera asks for: low, tiny or speck, by how many
   pixels to a cm it is, times the quality over four, against the same 90 and 28 as the one bee, with eight per cent
   of give each way so a bee at a boundary does not flicker. So the crowd is drawn in buckets: for each layer and each
@@ -193,8 +193,21 @@ pnpm -C 28 dev                                                             # htt
   levelling out as it gets down: so one that comes straight down lands without a spin, as one that comes across.
   On its round it chases a point a little ahead of itself and goes as fast as the point does once near it. The inner
   ball's bees stay.
+- Left alone, the camera drifts: it looks at the ball's middle, turning slowly about its own axis, gliding over the
+  ball from one place to another, as far out as scale 0.72 (the ball, the bees in the air and the meadow round them in
+  the picture) from the first frame. `?out=N`: it opens instead a bee's length over their backs and rises out there in
+  N s. A hand on it takes over; let go, it eases back into the drift from where it was left.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
+  And a folded `meadow` section: its radius (in radii of the ball; the meadow made again once the slider rests, the same
+  plants, so a bee flying to one still finds it) and the hiding of the flowers behind the camera, on or off. `?meadow=`
+  and `?cull=0` set where they start.
+  And a folded `species` section, a line a species: solo (only the soloed ones shown, any number of them) and mute,
+  shown at once; its stem's length, its flowers' size (`size`, the head scaled where it sits, the stem as it is) and
+  how many of it (`common`), each times as it is set, the meadow made again once a slider rests (a bee on its way
+  to a flower goes on to the nearest in the new meadow to where its was); its json, as tuned
+  (to paste into the known ones). `copy all json` copies the seed, every species as tuned and the layout, as the lab
+  does; `reset all` puts every one back.
 - The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.25 pixels to a pixel at most: at 4 and
   2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
@@ -229,6 +242,75 @@ pnpm -C 28 dev                                                             # htt
   where they are. On the ball they stand on the walls of a comb of cells a bee and a half across, a bee to a wall,
   along it; in the air on the edges of a prism round the ball (six-sided, three, four: a click each in turn). Each takes
   the free place nearest to it. `?snap=N` N times slower, to look at. From close up it is easy to miss.
+- The hive at work (`view.forage`, off in the demo). Seven in ten bees on the outer ball forage: one flies out to a
+  flower (one on its side of the ball, more likely), hovers at its face 3 to 6 s filling its pollen baskets, flies home
+  and lands a centimetre or so from a cell of the comb, walks to it (slowing as it gets there, or it circles it;
+  pushing through a crowd rather than stopping), works on it head down 2 to 4 s and goes again. One such load fills
+  a cell, and a full one is covered flat yellow, as printed (no light, no shade on it), up to the seam round it,
+  coming in over a second. Full cells are emptied after one to three minutes and half-done ones fall back, so the comb never
+  fills: some three in ten cells at a time. A forager picks a cell begun or next to full ones, more likely, so the
+  comb grows in patches; none near the lens. One in seven is a nurse: it goes in at a hole to the brood, stays 12 to
+  32 s, comes out, and goes in again soon. The rest wander as before.
+- The comb's cells are the seams' net's own (30 to an icosahedron's edge, some nine thousand), thirty patches of them
+  full from the start; its state, full and worked, in a small float texture, a row a face, that the ball's shader
+  reads by face and lattice point, sent again only when a cell's honey has moved. The chalk's grey is kept off them.
+- The meadow (`src/flowers.ts`, `?noflowers` for none): flowers growing inwards from a sphere six radii
+  round (`MEADOW`), their stems longer than set (`stems` in the layout, 1.6),
+  their heads to the hive. A species is made from parts, as a game makes creatures: a
+  stem (how tall, how bent, up to two leaves); a flower: petals (how many, how long and wide, where widest, how
+  pointed, rising, curling, hollow; in rings, each inside rising more and shorter, by `stack` and `shrink`; each petal
+  a little uneven, by `ruffle`; a colour at the tip and one at the base, the base's ending sharply in an eye, by
+  `eye`; the inner rings' tips a colour of their own), a domed middle (with no petals: a bead), green sepals under
+  them (a few long ones, or a ruff of threads), dark stamens round the middle (`stamens`); how large the flowers are
+  (`size`, the stem as it is); and how the flowers sit (`form`): one alone, or many small ones on rays
+  from one point (an umbel, and with `umbellet` an umbel of umbels), on forking twigs (a spray) or up a stalk (a
+  spike); or, `form: 'grass'`, no flower, long thin straws (the lab can make one; the meadow has none). Many small
+  ones are drawn plainer (a petal of four triangles, not 36); a big one finer, the larger its petals the more strips
+  to one (up to three times as many each way), and a ruffled one crinkled towards its edge, as tissue.
+- Its species are a meadow sown from seed, fifteen, each set by hand after the real one (`KNOWN`): corncockle (klätt,
+  pale inside, rose out to the edge, its long sepals out past the petals), dill and fennel (umbels of umbels of yellow
+  buttons, tall, fennel the wider), borage (gurkört, blue stars, a small dark violet star standing up in each, green
+  sepals between the petals), pot marigold (ringblomma, two rings of rays, yellow-orange at heart to orange), cornflower
+  (blåklint, ragged blue funnels), coriander (long rays, a few tiny white flowers at the end of each), buckwheat
+  (bovete, white clusters, pink at heart), gypsophila (sommarslöja, a big cloud of small white flowers), flax (lin, a
+  sky-blue saucer), malope (praktmalva, a big magenta funnel, wine-red deep inside), lucerne (lusern, a spike of purple
+  pea flowers), love-in-a-mist (jungfrun i det gröna, pale blue in a ruff of green threads), corn poppy (kornvallmo,
+  four big crinkled scarlet petals black at the base, a ring of black stamens round the pod; one here and there, never
+  a patch of them: `leads: 0`) and cowherb (såpnejlika, small pink flowers on twigs). How common
+  each is (`common`): the small single flowers often, the tall many-flowered ones (dill, fennel,
+  coriander, gypsophila) seldom. Seventy patches, twenty to thirty-six plants each, running into one
+  another so the sphere is covered, a species leading each (one that leads: `leads`) and a little over half its plants any other (`mix`), each drawn by how common it is; each
+  turned, sized and shaded a little its own way; a mesh a species, instanced (some two thousand plants, five hundred
+  to three thousand triangles each). A petal lets light through (a share of its colour is its own light), so one
+  turned from the sun is not dark. What the camera would see from behind is not drawn: a plant on the
+  camera's side of the meadow's middle (seen from outside, it would stand between the camera and the hive), or rooted
+  behind the camera or just in front of it (it would reach in big from the edge of the view). It sinks into its root
+  as it comes to be hidden, in the vertex shader, so none pops (`flowerCull`, a uniform all flower materials share,
+  turns it off). The wind sways every plant, in the vertex shader too: one way across the world, gusting, in waves
+  that run over the meadow (the phase by where the plant is rooted), a plant bending across its own up the more the
+  higher along it, as the height squared, so the tall ones sway most (`flowerTime`, seconds, moved by the page on each
+  frame; `SWAY` how far). The meadow has no floor: a plant fades into the paper over its lowest 5 cm, so no stem ends
+  cut off (`FADE`; in the hive by alpha, which the post chain lays over the paper, in the lab into its grey:
+  `flowerPaper`, `flowerPaperDrawn`). Levels of detail: each species is made twice, whole and far (a coarser stem
+  and leaves, a flower alone in 3 by 2 strips a petal, the small flowers of many-flowered heads a dot each, a flat
+  pentagon halfway between its petals' base and tip colours, or a bead, the twigs flat strips, an umbellet's own twigs
+  gone), five to eight times fewer triangles. Every 0.2 s the page sorts the plants: those the vertex shader would hide
+  whole (with a margin, as the camera moves on) not drawn at all, the rest whole from 300 px tall on the screen, far
+  below (a margin either way, so none flickers). The hive's flowers from some 1.9M triangles to 0.8M (`FLOWER_LOD`;
+  `?flowerlod=N` whole from N px, 0 all whole; the lab's `?far` shows the row and the one in their far detail).
+  Tried and off by default: a lawn, the sphere the meadow is rooted in, green all
+  over and mottled by value noise (`LAWN`; the lab's `lawn` toggles it); and a tuft of turf round every root, grass as shells (eight discs 5 cm across stacked 2.2 cm up
+  the stem, the blades cut from each in the fragment shader), 112 triangles a tuft (`TURF`; the lab's `turf` slider
+  scales it, 0 none). `?flowerseed=N` lays the patches out another way.
+- The flower lab, `?flowers` (`src/flowerLab.ts`; `src/entry.ts` loads it or the hive, not both): the meadow alone,
+  on a light grey (a white flower shows). Three views, `?flowers=sphere|row|one`: the meadow alone, as round the hive,
+  nothing in the middle, the species side by side, the one picked, turning, seen a little from above. Its panel: the seed
+  (new for another: where the patches fall); the species, `all` or one (its name on hover), picking one isolating it
+  in every view (in the sphere only its plants are shown); for the one picked, its name, reroll (drawn at random, its
+  form and size kept) and reset (back as set by hand), how its flowers sit, its five colours and a slider per choice
+  (going a little past what is drawn); the patches (how many, fewest and most plants to one, how wide, how mixed, how long the stems); and
+  copy json (the one picked alone, or all, with the seed and the layout), or keep for the hive: in dev the hive's
+  meadow is then the lab's, until forgotten (what was kept with other species is not used).
 - What is further from the hive is darker (`dim` in the post chain, by distance from the middle in the fluff pass):
   nothing within a radius and a half and a bit, nearly black at 2.6 radii.
 

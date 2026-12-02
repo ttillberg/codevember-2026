@@ -10,6 +10,7 @@ import { makeHive, lightOn, type Hive } from './hive';
 import { makePost, gpuMs } from './post';
 import { noiseTexture } from './noise';
 import { makeBuzz } from './buzz';
+import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
 
 const query = new URLSearchParams(location.search);
 // The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
@@ -18,15 +19,57 @@ const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 1000;
 const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, for looking at, holds still)
 // What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
 const tune = {
-  dof: Number(query.get('dof') ?? (crowd ? 4 : 0)), // blur away from the focus, 0 none
+  dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
   ssao: Number(query.get('ssao') ?? (crowd ? 1.8 : 0)), // dark in creases
-  look: Number(query.get('look') ?? (crowd ? 1 : 0)), // the colour grade, bloom and vignette
-  focus: 0, // cm, moved from where it is (the bees' backs): plus further from the camera
+  look: Number(query.get('look') ?? (crowd ? 0.4 : 0)), // the colour grade, bloom and vignette
+  focus: 0, // cm, moved from where it is (the bees' backs on the ball): plus further from the camera (the hive too: the ball and its bees always sharp)
   dim: crowd > 1 && query.has('dark') ? 1 : 0, // how dark what is far from the hive goes (only in the warm dark room)
   debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
 };
 const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 1)) || 1)); // ?balls=2: two balls, one inside the other (one is the default)
 let hive: Hive | undefined;
+let meadow: ReturnType<typeof makeFlowers> | undefined; // (the flowers round the hive, that the foragers fly out to)
+let meadowSaved: Saved | undefined; // (in dev, what the flower lab saved, if it did: its seed, species and layout)
+let meadowRadii = Number(query.get('meadow')) || MEADOW; // (?meadow=: so many radii of the ball out)
+if (query.has('flowerlod')) FLOWER_LOD.px = Number(query.get('flowerlod')); // (?flowerlod=N: whole from N px tall, 0 all whole)
+if (query.get('cull') === '0') flowerCull.value = 0; // (?cull=0: every flower drawn, those behind the camera too)
+/** the meadow's species as tuned on the panel (?debug): each one's stem, flowers and how many of it, times as set,
+ * and whether it is alone (solo) or gone (mute; both only shown, the meadow the same) */
+type Tweak = { stem: number; size: number; amount: number; solo: boolean; mute: boolean };
+const untweaked = (): Tweak => ({ stem: 1, size: 1, amount: 1, solo: false, mute: false });
+let tweaks: Tweak[] = [];
+const meadowBase = () => (meadowSaved?.species ?? meadowSpecies()).map(complete);
+const meadowSeed = () => meadowSaved?.seed ?? (Number(query.get('flowerseed')) || 7);
+/** a species as tuned: what it would be set to (to copy into the known ones) */
+const tuned = (sp: Species, t: Tweak = untweaked()): Species =>
+  ({ ...sp, height: +(sp.height * t.stem).toFixed(2), size: +(sp.size * t.size).toFixed(2), common: +(sp.common * t.amount).toFixed(2) });
+/** each species' meshes shown as the panel says: the soloed ones alone, if any are; else all but the muted */
+function showSpecies() {
+  if (!meadow) return;
+  const solo = tweaks.some((t) => t.solo);
+  for (const m of meadow.group.children) {
+    const t = tweaks[m.userData.kind];
+    if (t) m.visible = solo ? t.solo : !t.mute;
+  }
+}
+/** the meadow round the hive, `radii` of its ball out, made again when the panel moves it (the same seed: the same
+ * plants, so a bee flying to one still finds it), shown and worked as the one before was */
+function plantMeadow(radii: number) {
+  if (!hive) return;
+  const base = meadowBase();
+  if (tweaks.length !== base.length) tweaks = base.map(untweaked);
+  const shown = meadow ? meadow.group.visible : !demo, working = meadow ? hive.view.forage === meadow : !demo;
+  if (meadow) {
+    hive.group.remove(meadow.group);
+    meadow.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(), (o.material as THREE.Material).dispose(); });
+  }
+  meadowRadii = radii;
+  meadow = makeFlowers(hive.radius * radii, seeded(meadowSeed()), base.map((sp, i) => tuned(sp, tweaks[i])), meadowSaved?.layout);
+  hive.group.add(meadow.group);
+  meadow.group.visible = shown;
+  showSpecies();
+  if (working) hive.view.forage = meadow;
+}
 // ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
 // button, starts it; the button and the m key then switch it. ?mute starts it off.
 const buzz = crowd ? makeBuzz() : undefined;
@@ -1118,10 +1161,17 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
       sparse: mesh === body ? cheapBody : mesh === eyes ? cheapEye : undefined,
     })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : query.has('hive') ? undefined : 10)); // (one bee: on the ball a crowd of 2000 has; the default crowd: a ball of 10 cm, half of them in the air)
     scene.add(hive.group);
+    // the meadow: flowers growing inwards from a sphere round the hive, its tallest reaching in near the bees (?noflowers:
+    // none, the bees on their rounds as before)
+    if (!query.has('noflowers')) {
+      if (import.meta.env.DEV) try { meadowSaved = JSON.parse(localStorage.getItem(SAVED) ?? 'null') ?? undefined; } catch { /* none */ }
+      if (meadowSaved?.v !== SAVED_V) meadowSaved = undefined; // (kept with other species: not these)
+      plantMeadow(meadowRadii);
+    }
     // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
     // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
     // degrees a crowd opens through that is 1.3 radii (a wide lens close), with 30 four (that is scale 1).
-    camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 45, FOV[0], FOV[1]);
+    camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 30, FOV[0], FOV[1]);
     camera.updateProjectionMatrix();
     // (far enough that the ball is some three quarters of the picture's height, the bees in the air round it)
     const away = THREE.MathUtils.clamp(hive.radius / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.72), hive.radius * 1.15, hive.radius * 6);
@@ -1318,6 +1368,93 @@ function postSettings() {
   return box;
 }
 
+/** the meadow, live: how far out it grows, and whether the flowers behind the camera are hidden */
+function meadowSettings() {
+  const box = document.createElement('details');
+  box.className = 'size post';
+  const title = document.createElement('summary');
+  title.textContent = 'meadow';
+  const label = document.createElement('label');
+  label.className = 'size lens';
+  const slide = document.createElement('input'), says = document.createElement('span');
+  Object.assign(slide, { type: 'range', min: '1.5', max: '8', step: '0.1', value: String(meadowRadii) });
+  const show = () => (says.textContent = `${Number(slide.value).toFixed(1)} r`);
+  let later = 0;
+  slide.oninput = () => { show(); clearTimeout(later); later = window.setTimeout(() => plantMeadow(Number(slide.value)), 120); }; // (made again once it rests)
+  show();
+  label.append('radius', slide, says);
+  const cull = document.createElement('button'), buttons = document.createElement('div');
+  const say = () => { cull.textContent = `hide behind camera: ${flowerCull.value ? 'on' : 'off'}`; cull.classList.toggle('on', !!flowerCull.value); };
+  cull.onclick = () => { flowerCull.value = flowerCull.value ? 0 : 1; say(); };
+  say();
+  buttons.className = 'poses';
+  buttons.append(cull);
+  box.append(title, label, buttons);
+  return box;
+}
+
+/** a line a species: solo, mute, its json; its stem, its flowers and how many of it, times as set (the meadow made
+ * again once a slider rests); and every species' json at once, or all back as set */
+function speciesSettings() {
+  const box = document.createElement('details');
+  box.className = 'size post species';
+  const title = document.createElement('summary');
+  title.textContent = 'species';
+  const list = document.createElement('div');
+  let later = 0;
+  const replant = () => { clearTimeout(later); later = window.setTimeout(() => plantMeadow(meadowRadii), 250); };
+  const button = (text: string, act: (b: HTMLButtonElement) => void, on = false) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.classList.toggle('on', on);
+    b.onclick = () => act(b);
+    return b;
+  };
+  const copy = (b: HTMLButtonElement, what: unknown) => {
+    void navigator.clipboard?.writeText(JSON.stringify(what, null, 2));
+    const was = b.textContent;
+    b.textContent = 'copied';
+    setTimeout(() => (b.textContent = was), 900);
+  };
+  const render = () => {
+    list.replaceChildren();
+    const base = meadowBase();
+    base.forEach((sp, i) => {
+      const t = tweaks[i] ?? (tweaks[i] = untweaked());
+      const head = document.createElement('div'), name = document.createElement('span');
+      head.className = 'poses kind';
+      name.className = 'name';
+      name.textContent = `${i + 1} ${sp.name ?? ''}`;
+      const solo = button('solo', (b) => { t.solo = !t.solo; b.classList.toggle('on', t.solo); showSpecies(); }, t.solo);
+      const mute = button('mute', (b) => { t.mute = !t.mute; b.classList.toggle('on', t.mute); showSpecies(); }, t.mute);
+      head.append(name, solo, mute, button('json', (b) => copy(b, tuned(sp, t))));
+      list.append(head);
+      const slider = (label: string, key: 'stem' | 'size' | 'amount', min: number, max: number) => {
+        const row = document.createElement('label'), slide = document.createElement('input'), says = document.createElement('span');
+        row.className = 'size lens';
+        Object.assign(slide, { type: 'range', min: String(min), max: String(max), step: '0.05', value: String(t[key]) });
+        const show = () => (says.textContent = `×${Number(slide.value).toFixed(2)}`);
+        slide.oninput = () => { t[key] = Number(slide.value); show(); replant(); };
+        show();
+        row.append(label, slide, says);
+        list.append(row);
+      };
+      slider('stem', 'stem', 0.3, 2.5);
+      slider('size', 'size', 0.3, 3);
+      slider('amount', 'amount', 0, 3);
+    });
+  };
+  const top = document.createElement('div');
+  top.className = 'poses';
+  top.append(
+    button('copy all json', (b) => copy(b, { seed: meadowSeed(), species: meadowBase().map((sp, i) => tuned(sp, tweaks[i])), layout: meadowSaved?.layout ?? LAYOUT })),
+    button('reset all', () => { tweaks = meadowBase().map(untweaked); render(); plantMeadow(meadowRadii); }),
+  );
+  render();
+  box.append(title, top, list);
+  return box;
+}
+
 function scaleSlider() {
   const size = document.createElement('label');
   size.className = 'size';
@@ -1381,7 +1518,7 @@ function hiveBench() {
   const hold = pauseButton();
   hold.className = 'fold';
   const refs = refButtons(true);
-  el.append(back, hold, lightButton(), scaleSlider(), lensSlider(), qualityButtons(), ...(post ? [postSettings()] : []), ...(refs ? [refs] : []), readout);
+  el.append(back, hold, lightButton(), scaleSlider(), lensSlider(), qualityButtons(), ...(post ? [postSettings()] : []), ...(meadow ? [meadowSettings(), speciesSettings()] : []), ...(refs ? [refs] : []), readout);
   document.body.append(el);
 }
 
@@ -1693,6 +1830,8 @@ function lightButton() {
 const FLUFF = Number(query.get('fluff') ?? 1);
 const post = FLUFF > 0 ? makePost(renderer) : undefined;
 const paper = post?.paper ?? { value: new THREE.Color(0xe8e3d6) };
+flowerPaper.value = paper.value; // (a stem fades into the paper at its root: by alpha through the post chain, else into its colour)
+flowerPaperDrawn.value = post ? 0 : 1;
 const spread = post?.spread ?? { value: 3 };
 const drew = { tris: 0, calls: 0 };
 
@@ -1700,6 +1839,8 @@ function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
     const focus = choreFocus ?? Math.max(0.15, camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus);
+    flowerTime.value = performance.now() / 1000; // (the wind in the meadow)
+    if (meadow?.group.visible) meadow.lod(camera, renderer.domElement.height, performance.now() / 1000); // (far plants in fewer triangles)
     const done = post.render(scene, camera, { focus, dof: tune.dof * lensOpen, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
     drew.tris = done.tris;
     drew.calls = done.calls;
@@ -1824,6 +1965,8 @@ window.addEventListener('keydown', (e) => {
   // the demo: the song from the top (a key is a touch: it may make sound), the dance keeping time with it
   demo = true;
   choreLeft = 0;
+  if (hive) hive.view.forage = null; // (the dance: the bees on their rounds, no meadow)
+  if (meadow) meadow.group.visible = false;
   document.body.append(fade);
   if (buzz) (buzz.muted = false), buzz.song(), buzz.start(), saySound();
 });
@@ -2019,12 +2162,18 @@ function choreograph() {
 }
 /** after the controls: the camera looks where the dance has it look (the bee) */
 // ---- without the demo: a slow drift ------------------------------------------------------------------------------------
-// The camera over the ball, looking straight down at the bees under it, turning slowly about its own axis; it glides
-// (by the ball's polar coordinates, a great circle) to another place on the ball, and another, and all the while rises,
-// from a bee's length over their backs to where the whole ball is in the picture, and stays there. A hand on it takes
-// over; let go, it eases back into the drift from where it was left.
-const DRIFT = { from: 2.2, to: 22, out: Number(query.get('out')) || 150, glide: 12, roll: 0.05 }; // (cm over the backs, at first and at last; s to get out there (?out=), s a glide; radians a second)
-let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1, idleBias = 0; // (idleBias: cm nearer or further than the rise, where a hand left it)
+// The camera over the ball, looking straight down at its middle, turning slowly about its own axis; it glides (by the
+// ball's polar coordinates, a great circle) to another place on the ball, and another, as far out as scale 0.72: the
+// ball, the bees in the air and the meadow round them in the picture, from the first frame. With ?out=N it starts
+// instead a bee's length over their backs and rises out there in N s. A hand on it takes over; let go, it eases back
+// into the drift from where it was left.
+const DRIFT = { scale: 0.72, from: 2.2, out: Number(query.get('out')) || 0, glide: 12, roll: 0.05 }; // (how far out, as a scale; with ?out=, cm over the backs at first and s to get out; s a glide; radians a second)
+/** how far over the bees' backs the drift has the camera now, cm */
+const driftHeight = () => {
+  const far = home / DRIFT.scale - hive!.radius;
+  return DRIFT.out ? THREE.MathUtils.lerp(DRIFT.from, far, smooth(Math.min(1, idleT / DRIFT.out))) : far;
+};
+let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1, idleBias = 0; // (idleBias: cm nearer or further than the drift, where a hand left it)
 const idleA = new THREE.Vector3(), idleB = new THREE.Vector3(0, 0, 1), idleDir = new THREE.Vector3(), idleUp = new THREE.Vector3(0, 1, 0);
 const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
 function drift() {
@@ -2038,7 +2187,7 @@ function drift() {
     idleGlide = 0;
     if (!idleLast) idleUp.copy(camera.up); // (after a hand on it, the roll it had)
     // (and as far out as the hand left it: the drift never pulls it in or out to where the rise had got to)
-    else idleBias = camera.position.length() - hive!.radius - THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out)));
+    else idleBias = camera.position.length() - hive!.radius - driftHeight();
     idleCaught.pos.copy(camera.position);
     idleCaught.look.copy(controls.target);
     idleCaught.up.copy(camera.up);
@@ -2063,7 +2212,7 @@ function drift() {
   else idleDir.copy(idleA).multiplyScalar(Math.sin((1 - k) * arc) / Math.sin(arc)).addScaledVector(idleB, Math.sin(k * arc) / Math.sin(arc));
   idleDir.normalize();
   // the rise, and the roll (up carried along with the camera, and turned about its view)
-  const h = Math.max(0.9, THREE.MathUtils.lerp(DRIFT.from, DRIFT.to, smooth(Math.min(1, idleT / DRIFT.out))) + idleBias);
+  const h = Math.max(0.9, driftHeight() + idleBias);
   idleUp.addScaledVector(idleDir, -idleUp.dot(idleDir));
   if (idleUp.lengthSq() < 1e-6) idleUp.set(1, 0, 0).addScaledVector(idleDir, -idleDir.x);
   idleUp.normalize().applyAxisAngle(idleDir, DRIFT.roll * dt);
@@ -2459,7 +2608,7 @@ function title(song: number) {
     return !!place.applyMatrix4(cInv);
   };
   // a lens zoom of 5 per cent across the hold
-  camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 45, FOV[0], FOV[1]) * (1 - 0.05 * smooth(THREE.MathUtils.clamp((song - 328) / 32, 0, 1)));
+  camera.fov = THREE.MathUtils.clamp(Number(query.get('fov')) || 30, FOV[0], FOV[1]) * (1 - 0.05 * smooth(THREE.MathUtils.clamp((song - 328) / 32, 0, 1)));
   camera.updateProjectionMatrix();
 }
 

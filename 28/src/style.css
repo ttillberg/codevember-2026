@@ -49,6 +49,11 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 @media (max-width: 640px) { .bench { max-height: 45vh; width: 270px; } }
 
 .bench .refs button { border-style: dashed; }
+/* the flower lab (?flowers): its panel is a bench, at the top */
+.bench.flowers { top: max(16px, env(safe-area-inset-top)); bottom: auto; }
+.bench.flowers .head { align-self: center; margin-right: 4px; }
+.bench.flowers input[type="number"] { font: inherit; padding: 5px 8px; border: 1px solid #1c1c1c; border-radius: 99px; background: none; }
+.bench.flowers input[type="color"] { width: 100%; height: 18px; padding: 0; border: 0; background: none; }
 /* folded away: only the button that opens it again */
 .bench .fold { display: block; margin: 0 0 8px auto; border: 0; padding: 4px 8px; }
 .bench.shut { width: auto; padding: 6px; }
@@ -58,6 +63,9 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .bench .quality { margin-bottom: 6px; }
 .bench details.post { margin-bottom: 6px; }
 .bench details.post summary { padding: 2px 0 6px; }
+.bench .species .kind { align-items: center; margin: 10px 0 4px; }
+.bench .species .kind .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench .species .kind button { padding: 3px 7px; }
 .bench .quality button { padding: 4px 8px; }
 .bench label.size { grid-template-columns: 54px 1fr 46px; margin-bottom: 4px; }
 .bench label.lens { grid-template-columns: 54px 1fr 84px; }
