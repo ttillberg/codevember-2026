@@ -12,6 +12,7 @@ export interface DiskProgram {
 }
 
 const STORAGE_KEY = 'codevember-2026-day22-1541-disk-v1';
+const SEQ_STORAGE_KEY = 'codevember-2026-day22-1541-seq-v1';
 
 // Built-in playable C64 BASIC V2 programs stored on "GAMES DISK 84"
 const BUILTIN_PROGRAMS: DiskProgram[] = [
@@ -245,6 +246,8 @@ export class C64FloppyDisk {
   inserted = true;
 
   private programs = new Map<string, DiskProgram>();
+  private seqFiles = new Map<string, string>();
+  private dosStatus = '00, OK,00,00';
 
   constructor() {
     this.loadFromStorage();
@@ -252,6 +255,7 @@ export class C64FloppyDisk {
 
   private loadFromStorage() {
     this.programs.clear();
+    this.seqFiles.clear();
     for (const p of BUILTIN_PROGRAMS) {
       this.programs.set(p.name, {
         name: p.name,
@@ -283,6 +287,18 @@ export class C64FloppyDisk {
           }
         }
       }
+      const rawSeq = localStorage.getItem(SEQ_STORAGE_KEY);
+      if (rawSeq) {
+        const savedSeq = JSON.parse(rawSeq) as unknown;
+        if (savedSeq && typeof savedSeq === 'object' && !Array.isArray(savedSeq)) {
+          for (const [k, v] of Object.entries(savedSeq as Record<string, unknown>)) {
+            if (typeof v === 'string') {
+              const upper = k.trim().toUpperCase().slice(0, 16);
+              if (upper) this.seqFiles.set(upper, v);
+            }
+          }
+        }
+      }
     } catch {
       // Ignore storage restrictions
     }
@@ -300,12 +316,178 @@ export class C64FloppyDisk {
     }
   }
 
-  listEntries(): { name: string; blocks: number }[] {
-    const out: { name: string; blocks: number }[] = [];
+  private persistSeqFiles() {
+    try {
+      const obj: Record<string, string> = {};
+      for (const [k, v] of this.seqFiles) obj[k] = v;
+      localStorage.setItem(SEQ_STORAGE_KEY, JSON.stringify(obj));
+    } catch {
+      // Ignore quota/private mode errors
+    }
+  }
+
+  getStatus(): string {
+    return this.dosStatus;
+  }
+
+  setStatus(status: string) {
+    this.dosStatus = status;
+  }
+
+  private normalizeFileName(raw: string): string {
+    return raw.trim().replace(/^@/, '').replace(/^0:/, '').toUpperCase().slice(0, 16);
+  }
+
+  private matchesWildcard(name: string, pattern: string): boolean {
+    let ni = 0;
+    let pi = 0;
+    while (pi < pattern.length) {
+      const pc = pattern[pi];
+      if (pc === '*') return true;
+      if (ni >= name.length) return false;
+      if (pc !== '?' && pc !== name[ni]) return false;
+      ni++;
+      pi++;
+    }
+    return ni === name.length;
+  }
+
+  hasSeq(rawName: string): boolean {
+    const clean = this.normalizeFileName(rawName);
+    return clean.length > 0 && this.seqFiles.has(clean);
+  }
+
+  readSeq(rawName: string): string | null {
+    const clean = this.normalizeFileName(rawName);
+    if (!clean) {
+      this.dosStatus = '30, SYNTAX ERROR,00,00';
+      return null;
+    }
+    const exact = this.seqFiles.get(clean);
+    if (exact !== undefined) {
+      this.dosStatus = '00, OK,00,00';
+      return exact;
+    }
+    if (clean.includes('*') || clean.includes('?')) {
+      for (const [k, v] of this.seqFiles) {
+        if (this.matchesWildcard(k, clean)) {
+          this.dosStatus = '00, OK,00,00';
+          return v;
+        }
+      }
+    }
+    this.dosStatus = '62, FILE NOT FOUND,00,00';
+    return null;
+  }
+
+  writeSeq(rawName: string, content: string, overwrite = true): { ok: boolean; status: string } {
+    const clean = this.normalizeFileName(rawName);
+    if (!clean || clean === '$') {
+      this.dosStatus = '30, SYNTAX ERROR,00,00';
+      return { ok: false, status: this.dosStatus };
+    }
+    if (!overwrite && this.seqFiles.has(clean)) {
+      this.dosStatus = '63, FILE EXISTS,00,00';
+      return { ok: false, status: this.dosStatus };
+    }
+    this.seqFiles.set(clean, content);
+    this.persistSeqFiles();
+    this.dosStatus = '00, OK,00,00';
+    return { ok: true, status: this.dosStatus };
+  }
+
+  scratch(rawPattern: string): number {
+    const clean = this.normalizeFileName(rawPattern);
+    if (!clean) return 0;
+    let count = 0;
+    for (const key of Array.from(this.seqFiles.keys())) {
+      if (this.matchesWildcard(key, clean)) {
+        this.seqFiles.delete(key);
+        count++;
+      }
+    }
+    let prgDeleted = false;
+    for (const [key, prog] of Array.from(this.programs.entries())) {
+      if (!prog.builtin && this.matchesWildcard(key, clean)) {
+        this.programs.delete(key);
+        prgDeleted = true;
+        count++;
+      }
+    }
+    if (count > 0) this.persistSeqFiles();
+    if (prgDeleted) this.persistUserPrograms();
+    return count;
+  }
+
+  /** Execute a Commodore 1541 DOS command channel (secondary address 15) string. */
+  execCommand(rawCmd: string): string {
+    const cmd = rawCmd.trim();
+    if (!cmd) return this.dosStatus;
+
+    const upper = cmd.toUpperCase();
+    // Scratch: S:pattern, S0:pattern, SCRATCH:pattern
+    const scratchMatch = upper.match(/^(?:S(?:CRATCH)?)(?:0)?\s*:\s*(.+)$/);
+    if (scratchMatch) {
+      const patterns = scratchMatch[1].split(',').map((p) => p.trim()).filter(Boolean);
+      let total = 0;
+      for (const pat of patterns) total += this.scratch(pat);
+      this.dosStatus = `01, FILES SCRATCHED,${String(total).padStart(2, '0')},00`;
+      return this.dosStatus;
+    }
+
+    // Rename: R0:new=old
+    const renameMatch = upper.match(/^(?:R(?:ENAME)?)(?:0)?\s*:\s*([^=]+)=(.+)$/);
+    if (renameMatch) {
+      const dst = this.normalizeFileName(renameMatch[1]);
+      const src = this.normalizeFileName(renameMatch[2]);
+      if (!dst || !src) {
+        this.dosStatus = '30, SYNTAX ERROR,00,00';
+        return this.dosStatus;
+      }
+      if (this.seqFiles.has(dst) || this.programs.has(dst)) {
+        this.dosStatus = '63, FILE EXISTS,00,00';
+        return this.dosStatus;
+      }
+      const seqVal = this.seqFiles.get(src);
+      if (seqVal !== undefined) {
+        this.seqFiles.delete(src);
+        this.seqFiles.set(dst, seqVal);
+        this.persistSeqFiles();
+        this.dosStatus = '00, OK,00,00';
+        return this.dosStatus;
+      }
+      const prgVal = this.programs.get(src);
+      if (prgVal && !prgVal.builtin) {
+        this.programs.delete(src);
+        this.programs.set(dst, { ...prgVal, name: dst });
+        this.persistUserPrograms();
+        this.dosStatus = '00, OK,00,00';
+        return this.dosStatus;
+      }
+      this.dosStatus = '62, FILE NOT FOUND,00,00';
+      return this.dosStatus;
+    }
+
+    // Initialize / Validate
+    if (/^(?:I(?:NITIALIZE)?|V(?:ALIDATE)?)0?$/.test(upper)) {
+      this.dosStatus = '00, OK,00,00';
+      return this.dosStatus;
+    }
+
+    this.dosStatus = '30, SYNTAX ERROR,00,00';
+    return this.dosStatus;
+  }
+
+  listEntries(): { name: string; blocks: number; type: 'PRG' | 'SEQ' }[] {
+    const out: { name: string; blocks: number; type: 'PRG' | 'SEQ' }[] = [];
     for (const prog of this.programs.values()) {
       const chars = Object.values(prog.lines).reduce((acc, s) => acc + s.length + 6, 0);
       const blocks = Math.max(1, Math.ceil(chars / 120));
-      out.push({ name: prog.name, blocks });
+      out.push({ name: prog.name, blocks, type: 'PRG' });
+    }
+    for (const [name, content] of this.seqFiles) {
+      const blocks = Math.max(1, Math.ceil(content.length / 254));
+      out.push({ name, blocks, type: 'SEQ' });
     }
     return out;
   }
@@ -322,7 +504,7 @@ export class C64FloppyDisk {
     for (const e of entries) {
       const numCol = String(e.blocks).padEnd(5, ' ');
       const quoted = `"${e.name}"`.padEnd(19, ' ');
-      lines.push(`${numCol}${quoted}PRG`);
+      lines.push(`${numCol}${quoted}${e.type}`);
     }
     lines.push(`${freeBlocks} BLOCKS FREE.`);
     return lines;
