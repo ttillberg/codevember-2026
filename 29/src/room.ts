@@ -331,76 +331,65 @@ export function buildRoom(photo: THREE.Texture, noise: THREE.Texture) {
 }
 
 /**
- * The wall the canvas is in, seen from the garden: not the gallery's, but the white wall of his last studio at
- * Giverny (built 1915 for the Nymphéas, Henri Manuel's photograph): plaster, lighter toward the top under the
- * glass roof, a greyer dado, a moulding along the top, the wires the great canvases were hung from. Turn round
- * in the garden and the picture you came through hangs in it. Only its garden side is drawn (from the room,
- * and from where he stood, it is not seen), and it writes no thing for the smudge pass.
+ * The canvas you came through, seen from the garden: no wall round it. It hangs in the air where it hung, in a
+ * narrow frame of old gilding, where his canvas stood on its easel. From the pond the gallery is in it, and you
+ * walk back in through it (main.ts); from behind, where he stood, it is his picture, the museum's photograph of
+ * it, in front of what it is of. It writes no thing for the smudge pass.
  */
-export function studioWall(noise: THREE.Texture) {
-  const W = 8, TOP = 7, BOTTOM = -0.3;
-  const shape = new THREE.Shape();
-  shape.moveTo(-W, BOTTOM).lineTo(W, BOTTOM).lineTo(W, TOP).lineTo(-W, TOP).closePath();
-  const hole = new THREE.Path();
-  const hw = CANVAS_W / 2, hh = CANVAS_H / 2, cy = CANVAS_C.y;
-  hole.moveTo(-hw, cy - hh).lineTo(-hw, cy + hh).lineTo(hw, cy + hh).lineTo(hw, cy - hh).closePath();
-  shape.holes.push(hole);
-  const geometry = new THREE.ShapeGeometry(shape);
-  geometry.rotateY(Math.PI); // facing the garden (−z)
-  geometry.translate(CANVAS_C.x, 0, CANVAS_C.z - 0.02);
-  const material = new THREE.ShaderMaterial({
+export function floatingFrame(noise: THREE.Texture, photo: THREE.Texture) {
+  const hw = CANVAS_W / 2, hh = CANVAS_H / 2, F = 0.065, D = 0.045;
+  const group = new THREE.Group();
+  const material = (face: 0 | 1) => new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: { uNoise: { value: noise } },
+    uniforms: { uNoise: { value: noise }, uPhoto: { value: photo } },
     vertexShader: /* glsl */ `
       out vec3 vWorld;
-      void main() { vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`,
+      out vec3 vNormal;
+      out vec2 vUv;
+      void main() {
+        vUv = uv;
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+      }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uNoise;
+      uniform sampler2D uNoise, uPhoto;
       in vec3 vWorld;
+      in vec3 vNormal;
+      in vec2 vUv;
       layout(location = 0) out vec4 outColor;
       layout(location = 1) out vec4 outGroup;
       void main() {
-        float y = vWorld.y, x = vWorld.x;
-        vec3 plaster = vec3(0.87, 0.85, 0.8);
-        // the light from the glass roof: lighter toward the top, warm, falling off to the floor
-        vec3 c = plaster * (0.68 + 0.32 * smoothstep(-0.3, 6.8, y));
-        // the plaster, close enough to touch: a broad mottle, then the sweeps of the trowel (long, each its own
-        // way), then a grain down to a millimetre, each octave turned so the noise never shows its tiling
-        vec2 w = vec2(x, y);
-        float m = texture(uNoise, w * 0.23).r * 0.6 + texture(uNoise, w * 0.61 + 0.37).g * 0.4;
-        mat2 t1 = mat2(0.94, 0.34, -0.34, 0.94), t2 = mat2(0.5, -0.87, 0.87, 0.5);
-        float sweep = texture(uNoise, (t1 * w) * vec2(0.9, 3.4) + 0.11).b - 0.5;
-        sweep += 0.6 * (texture(uNoise, (t2 * w) * vec2(1.6, 6.0) + 0.53).a - 0.5);
-        float grain = texture(uNoise, (t2 * w) * 7.3).r * 0.5 + texture(uNoise, (t1 * w) * 19.0 + 0.7).g * 0.3 + texture(uNoise, w * 53.0 + 0.2).b * 0.2;
-        // (the fine octaves fade out where they are finer than a pixel, so the far wall does not shimmer)
-        float px = max(fwidth(x), fwidth(y));
-        grain = mix(0.5, grain, 1.0 - smoothstep(0.004, 0.02, px));
-        c *= 0.94 + 0.09 * m + 0.05 * sweep + 0.07 * (grain - 0.5);
-        // a little warmer where the plaster is thicker, a little greyer in the hollows
-        c = mix(c, c * vec3(1.02, 1.0, 0.95), smoothstep(0.1, 0.4, sweep));
-        // a greyer dado below a rail; the rail itself catches the light on top and throws a line of shadow under
-        if (y < 1.0) c *= 0.88;
-        c *= 1.0 + 0.12 * smoothstep(0.025, 0.0, abs(y - 1.02)) - 0.25 * smoothstep(0.02, 0.0, abs(y - 0.97));
-        // a skirting along the floor, and the moulding along the top
-        if (y < 0.0) c *= 0.75;
-        c *= 1.0 - 0.3 * smoothstep(0.12, 0.0, abs(y - 6.75));
-        // the wires, hanging down from the top to where the great canvases were hung: thin, and drawn clean
-        for (int i = 0; i < 4; i++) {
-          float wx = float[4](-6.1, -3.3, 3.6, 6.4)[i];
-          float aa = fwidth(x) * 1.2;
-          float wire = (1.0 - smoothstep(0.004, 0.004 + aa, abs(x - wx))) * step(2.3, y) * step(y, 6.7);
-          c = mix(c, vec3(0.3, 0.28, 0.26), wire * 0.85);
-          // and the hook at its foot
-          c = mix(c, vec3(0.25, 0.23, 0.2), (1.0 - smoothstep(0.012, 0.012 + aa, length(vec2(x - wx, (y - 2.3) * 1.6)))) * 0.9);
+        vec3 c;
+        if (${face} == 1) {
+          // the picture, as it is in the photograph
+          c = pow(texture(uPhoto, vUv).rgb, vec3(1.0 / 2.2));
+        } else {
+          // the gilding, worn: gold, the bole showing red-brown where it is rubbed, darker in the hollows,
+          // the light from above on the top of each bar
+          vec2 w = vWorld.xy + vWorld.zz;
+          float wear = texture(uNoise, w * 0.9).r * 0.7 + texture(uNoise, w * 2.3 + 0.3).g * 0.3;
+          c = mix(vec3(0.74, 0.58, 0.3), vec3(0.55, 0.4, 0.2), smoothstep(0.3, 0.7, wear));
+          c = mix(c, vec3(0.45, 0.24, 0.15), 0.6 * smoothstep(0.74, 0.86, wear));
+          c *= 0.82 + 0.28 * max(vNormal.y, 0.0) + 0.06 * (texture(uNoise, w * 9.0).b - 0.5);
+          // the inner edge, toward the canvas, in shadow
+          float inner = max(abs(vWorld.x - ${CANVAS_C.x.toFixed(3)}) - ${hw.toFixed(3)}, abs(vWorld.y - ${CANVAS_C.y.toFixed(3)}) - ${hh.toFixed(3)});
+          c *= 0.7 + 0.3 * smoothstep(0.0, 0.03, inner);
         }
-        // the shadow round the opening, where the stretcher stands off the wall
-        float dx = abs(x - ${CANVAS_C.x.toFixed(3)}) - ${hw.toFixed(3)}, dy = abs(y - ${cy.toFixed(3)}) - ${hh.toFixed(3)};
-        c *= 1.0 - 0.3 * smoothstep(0.12, 0.0, max(dx, dy)) * step(0.0, max(dx, dy));
         outColor = vec4(c, 1.0);
         outGroup = vec4(0.0);
       }`,
   });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = -1;
-  return mesh;
+  const gilt = material(0);
+  // the four bars of the frame, with a little depth: edge on it is still a line of gold
+  for (const [x, y, w, h] of [[0, hh + F / 2, 2 * (hw + F), F], [0, -hh - F / 2, 2 * (hw + F), F], [hw + F / 2, 0, F, 2 * hh], [-hw - F / 2, 0, F, 2 * hh]]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, D), gilt);
+    bar.position.set(CANVAS_C.x + x, CANVAS_C.y + y, CANVAS_C.z + D / 2 - 0.02);
+    group.add(bar);
+  }
+  // the picture, toward where he stood (from the pond it is not drawn: there it is the way into the gallery)
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(CANVAS_W, CANVAS_H), material(1));
+  face.position.set(CANVAS_C.x, CANVAS_C.y, CANVAS_C.z + 0.005);
+  group.add(face);
+  return group;
 }

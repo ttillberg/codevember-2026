@@ -55,3 +55,42 @@ export function createSky(noise: THREE.Texture) {
   mesh.renderOrder = -1000;
   return mesh;
 }
+
+/**
+ * The bed of the water round the east of the pond (garden.ts, east): what shows between its strokes. The
+ * strokes on the water lie flat, and seen along it from your height even many leave it bare; there it was
+ * the dark of the ground. Now it is the deep blue and violet of the Nymphéas, a little lighter out in the
+ * middle, under the strokes, and nothing of the garden for the smudge pass.
+ */
+export function createWaterBed(noise: THREE.Texture, outline: [number, number][], shore: { z0: number; x0: number; slope: number }) {
+  const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const geometry = new THREE.ShapeGeometry(shape);
+  geometry.rotateX(-Math.PI / 2); // (x, −z) on the shape → (x, 0, z)
+  geometry.translate(0, -0.02, 0);
+  const material = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uNoise: { value: noise } },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      out vec3 vWorld;
+      void main() { vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uNoise;
+      in vec3 vWorld;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outGroup;
+      void main() {
+        // (toward his bank the water of today is land: the pond he painted ended there)
+        if (vWorld.z < ${shore.z0.toFixed(2)} + ${shore.slope.toFixed(3)} * (vWorld.x - (${shore.x0.toFixed(2)}))) discard;
+        vec2 w = vWorld.xz;
+        float k = texture(uNoise, w * 0.031).r * 0.6 + texture(uNoise, w * 0.09 + 0.4).g * 0.4;
+        vec3 deep = vec3(0.13, 0.16, 0.32), blue = vec3(0.27, 0.33, 0.55), violet = vec3(0.33, 0.29, 0.5);
+        vec3 c = mix(deep, mix(blue, violet, smoothstep(0.4, 0.7, texture(uNoise, w * 0.05 + 0.7).b)), smoothstep(0.3, 0.75, k));
+        outColor = vec4(c, 1.0);
+        outGroup = vec4(0.0);
+      }`,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = -1;
+  return mesh;
+}

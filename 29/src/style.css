@@ -108,9 +108,26 @@ body.notimeline .tube { opacity: 0; }
   .tube ol { width: 720px; margin: 0 50vw; }
 }
 
-/* top right: the canvas of the place you stand in (preview.ts) */
+/* top right, in the corner: the sound, on or off (main.ts) */
+.snd {
+  position: fixed; z-index: 4;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(11, 11, 13, 0.18); color: #f4f4f2; cursor: pointer;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1.5px rgba(244, 244, 242, 0.7);
+  transition: background 0.2s, box-shadow 0.2s, color 0.2s, transform 0.2s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.snd svg { display: block; }
+.snd:active { transform: scale(0.93); }
+/* off: the ring goes faint, the speaker is struck through */
+.snd.off { box-shadow: inset 0 0 0 1.5px rgba(244, 244, 242, 0.35); color: rgba(244, 244, 242, 0.6); }
+@media (hover: hover) { .snd:hover { background: rgba(244, 244, 242, 0.12); } }
+body.nosound .snd { display: none; }
+
+/* top right, under the sound: the canvas of the place you stand in (preview.ts) */
 .preview {
-  position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  position: fixed; z-index: 2; top: calc(max(24px, env(safe-area-inset-top)) + 48px); right: max(24px, env(safe-area-inset-right));
   width: 200px; margin: 0; color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
   transition: opacity 0.5s; text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
 }
@@ -122,14 +139,15 @@ body.notimeline .tube { opacity: 0; }
 .preview.noimage img { display: none; }
 .preview.none { opacity: 0; }
 @media (max-width: 640px) {
-  .preview { width: 96px; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .snd { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .preview { width: 96px; top: calc(max(16px, env(safe-area-inset-top)) + 46px); right: max(16px, env(safe-area-inset-right)); }
   .preview figcaption span { display: none; }
   .preview i { font-size: 10px; }
   .preview b { font-size: 9px; }
 }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .keymap, .clean .dock, .clean .tube, .clean .preview { display: none !important; }
+.clean .plate, .clean .keymap, .clean .dock, .clean .tube, .clean .preview, .clean .snd { display: none !important; }
 
 /* J: the museum's photograph left of the line, the garden painted from his eye right of it (juxtapose.ts) */
 .juxtapose { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
@@ -141,4 +159,4 @@ body.juxtaposed .juxtapose { display: block; }
   font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
 .juxtapose .l { left: max(24px, env(safe-area-inset-left)); }
 .juxtapose .r { right: max(24px, env(safe-area-inset-right)); }
-body.juxtaposed .plate, body.juxtaposed .keymap, body.juxtaposed .dock, body.juxtaposed .tube, body.juxtaposed .preview { display: none; }
+body.juxtaposed .plate, body.juxtaposed .keymap, body.juxtaposed .dock, body.juxtaposed .tube, body.juxtaposed .preview, body.juxtaposed .snd { display: none; }

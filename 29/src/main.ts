@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { AXIS_YAW, fromPond, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, EAST_POND, EAST_SHORE, fromPond, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
-import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, ROOM, studioWall } from './room';
+import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, floatingFrame, ROOM } from './room';
 import { createGait, type Stride } from './walk';
 import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
-import { createSky } from './sky';
+import { createSky, createWaterBed } from './sky';
 import { createJuxtapose } from './juxtapose';
 import { createMusic } from './music';
 
@@ -67,8 +67,7 @@ const gardenScene = new THREE.Scene();
 gardenScene.add(strokes.group);
 // behind every stroke: the dark of the ground below the eye, white and light blue above it (sky.ts)
 gardenScene.add(createSky(strokes.uniforms.uNoise.value));
-// turn round in the garden: the canvas hangs in the white wall of his studio (room.ts)
-if (!studio) gardenScene.add(studioWall(strokes.uniforms.uNoise.value));
+gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_POND, EAST_SHORE)); // (under the east of the pond)
 const uniforms = strokes.uniforms;
 
 // (the museum's photograph, 1200 px wide: it is a photograph only from across the room, at most a third of the
@@ -77,6 +76,9 @@ const photo = new THREE.TextureLoader().load(wallPhoto);
 photo.colorSpace = THREE.SRGBColorSpace;
 photo.anisotropy = renderer.capabilities.getMaxAnisotropy();
 const room = buildRoom(photo, uniforms.uNoise.value);
+// turn round in the garden: the canvas you came through hangs in the air in its frame (room.ts)
+const canvasFrame = floatingFrame(uniforms.uNoise.value, photo);
+if (!studio) gardenScene.add(canvasFrame);
 const roomScene = new THREE.Scene();
 roomScene.add(room.group);
 
@@ -85,6 +87,11 @@ roomScene.add(room.group);
 const WALK_FOV = studio ? 58 : 50;
 const start = studio ? { x: vantage.x, z: vantage.z, yaw: 0, pitch: THREE.MathUtils.degToRad(VANTAGE.pitch) } : { x: 0.7, z: CANVAS_C.z + 5.4, yaw: 0.13, pitch: -0.04 };
 const pose = { ...start };
+// ?at=x,z,yaw (workbench): start out in the garden, there (yaw 0 looks the way he did)
+if (query.has('at')) {
+  const [x, z, yaw = 0] = query.get('at')!.split(',').map(Number);
+  Object.assign(pose, { x, z, yaw, pitch: 0 });
+}
 const keys = new Set<string>();
 const gait = createGait();
 let stride: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
@@ -116,14 +123,22 @@ function toVantage() {
 // The only way out of the room is through the canvas, and the only way back is the way you came.
 const DOOR = CANVAS_W / 2 - 0.14;
 const SILL = { room: CANVAS_C.z + 0.35, garden: CANVAS_C.z - 0.25 };
-// The room stands in the garden's own coordinates, and the way to the house runs past it, far to the
-// north: the wall the canvas hangs on only counts near the room.
-const byRoom = (x: number) => Math.abs(x) < 8;
-/** How far through the canvas you are, in metres: negative in the room, no end to it out in the garden. */
-const through = (at: { x: number; z: number }) => (byRoom(at.x) ? CANVAS_C.z - at.z : Infinity);
+// The room stands in the garden's own coordinates, where the garden goes on behind the canvas (there is no wall
+// round it): which of the two you are in is not where you stand but the way you came. In the room you are
+// until you are through the canvas; in the garden until you walk into the canvas from the pond.
+let inRoom = !studio && !query.has('at');
+/** How far through the canvas you are, in metres: negative in the room, no end to it out in the garden past it. */
+const through = (at: { x: number; z: number }) => (inRoom || (Math.abs(at.x) < 8 && at.z < CANVAS_C.z) ? CANVAS_C.z - at.z : Infinity);
 function keepIn(from: { x: number; z: number }) {
   if (studio) return;
-  if (!byRoom(pose.x) || (pose.z <= SILL.garden && from.z <= SILL.garden)) {
+  // from the pond into the canvas: into the room. Its frame, and the canvas from behind, are in the way.
+  const by = Math.abs(pose.x - CANVAS_C.x);
+  if (!inRoom && from.z <= SILL.garden && pose.z > SILL.garden && by < CANVAS_W / 2 + 0.2) {
+    if (by < DOOR) inRoom = true;
+    else pose.z = SILL.garden;
+  } else if (!inRoom && by < CANVAS_W / 2 + 0.2 && from.z >= CANVAS_C.z + 0.1 && pose.z < CANVAS_C.z + 0.1) pose.z = CANVAS_C.z + 0.1;
+  if (inRoom && pose.z <= SILL.garden && from.z <= SILL.garden) inRoom = false;
+  if (!inRoom) {
     // in the garden: inside the trees, round the bridge, and out by the path. Along an edge you slide.
     // beside an end of the bridge, or on it, and going in: up onto it, drawn in toward the middle, instead of
     // on past it along the bank or stopped at its rails
@@ -224,7 +239,7 @@ function approach(dt: number) {
   const inside = lo / IMMERSED <= hi ? lo / IMMERSED : Math.sqrt((fillH * fillW) / IMMERSED);
   const strokesAt = Math.max(2.7, inside + 0.2); // and the photograph has given way to the strokes before that
   portal.fade = 1 - THREE.MathUtils.smoothstep(reach, strokesAt, strokesAt + 1.6);
-  const near = byRoom(eye.x) && d > 0;
+  const near = inRoom && d > 0;
   const into = near && reach < lo; // only once you are inside its frame: the canvas covers the whole screen
   portal.timed = THREE.MathUtils.clamp(portal.timed + (into ? dt : -dt) / OPENING, 0, 1);
   // Walking on, it opens with the way still to go, so that it is open at the hole however fast you came.
@@ -237,7 +252,7 @@ function approach(dt: number) {
     // the garden: turned to the room you see the room, through the hole.
     portal.fade = 0;
     const dP = pose.z - CANVAS_C.z; // (where you are, not the eye: that is on its way from his)
-    const facing = Math.cos(pose.yaw) > 0.3 && byRoom(pose.x) && Math.abs(pose.x) < DOOR + 0.3;
+    const facing = Math.cos(pose.yaw) > 0.3 && inRoom && Math.abs(pose.x) < DOOR + 0.3;
     // Once it fills the screen, walking in from the room, you are carried the rest of the way, in your stride
     // and slowing to a stop 0.9 m in, while the strokes are thrown about and settle (carry, below). Walking
     // back out it goes back as far as you have walked.
@@ -365,17 +380,17 @@ function years() {
   uniforms.uHere.value = place;
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
-  const inRoom = through(pose) <= 0;
+  const behind = through(pose) <= 0; // (in the room, short of the canvas)
   // (the line goes by canvas, not by year: over the bridge to the willow, and at the first arch the arches)
   const line = lineOf(pose.x, pose.z);
   const onLine = line === null ? here : THREE.MathUtils.clamp(year + line, 0, 1);
-  timeline?.update(onLine, inRoom);
+  timeline?.update(onLine, behind);
   // (in the room, none: the canvas is on the wall in front of you)
   // top right the canvas of the station you are nearest on the line, once you are on the way (over the bridge
   // it turns to the willow halfway); round the pond the canvas of the place
   const station = ['bank', 'water', 'willow', 'allee', 'house'][Math.round(lineAt(onLine))];
   music?.years(here); // (the further into the years, the darker the music)
-  preview?.update(inRoom ? 'none' : line === null ? placeOf(pose.x, pose.z).at : station);
+  preview?.update(behind ? 'none' : line === null ? placeOf(pose.x, pose.z).at : station);
 }
 // His sight: nothing wrong until 1907–08, diagnosed 1912, the left eye at 1/10 in 1922.
 // ?lens=0.6 fixes it, whatever the year: the garden of 1899 through the eye of a later year
@@ -398,6 +413,7 @@ const STANDS: { at: [number, number]; yaw: number; pitch: number }[] = [
 const timeline = studio ? null : createTimeline((i) => {
   const s = STANDS[i];
   [pose.x, pose.z] = s.at;
+  inRoom = false; // (each of them out in the garden)
   pose.yaw = s.yaw;
   pose.pitch = s.pitch;
   wheel = 0;
@@ -482,6 +498,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   strokes.cull(camera.position);
   renderer.setRenderTarget(target);
   renderer.setScissorTest(false);
+  canvasFrame.visible = !inRoom && !portal.active && !jux?.on;
   if (studio || jux?.on) {
     renderer.setClearColor(ground(target));
     renderer.clear();
@@ -490,7 +507,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   }
   const eye = camera.position;
   const d = eye.z - CANVAS_C.z; // in front of the canvas, or through it
-  if (portal.active || (!byRoom(eye.x) && d > -0.5)) {
+  if (portal.active || (!inRoom && d > -0.5)) {
     // (stepping in, the eye still on its way from his: the garden alone, the photograph laid over it after)
     // on the way to the house, past the plane of the wall: the room is nowhere to be seen
     renderer.setClearColor(ground(target));
@@ -659,7 +676,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyV') toVantage();
   if (e.code === 'KeyJ') juxtapose();
-  if (e.code === 'KeyP' && music) { music.toggle(); hushed = !music.on; }
+  if (e.code === 'KeyP' && music) setSound(hushed);
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
   if (e.code === 'Period') smudge = Math.min(2, smudge + 0.1); // (up to the default and the ?debug panel's top, 2)
@@ -669,13 +686,38 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 // the garden's sound and the first Gymnopédie in it, quiet, from the first key or click (a browser plays nothing before one); P stops it (music.ts)
 const music = studio ? null : createMusic();
+// the sound button, top right: on or off, remembered from one visit to the next (?quiet starts it off, and forgets nothing)
+const snd = document.querySelector<HTMLButtonElement>('.snd')!;
 let hushed = query.has('quiet');
+if (!hushed) try { hushed = localStorage.getItem('portal-sound') === 'off'; } catch { /* no storage: sound on */ }
+const SPEAKER = '<path d="M2.5 6.2h2.3L8 3.4v9.2L4.8 9.8H2.5z" />';
+function showSound() {
+  snd.classList.toggle('off', hushed);
+  snd.setAttribute('aria-pressed', String(!hushed));
+  snd.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${hushed ? '<path d="M10.6 6 14 9.4M14 6l-3.4 3.4" />' : '<path d="M10.4 5.6a3.4 3.4 0 0 1 0 4.8M12.3 3.8a6 6 0 0 1 0 8.4" />'}</svg>`;
+}
+function setSound(on: boolean) {
+  hushed = !on;
+  if (music) { if (on && !music.on) music.play(); else if (!on && music.on) music.stop(); }
+  try { localStorage.setItem('portal-sound', on ? 'on' : 'off'); } catch { /* not remembered then */ }
+  showSound();
+}
+if (music) {
+  showSound();
+  snd.addEventListener('click', () => { snd.blur(); setSound(hushed); });
+} else document.body.classList.add('nosound');
 const firstGesture = (e: Event) => {
-  if (e instanceof KeyboardEvent && e.code === 'KeyP') return; // (P itself decides)
+  if (e instanceof KeyboardEvent && e.code === 'KeyP') return done(); // (P itself decides)
+  if ((e.target as Element).closest?.('.snd')) return done(); // (and so does the button)
   if (music && !hushed && !music.on) music.play();
+  done();
 };
-window.addEventListener('keydown', firstGesture, { once: true });
-window.addEventListener('pointerdown', firstGesture, { once: true });
+function done() {
+  window.removeEventListener('keydown', firstGesture);
+  window.removeEventListener('pointerdown', firstGesture);
+}
+window.addEventListener('keydown', firstGesture);
+window.addEventListener('pointerdown', firstGesture);
 window.addEventListener('blur', () => { keys.clear(); finger = 0; });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();

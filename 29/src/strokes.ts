@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND, VANTAGE, type Strokes } from './garden';
+import { EAST_YEAR, GROUND, VANTAGE, type Strokes } from './garden';
 import vertexShader from './stroke.vert.glsl?raw';
 import fragmentShader from './stroke.frag.glsl?raw';
 
@@ -27,7 +27,11 @@ const CELL = 3; // metres, round the pond
 const MID_CELL = 8; // on the way to the house, where the strokes are few and large
 const FAR_CELL = 60; // for the sky
 const FADE = 55; // metres: how far off the small strokes round the pond are still drawn
-const LOD = [8, 24]; // metres past a region's edge: twelve segments to a bent stroke nearer than the first, four to the second, two beyond
+const LOD = [8, 24];
+// The east of the pond is painted in big marks, and the trees of it nearest his pond screen its back from the
+// far end of the water: those are never faded out with the small ones (a stroke of the east carries its year)
+const EAST = Math.fround(EAST_YEAR);
+const isEast = (s: { size: Float32Array }, i: number) => s.size[i * 3 + 2] === EAST; // metres past a region's edge: twelve segments to a bent stroke nearer than the first, four to the second, two beyond
 
 /** Once an attribute is on the GPU its array is not needed again (nothing reads it back, nothing changes it). */
 function letGo(this: { array: ArrayLike<number> | null }) {
@@ -61,7 +65,7 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   const ids = new Map<number, number>();
   for (let i = 0; i < n; i++) {
     const x = s.pos[i * 3], y = s.pos[i * 3 + 1], z = s.pos[i * 3 + 2];
-    const kind = y > 16 ? 2 : Math.hypot(x, z - 4) < 22 ? 0 : 1, c = [CELL, MID_CELL, FAR_CELL][kind];
+    const kind = y > 16 ? 2 : Math.hypot(x, z - 4) < 22 && !isEast(s, i) ? 0 : 1, c = [CELL, MID_CELL, FAR_CELL][kind];
     const ground = s.params[i * 4 + 1] === GROUND ? 1 : 0;
     const bent = s.bend[i * 3] || s.bend[i * 3 + 1] || s.bend[i * 3 + 2] ? 1 : 0;
     // (each cell index well inside ±512: the garden is a few hundred metres across)
@@ -119,13 +123,14 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     for (let i = start; i < end; i++) box.expandByPoint(p.fromArray(data.iPos, i * 3));
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     p.fromArray(data.iPos, start * 3);
-    sphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 ? 1 : 3;
     const k0 = order[start];
+    const east = isEast(s, k0);
+    sphere.radius += p.y > 16 ? 12 : Math.hypot(p.x, p.z - 4) < 22 && !east ? 1 : 3;
     const bent = s.bend[k0 * 3] || s.bend[k0 * 3 + 1] || s.bend[k0 * 3 + 2];
     const ground = data.iParams[start * 4 + 1] === GROUND;
     // round the pond the strokes are small and many: from up by the house they are a few pixels of the
     // view, behind two walls and a row of trees. Past this distance only their ground is drawn.
-    const isSmall = !ground && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22;
+    const isSmall = !ground && !east && p.y <= 16 && Math.hypot(p.x, p.z - 4) < 22;
     const meshes = (bent ? strips : [quad]).map((shape) => {
       const geo = new THREE.InstancedBufferGeometry();
       geo.index = shape.index;
