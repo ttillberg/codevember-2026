@@ -261,7 +261,9 @@ function cellsOf(w: number, total: number) {
 export function makeHive(
   parts: { name: string; geometry: THREE.BufferGeometry; material: THREE.Material; sparse?: THREE.Material; names: string[] }[],
   count: number,
-  coat?: { material: THREE.Material; layers: number },
+  // (halo: the ring of plush round the thorax, painted, on a card facing the camera; haloAt: between what (spent)
+  // pixels to a cm it comes in, as a bee nears the size the page makes heroes at)
+  coat?: { material: THREE.Material; layers: number; halo?: THREE.Material; haloAt?: [number, number] },
   balls = 2, // one ball, or two, one inside the other
   radius?: number, // cm, of the outer ball (otherwise what its bees need)
 ): Hive {
@@ -292,7 +294,8 @@ export function makeHive(
   type Bucket = {
     weights: Float32Array; morphs: THREE.DataTexture; places: THREE.InstancedBufferAttribute;
     coatWeights: Float32Array; coatMorphs: THREE.DataTexture; coatPlaces: THREE.InstancedBufferAttribute;
-    count: number; meshes: THREE.InstancedMesh[]; coatMesh?: THREE.InstancedMesh;
+    haloPlaces: THREE.InstancedBufferAttribute; haloShow: THREE.InstancedBufferAttribute;
+    count: number; meshes: THREE.InstancedMesh[]; coatMesh?: THREE.InstancedMesh; haloMesh?: THREE.InstancedMesh;
   };
   type Slab = { n: number; weights: Float32Array; buckets: Bucket[] };
   const slabs: Slab[] = [];
@@ -307,8 +310,11 @@ export function makeHive(
       const coatPlaces = new THREE.InstancedBufferAttribute(new Float32Array(n * shells * 16), 16);
       coatPlaces.setUsage(THREE.DynamicDrawUsage);
       const coatWeights = new Float32Array(coatRow * n * shells);
+      const haloPlaces = new THREE.InstancedBufferAttribute(new Float32Array(lv === 0 ? n * 16 : 16), 16), haloShow = new THREE.InstancedBufferAttribute(new Float32Array(lv === 0 ? n : 1), 1);
+      haloPlaces.setUsage(THREE.DynamicDrawUsage);
+      haloShow.setUsage(THREE.DynamicDrawUsage);
       buckets.push({
-        weights, places, coatPlaces, coatWeights, count: 0, meshes: [],
+        weights, places, coatPlaces, coatWeights, haloPlaces, haloShow, count: 0, meshes: [],
         morphs: new THREE.DataTexture(weights, row, n, THREE.RedFormat, THREE.FloatType),
         coatMorphs: new THREE.DataTexture(coatWeights, coatRow, Math.max(1, n * shells), THREE.RedFormat, THREE.FloatType),
       });
@@ -352,6 +358,18 @@ export function makeHive(
         mesh.count = 0;
         group.add(mesh);
         bucket.coatMesh = mesh;
+      }
+      if (coat?.halo && lv === 0) {
+        // the halo: a card a bee, as the shells are on the low bees only; how much of it, its own column
+        const card = new THREE.PlaneGeometry(2, 2);
+        card.setAttribute('aShow', bucket.haloShow);
+        const mesh = new THREE.InstancedMesh(card, coat.halo, slab.n);
+        mesh.instanceMatrix = bucket.haloPlaces;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        mesh.name = 'halo';
+        group.add(mesh);
+        bucket.haloMesh = mesh;
       }
     });
   }
@@ -1327,7 +1345,7 @@ export function makeHive(
         if (b.coat <= 0 || !have[0]) continue;
       }
       // its level, by how large it is: a few per cent of give each way, or a bee at a boundary would flicker
-      let show = 1;
+      let show = 1, halo = 0;
       if (b.hero) {
         // (its level is the hero's: nothing to work out)
       } else if (view.force >= 1) b.lv = Math.min(3, view.force);
@@ -1343,8 +1361,9 @@ export function makeHive(
         }
         // (the coat thins out before a bee goes to the level without one, so it never goes all at once)
         show = THREE.MathUtils.smoothstep(spent, BOUND[0] * 1.08, BOUND[0] * 1.4);
+        if (coat?.haloAt) halo = show * THREE.MathUtils.smoothstep(spent, coat.haloAt[0], coat.haloAt[1]);
       } else if (b.lv === 0) b.lv = 2;
-      if (b.hero) (b.lv = 1), (show = b.coat); // (a hero going or coming: only its shells, fading)
+      if (b.hero) (b.lv = 1), (show = halo = b.coat); // (a hero going or coming: only its shells and halo, fading)
       // (a level whose geometry has not come yet is the nearest that has)
       let use = b.lv;
       while (use > 1 && !have[use - 1]) use--;
@@ -1360,6 +1379,10 @@ export function makeHive(
         bucket.coatWeights[coat + row] = show;
         for (let k = 0; k < 16; k++) (bucket.coatPlaces.array as Float32Array)[plate + k] = places[at * 16 + k];
       }
+      if (use === 1 && bucket.haloMesh) {
+        (bucket.haloPlaces.array as Float32Array).set((places as Float32Array).subarray(at * 16, at * 16 + 16), at * 16);
+        (bucket.haloShow.array as Float32Array)[at] = halo;
+      }
       if (b.hero) places.fill(0, at * 16, at * 16 + 16); // (a hero's body is the page's: here only its shells)
       else counts[use - 1]++;
     }
@@ -1374,11 +1397,17 @@ export function makeHive(
           bucket.coatMesh.count = bucket.count * L;
           bucket.coatMesh.visible = used && !HIDE.has('coat');
         }
+        if (bucket.haloMesh) {
+          bucket.haloMesh.count = bucket.count;
+          bucket.haloMesh.visible = used && !HIDE.has('halo');
+        }
         if (used) {
           bucket.places.needsUpdate = true;
           bucket.morphs.needsUpdate = true;
           bucket.coatPlaces.needsUpdate = true;
           bucket.coatMorphs.needsUpdate = true;
+          bucket.haloPlaces.needsUpdate = true;
+          bucket.haloShow.needsUpdate = true;
         }
       }
     }

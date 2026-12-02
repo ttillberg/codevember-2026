@@ -144,7 +144,17 @@ pnpm -C 28 dev                                                             # htt
   whole body with its strands and tufts (`buildHeroes`, `placeHeroes`): a group of the whole bee's meshes and hairs
   put where the bee is and given its pose each frame. A bee is a hero when it is at least 600 / quality pixels to a
   cm, as many of the nearest as 3, 10 or 20 (quality 1, 2, 4) allow, so about 80 000 triangles each. The whole bee
-  is loaded for them (`bee.glb`) beside the low one the crowd is made of. The faces sit 2.2 cm apart now and the
+  is loaded for them (`bee.glb`) beside the low one the crowd is made of. On the abdomen a hero's strands are only
+  the outline: the coat there is its picture (`abdomenCoat`, an impostor the chitin wears, a hero and the crowd
+  alike), and a strand goes, drawn no wider than nothing, as the skin it grows from turns to face the camera
+  (`PIC_FACE`). From above a bee becoming a hero, or going back, does not change there. The one bee on its bench
+  keeps them all. On the thorax that does not do: its plush is seen at a slant all round the bare back. There the crowd
+  is given what a hero has instead, a halo (`haloPicture`, `HALO`): a card a low bee, square on to the camera at the
+  thorax and brought a little towards it, a painted ring of hair tufts with nothing in the middle, so the bare back
+  shows through and the fringe stands out past the outline. Turned the way the bee faces, lit as its back is, only on
+  bees nearly as large as a hero (190 to 280 pixels to a cm) and only looked down on (seen at a slant its hairs get
+  shorter from the tip, to none). A hero's hairs come as its halo goes, grain by grain. `?nohalo` for none,
+  `?hide=halo` to see what it costs. The faces sit 2.2 cm apart now and the
   combs 2.3 cm thick (two cells' depth and a hair).
 - Shells further apart than a few pixels are not fur but balloons round the body (a head with a sphere of dots
   round it). So in a crowd the coat is as long as its shells can cover at the spacing the one bee uses (5 pixels a

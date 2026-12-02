@@ -512,6 +512,7 @@ function tuftSheet() {
 const HAIR = { length: 0.12, plush: 2600, fine: 1800, tufts: 1500 }; // cm at _FUR 1 in plush; hairs, and tufts, per cm2
 const hairs: { mesh: THREE.Mesh; names: string[]; strands: number }[] = [];
 const PER = 18; // indices to a strand: three bits, two triangles each
+const PIC_FACE = ['0.3', '0.55']; // (a strand over a picture: all there where its skin is this square on to the camera, and gone by this)
 
 // ---- the level of detail ---------------------------------------------------------------------------------------------------
 // The bee is seldom seen as large as the bench shows it, and a hair thinner than a pixel is only noise. So by how
@@ -666,6 +667,90 @@ function plushFirst(g: THREE.BufferGeometry) {
   g.addGroup(plush.length, rest.length, 1);
 }
 
+// ---- the halo ------------------------------------------------------------------------------------------------------------
+// A bee of the crowd has its plush painted on (plushGround) and a few short shells, which from above read as a smooth
+// ring round the bare back: a hero's plush, the same bee taken out of the crowd, stands out round the thorax as a
+// ragged fringe. So each low bee wears a halo, an impostor of that fringe: a card always square on to the camera, at
+// the thorax, a picture of a ring of hairs (haloPicture) with nothing in its middle, so the bare back shows through.
+// It is drawn a little in front of the thorax's middle (HALO.front, in its radius), over the slope of the plush and
+// out past the outline, and lit as the bee's back is. Only on a bee nearly as large as a hero (HALO.at), where one
+// becomes the other; it goes as a hero's hairs come, grain by grain.
+// (in the thorax's radius: how far towards the camera, how far out the hairs reach; their roots, of the reach. at: it
+// comes in between these pixels to a cm (the crowd's are by size alone), under the 300 a hero is made at by default
+// (600 / quality): further off the shells read as plush well enough, and a card would be a hat)
+const HALO = { front: 0.75, reach: 1.6, inner: 0.38, at: [190, 280] as [number, number], down: ['0.72', '0.9'] }; // (down: how square on to its back the camera looks, from none of it to all)
+function haloPicture() {
+  const W = 512, rand = prng(4411), paint = sheet(W, W), c = W / 2;
+  // in tufts, as the plush grows: each a few dozen hairs from round one place drawing together to a tip, of its own
+  // length (so the outline is ragged) and tone; the shortest first, so the long ones lie over them
+  const tufts = Array.from({ length: 260 }, () => ({ a: rand() * Math.PI * 2, reach: 0.7 + 0.2 * rand() + 0.1 * rand() * rand(), tone: 0.84 + 0.16 * rand() }));
+  tufts.sort((p, q) => p.reach - q.reach);
+  for (const t of tufts) {
+    const tip = t.a + (rand() - 0.5) * 0.08, hairs = 18 + Math.floor(rand() * 14);
+    for (let i = 0; i < hairs; i++) {
+      const a = t.a + (rand() - 0.5) * 0.16, from = c * (HALO.inner + rand() * 0.12), to = c * t.reach * (0.82 + 0.18 * rand());
+      const end = tip + (a - t.a) * 0.7, grey = Math.round(255 * t.tone * (0.8 + 0.2 * rand()));
+      const x0 = c + Math.cos(a) * from, y0 = c + Math.sin(a) * from, x1 = c + Math.cos(end) * to, y1 = c + Math.sin(end) * to;
+      const along = paint.createLinearGradient(x0, y0, x1, y1);
+      along.addColorStop(0, ROOT);
+      along.addColorStop(0.55, `rgb(${grey}, ${grey}, ${grey})`);
+      sliver(paint, x0, y0, x1, y1, (rand() - 0.5) * 8, 1.1 + rand() * 1.2, along);
+    }
+  }
+  return asTexture(paint);
+}
+/** the halo's material: the thorax's middle and radius (bee cm) and the tone of its plush, from the low body */
+function haloMaterial(skin: THREE.BufferGeometry) {
+  const pos = skin.getAttribute('position'), uv = skin.getAttribute('uv'), tone = skin.getAttribute('_furcol'), soft = skin.getAttribute('_soft');
+  const box = new THREE.Box3(), p = new THREE.Vector3(), mean = new THREE.Vector3();
+  let n = 0;
+  for (let i = 0; i < pos.count; i++) {
+    if (uv.getX(i) < 1.5 || uv.getX(i) > 2.5) continue; // (the thorax: the file's uv)
+    box.expandByPoint(p.fromBufferAttribute(pos, i));
+    if (soft.getX(i) > 0.3) mean.add(p.fromBufferAttribute(tone, i)), n++;
+  }
+  const centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const radius = Math.max(size.x, size.y, size.z) / 2;
+  const mat = new THREE.MeshStandardMaterial({ map: haloPicture(), color: new THREE.Color().setRGB(mean.x / n, mean.y / n, mean.z / n), roughness: 0.85, alphaTest: 0.5, alphaToCoverage: FLUFF <= 0 });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { uCentre: { value: centre }, uReach: { value: radius * HALO.reach }, uFront: { value: radius * HALO.front }, uGrade: grade, uGlow: glow });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aShow;\nuniform vec3 uCentre;\nuniform float uReach, uFront;\nvarying float vShow, vDown;\nvarying vec3 vBack;')
+      .replace('#include <project_vertex>', `
+        vShow = aShow;
+        vBack = normalize((modelViewMatrix * instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); // (the bee's up: lit as its back is)
+        // square on to the camera at the thorax, brought towards it, turned the way the bee faces (not by its instance:
+        // that is its place in the bucket, which changes as bees come and go, and the picture would spin)
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(uCentre, 1.0);
+        float scale = length(instanceMatrix[0].xyz), dist = length(mvPosition.xyz);
+        float k = max(dist - uFront * scale, 0.01) / dist;
+        vec2 ahead = (modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xy;
+        ahead = dot(ahead, ahead) > 1e-8 ? normalize(ahead) : vec2(0.0, 1.0);
+        vec2 xy = mat2(ahead.y, -ahead.x, ahead.x, ahead.y) * position.xy;
+        mvPosition.xyz *= k;
+        // only looked down on: seen at a slant the plush is the shells' as well as the hairs', and a card is a hat
+        float down = smoothstep(${HALO.down[0]}, ${HALO.down[1]}, dot(vBack, normalize(-mvPosition.xyz)));
+        mvPosition.xy += xy * uReach * scale * k * step(0.001, down);
+        vDown = down;
+        gl_Position = projectionMatrix * mvPosition;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>${GRADE}\nvarying float vShow, vDown;\nvarying vec3 vBack;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (fract(sin(dot(floor(vMapUv * 256.0), vec2(12.9898, 78.233))) * 43758.5453) > vShow) discard; // (as a hero's hairs come it goes, grain by grain)
+        {
+          // at a slant its hairs are shorter, from the tip, to none (each its own: the outline stays ragged)
+          vec2 d = vMapUv - 0.5;
+          float jag = fract(sin(floor((atan(d.y, d.x) + 3.1416) * 40.0) * 78.233) * 43758.5453);
+          if (length(d) * 2.0 > mix(${HALO.inner}, 1.15, vDown) * (0.85 + 0.3 * jag)) discard;
+        }
+        diffuseColor.rgb = beeGrade(diffuseColor.rgb);`)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mix(normalize(vBack), vec3(0.0, 0.0, 1.0), 0.3));')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.14 * beeSelf();')
+      .replace('#include <dithering_fragment>', FLUFF > 0 ? '#include <dithering_fragment>\ngl_FragColor.a = 2.0;' : '#include <dithering_fragment>');
+  };
+  return mat;
+}
+
 let cheapEye: THREE.Material | undefined;
 let cheapBody: THREE.Material | undefined; // (the chitin without its fine noise, for the sparser levels of a crowd)
 /** showCol: the column of a shell's row that says how much of its coat is drawn (the hive's, fading a bee's coat), or -1 */
@@ -759,7 +844,7 @@ function hairOn(skin: THREE.Mesh) {
   const g = skin.geometry;
   const index = g.index!.array, pos = g.getAttribute('position'), nor = g.getAttribute('normal');
   const furA = g.getAttribute('_fur'), softA = g.getAttribute('_soft'), toneA = g.getAttribute('_furcol'), combA = g.getAttribute('_comb');
-  const aoA = g.getAttribute('_ao');
+  const aoA = g.getAttribute('_ao'), uvA = g.getAttribute('uv');
   const morphs = g.morphAttributes.position as THREE.BufferAttribute[];
   const targetNames = Object.keys(skin.morphTargetDictionary!);
   let seed = 28;
@@ -780,7 +865,7 @@ function hairOn(skin: THREE.Mesh) {
     for (let i = 0; i < m.count; i++) if (Math.abs(m.getX(i)) + Math.abs(m.getY(i)) + Math.abs(m.getZ(i)) > 1e-6) moved[i].push(k);
   });
 
-  type Group = { tuft: boolean; targets: number[]; pos: number[]; nor: number[]; col: number[]; uv: number[]; out: number[]; idx: number[]; morph: number[][] };
+  type Group = { tuft: boolean; targets: number[]; pos: number[]; nor: number[]; col: number[]; uv: number[]; out: number[]; pic: number[]; idx: number[]; morph: number[][] };
   const groups = new Map<string, Group>();
   const v = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => new THREE.Vector3().fromBufferAttribute(a, i);
   const mix3 = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, u: number, w: number) =>
@@ -807,7 +892,7 @@ function hairOn(skin: THREE.Mesh) {
     const targets = [...new Set([...moved[ia], ...moved[ib], ...moved[ic]])].sort((a, b) => a - b);
     const groupOf = (tuft: boolean) => {
       const key = (tuft ? 't' : 'h') + targets.join(',');
-      if (!groups.has(key)) groups.set(key, { tuft, targets, pos: [], nor: [], col: [], uv: [], out: [], idx: [], morph: targets.map(() => []) });
+      if (!groups.has(key)) groups.set(key, { tuft, targets, pos: [], nor: [], col: [], uv: [], out: [], pic: [], idx: [], morph: targets.map(() => []) });
       return groups.get(key)!;
     };
     // what each of its targets does to this triangle: where its first corner goes, and how the rest turns about it
@@ -818,6 +903,7 @@ function hairOn(skin: THREE.Mesh) {
     });
     const nA = v(nor, ia), nB = v(nor, ib), nC = v(nor, ic), cA = v(combA, ia), cB = v(combA, ib), cC = v(combA, ic);
     const tA = v(toneA, ia), tB = v(toneA, ib), tC = v(toneA, ic);
+    const plateX = (uvA.getX(ia) + uvA.getX(ib) + uvA.getX(ic)) / 3, pictured = plateX > 0.5 && plateX < 1.5 ? 1 : 0; // (the file's uv: the abdomen's plates)
 
     for (let s = 0; s < hairCount + tuftCount; s++) {
       const tuft = s >= hairCount, group = groupOf(tuft);
@@ -868,6 +954,7 @@ function hairOn(skin: THREE.Mesh) {
           const p = pts[i].clone().addScaledVector(out, sgn);
           group.pos.push(p.x, p.y, p.z);
           group.out.push(out.x * sgn, out.y * sgn, out.z * sgn);
+          group.pic.push(pictured);
           group.nor.push(lit.x, lit.y, lit.z);
           const sky = THREE.MathUtils.lerp(aoHere, 1, 0.6 * t) * THREE.MathUtils.lerp(ring, 1, t); // its tip sees more light than its root
           group.col.push(cr * sky, cg * sky, cb * sky);
@@ -884,13 +971,26 @@ function hairOn(skin: THREE.Mesh) {
 
   // a hair is lit the same from either side, and light gets in among them from all round
   // and it can be drawn wider than it was grown (uWide): from far there are fewer of them, each covering more
+  // On the abdomen the coat is a picture (abdomenCoat, an impostor the chitin wears, a hero and the crowd alike), so
+  // the strands there are only for the outline: one goes (drawn no wider than nothing) as the skin it grows from turns
+  // to face the camera. From above a hero's abdomen is then the crowd's, and a bee taken out of the crowd or put back
+  // does not change there but at its edge. (Not the thorax: its plush is seen at a slant all round the bare back, and
+  // hiding what faces the camera leaves only a flat patch behind it. A crowd only: the one bee on its bench is seen
+  // close, and keeps them.)
   const bothSides = (wide: { value: number }) => (shader: THREE.WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uWide = wide;
+    shader.uniforms.uPicture = { value: crowd ? 1 : 0 }; // (the one bee on its bench keeps them all: it is seen close)
     shader.uniforms.uGrade = grade;
     shader.uniforms.uGlow = glow;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aOut;\nuniform float uWide;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += aOut * (uWide - 1.0);');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aOut;\nattribute float aPic;\nuniform float uWide, uPicture;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float picShown = 1.0;
+        if (aPic > 0.5 && uPicture > 0.5) {
+          vec3 toEye = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
+          picShown = 1.0 - smoothstep(${PIC_FACE[0]}, ${PIC_FACE[1]}, abs(dot(normalize(transformedNormal), toEye)));
+        }
+        transformed += aOut * (uWide * picShown - 1.0);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>${GRADE}`)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = beeGrade(diffuseColor.rgb);')
@@ -911,6 +1011,7 @@ function hairOn(skin: THREE.Mesh) {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(group.nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(group.col, 3));
     geo.setAttribute('aOut', new THREE.Float32BufferAttribute(group.out, 3));
+    geo.setAttribute('aPic', new THREE.Float32BufferAttribute(group.pic, 1));
     if (group.tuft) geo.setAttribute('uv', new THREE.Float32BufferAttribute(group.uv, 2));
     // in no order: then drawing only the first so many of them thins the coat evenly (the level of detail does)
     const idx = new Uint32Array(group.idx), strands = idx.length / PER, one = new Uint32Array(PER);
@@ -1152,7 +1253,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
   if (crowd) {
     // the hive: every bee small, so the painted ground alone, and film for wings
     // and for a coat a few shells each, over the painted ground (?nofur: the ground alone)
-    const coat = body && !query.has('nofur') ? { material: shellMaterial(body, names.length + 1), layers: HIVE_SHELLS } : undefined;
+    const coat = body && !query.has('nofur') ? { material: shellMaterial(body, names.length + 1), layers: HIVE_SHELLS, halo: query.has('nohalo') ? undefined : haloMaterial(body.geometry), haloAt: HALO.at } : undefined;
     shellU.uShells.value = HIVE_SHELLS;
     shellU.uShow.value = 1;
     bare.value = coat ? 0.75 : 1; // (most of the crowd has no shells over its ground: the ground is its coat)
