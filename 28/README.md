@@ -204,7 +204,8 @@ pnpm -C 28 dev                                                             # htt
 - The ball turns slowly, a turntable: the camera goes round it, a turn in two minutes (`?turn=1` twice as fast, `?turn=0`
   none; it stops when paused, and the hand can still take over).
 - The hive hums (`src/buzz.ts`, made with Web Audio, no sample): eight sawtooth voices around 230 Hz, the wing beat, each
-  swelling at its own rate, through a low pass, and a rustle of noise under them. Louder and brighter the nearer the
+  swelling at its own rate, through a low pass, a bass note under them (G at 98 and 49 Hz, so the buzz has a ground),
+  and a rustle of noise. Louder and brighter the nearer the
   camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch: the
   first touch on the scene (or the `sound` button bottom left, or the m key) starts it; `?mute` starts it off. Not
   heard by the one who wrote it: the levels are a guess to be set by ear.
@@ -219,10 +220,11 @@ pnpm -C 28 dev                                                             # htt
   middle is in): jagged hexagons, each a shade of its own. All in the ball's fragment shader: each point taken
   onto its icosahedron face's plane and there to the nearest point of a triangular lattice. A cell sits on each axis,
   so the six holes are hexagons set as the cells are, and the tunnels under them hexagonal shafts.
-- A click on the ball (not a drag) is a moment of order: the swarm goes on buzzing and, as if by chance, exactly 1.8 s
+- A click on the ball (not a drag) is a moment of order: the swarm goes on buzzing and, as if by chance, exactly 5 s
   later it is a figure for 0.2 s, and goes on. Each bee walks or flies to its place as it would anywhere (the script's
   hands, `groundAt` and `airAt`), setting off only when it must to be there on time (by how far it has to go, a walker
-  at a centimetre a second, a flyer at ten), so the order does not show before it is due; what is left of the way in
+  at a centimetre a second, a flyer at ten) and drawn to it more and more over 1.6 s (the hooks may return a pull, 0 to
+  1, per bee), so it bends off its way rather than turning, and the order does not show before it is due; what is left of the way in
   the last 0.35 s is made up in how it is drawn (`view.snapWeight`), so the figure is exact; then they are let go from
   where they are. On the ball they stand on the walls of a comb of cells a bee and a half across, a bee to a wall,
   along it; in the air on the edges of a prism round the ball (six-sided, three, four: a click each in turn). Each takes

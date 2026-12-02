@@ -2092,10 +2092,11 @@ function drift() {
 // ?snap=N: N times slower, for a look. Seen from close up it is easy to miss. The ones on the ball stand on the walls
 // of a comb, alveoli, a bee to a wall, along it; the ones in the air on the edges of a prism round the ball (six-sided,
 // three, four: a click each, in turn). Each takes the free place nearest to it, so the order comes out of the swarm.
-const SNAP_SLOW = Number(query.get('snap')) || 1, SNAP_AT = 1.8 * SNAP_SLOW, SNAP_HOLD = 0.2 * SNAP_SLOW, SNAP_OUT = 0.5 * SNAP_SLOW, SNAP_TRUE = 0.35 * SNAP_SLOW;
+const SNAP_SLOW = Number(query.get('snap')) || 1, SNAP_AT = 5 * SNAP_SLOW, SNAP_HOLD = 0.2 * SNAP_SLOW, SNAP_OUT = 0.5 * SNAP_SLOW, SNAP_TRUE = 0.35 * SNAP_SLOW;
 // (each sets off when it must to be there on time, by how far it has to go: a walker at a centimetre a second, a flyer at
-// ten; until then it goes about as before, so the order does not show before it is due)
-const WALK = 1, FLIGHT = 10;
+// ten; until then it goes about as before, so the order does not show before it is due. It does not turn at once but is
+// drawn to it more and more over SNAP_EASE, so it bends off its way, each at its own time)
+const WALK = 1, FLIGHT = 10, SNAP_EASE = 1.6 * SNAP_SLOW;
 const snapStart = new Float32Array(4096);
 let snapFrom = -1e9, snapKind = 0;
 const snapCell = new Int32Array(4096).fill(-1), snapEdge = new Int32Array(4096).fill(-1);
@@ -2157,7 +2158,7 @@ function nearestFree(bees: number[], places: { p: THREE.Vector3 }[], out: Int32A
     taken[best] = 1;
     out[i] = best;
     const cm = Math.sqrt(bestD) * (unit ? hive!.radius : 1);
-    snapStart[i] = Math.max(0, SNAP_AT - cm / (unit ? WALK : FLIGHT) - 0.3);
+    snapStart[i] = Math.max(0, SNAP_AT - cm / (unit ? WALK : FLIGHT) - SNAP_EASE * 0.6 - 0.3 - Math.random() * 0.6);
   }
 }
 function flashOrder() {
@@ -2187,8 +2188,9 @@ const snapOnGround = (i: number, place: THREE.Vector3, heading: THREE.Vector3) =
   place.copy(combWalls[k].p).addScaledVector(heading, (WALK * snapLate()) / hive!.radius).normalize();
   return true;
 };
-const snapDue = (i: number) => performance.now() / 1000 - snapFrom >= snapStart[i];
-const snapWalkTo = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => snapDue(i) && snapOnGround(i, place, heading);
+/** how much it is drawn to its place: nothing until it must set off, then more and more */
+const snapPull = (i: number) => smooth(THREE.MathUtils.clamp((performance.now() / 1000 - snapFrom - snapStart[i]) / SNAP_EASE, 0, 1));
+const snapWalkTo = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => (snapOnGround(i, place, heading) ? snapPull(i) : 0);
 const snapInAir = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => {
   const k = snapEdge[i];
   if (k < 0) return false;
@@ -2197,7 +2199,7 @@ const snapInAir = (i: number, place: THREE.Vector3, heading: THREE.Vector3) => {
   return true;
 };
 const snapHeading = new THREE.Vector3();
-const snapFlyTo = (i: number, place: THREE.Vector3) => snapDue(i) && snapInAir(i, place, snapHeading);
+const snapFlyTo = (i: number, place: THREE.Vector3) => (snapInAir(i, place, snapHeading) ? snapPull(i) : 0);
 let snapSteering = false;
 /** the moment of order, each frame: steering them there, then letting go; how much of the rest of the way is drawn */
 function snapTick() {

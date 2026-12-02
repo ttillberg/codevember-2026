@@ -1,6 +1,7 @@
 // The hum of the hive, made here (no sample): a few thousand wings are a low, thick buzz, the wing beat of a bee being
 // some 230 times a second. Eight sawtooth voices a little apart in pitch, each slowly swelling and fading, through a
-// low pass (a crowd's buzz is its low part), and a rustle of filtered noise under them (feet and wings on comb).
+// low pass (a crowd's buzz is its low part), a bass note under them (G, so the buzz has a ground), and a rustle of
+// filtered noise (feet and wings on comb).
 // It comes up with how close the camera is, goes dim and low when the light is off, and holds its breath when paused.
 // And a beat under it, 120 to the minute: a kick (a sine falling in pitch) on the beat, a hat (a tick of noise) between.
 // A browser lets a page make sound only after a touch: `start()` is called from one.
@@ -101,6 +102,21 @@ export function makeBuzz() {
       depth.gain.value = 0.045;
       slow.connect(depth).connect(swell.gain);
       voice.connect(swell).connect(tone);
+      voice.start();
+      slow.start();
+      voices.push(voice);
+    }
+    // a bass note under them, G, an octave under the lowest bee and one more under that: the bees' notes sit on it
+    // rather than floating (a sine and a soft triangle, breathing slowly)
+    for (const [hz, type, level] of [[98, 'triangle', 0.16], [49, 'sine', 0.22]] as const) {
+      const voice = ctx.createOscillator(), swell = ctx.createGain(), slow = ctx.createOscillator(), depth = ctx.createGain();
+      voice.type = type;
+      voice.frequency.value = hz;
+      swell.gain.value = level;
+      slow.frequency.value = 0.08;
+      depth.gain.value = level * 0.3;
+      slow.connect(depth).connect(swell.gain);
+      voice.connect(swell).connect(master);
       voice.start();
       slow.start();
       voices.push(voice);

@@ -24,8 +24,8 @@ export type Hive = {
    * (1, 2, 4: so many fourths of the pixels a level wants are spent), and a level to hold (1 to 3, or -1) */
   view: {
     camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
-    groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
-    airAt: ((i: number, place: THREE.Vector3) => boolean) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
+    groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean | number) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
+    airAt: ((i: number, place: THREE.Vector3) => boolean | number) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
     snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
     order: number; groundOrder: number; motif: number;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
@@ -585,9 +585,10 @@ export function makeHive(
     // the script's place for it, if it has one
     let toPlace = 0, spare = false;
     if (view.groundAt && view.groundWeight > 0 && !b.held) {
-      if (view.groundAt(b.id, gPlace, gHead)) {
+      const pull = +view.groundAt(b.id, gPlace, gHead);
+      if (pull) {
         const dot = n.dot(gPlace), far = Math.acos(Math.min(1, dot)) * rk;
-        if (view.groundWeight >= 0.999 && far < 0.7) {
+        if (view.groundWeight * pull >= 0.999 && far < 0.7) {
           // on it: held there, facing its way, stepping (TICK: the legs go as the place goes)
           b.P.copy(gPlace).multiplyScalar(rk);
           b.f.copy(gHead).addScaledVector(gPlace, -gHead.dot(gPlace)).normalize();
@@ -596,9 +597,9 @@ export function makeHive(
           return;
         }
         bd.copy(gPlace).addScaledVector(n, -dot);
-        if (bd.lengthSq() > 1e-8) toPlace = view.groundWeight * 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
+        if (bd.lengthSq() > 1e-8) toPlace = view.groundWeight * pull * 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
         if (far < 0.4) walking = false;
-        else walking = true;
+        else if (pull > 0.5) walking = true;
       } else if (view.groundSpare) spare = true;
     }
     if (spare && b.mode === 0) {
@@ -744,7 +745,8 @@ export function makeHive(
       return out.copy(L.centre).addScaledVector(L.right, L.points[j * 2] * L.size).addScaledVector(L.up, L.points[j * 2 + 1] * L.size);
     }
     orbitAt(b, at, out);
-    if (view.airAt && view.airWeight > 0 && view.airAt(b.id, pa)) return out.lerp(pa, view.airWeight);
+    const pull = view.airAt && view.airWeight > 0 ? +view.airAt(b.id, pa) : 0;
+    if (pull) return out.lerp(pa, view.airWeight * pull);
     if (view.order <= 0) return out;
     kaleido((b.seed * 0.6180339887) % 1, view.motif, pa).applyAxisAngle(fb.set(0, 1, 0), at * 0.35).multiplyScalar(R * (1.55 + 0.25 * ((b.seed * 0.414) % 1)));
     return out.lerp(pa, view.order);
@@ -1108,9 +1110,10 @@ export function makeHive(
     // unit vector) and the way to face there, or false for none, when it is one of the spare (groundSpare: they go into
     // the holes and stay). groundWeight 0 to 1: how much they go to their places; at 1, there, they are held on them,
     // marching at groundSpeed (cm/s, for the legs). airAt(i, place): a bee in the air's place, airWeight how much.
+    // Either may return a number instead of true: how much that one bee goes to it (0 to 1), to ease it in.
     // airLock: no one takes off or comes down. bar: a band (the ball's y, -1 to 1) where the bees fan their wings.
-    groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
-    airAt: null as ((i: number, place: THREE.Vector3) => boolean) | null, airWeight: 0, airLock: false, bar: null as number | null,
+    groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean | number) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
+    airAt: null as ((i: number, place: THREE.Vector3) => boolean | number) | null, airWeight: 0, airLock: false, bar: null as number | null,
     airTime: 1, // (how fast the air's clock runs against the ground's)
     noLaunch: false, // (no one takes off of its own accord: only those the script lifts)
     // A moment of order: a bee is drawn as far towards the place these give as snapWeight says (0 where it is, 1 there;
