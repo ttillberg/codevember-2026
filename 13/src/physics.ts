@@ -81,10 +81,12 @@ export class SphereBallPhysics {
   private level: LevelConfig;
   private readonly minWallAngle = WALL_HALF_WIDTH * 1.03 + R_BALL / R_BALL_CENTER;
   private readonly minPostAngle = WALL_HALF_WIDTH * 1.12 + R_BALL / R_BALL_CENTER;
-  private readonly gravityMag = 7.4;
-  private readonly linearDamp = 1.85;
-  private readonly restitution = 0.24;
-  private readonly maxSpeed = 3.35;
+  // Heavy plumb-bob tungsten/steel tuning: strong center-seeking gravity + near-critical damping
+  // so the ball drops briskly to the center of view and stays locked there without overshooting.
+  private readonly gravityMag = 14.0;
+  private readonly linearDamp = 5.2;
+  private readonly restitution = 0.08;
+  private readonly maxSpeed = 3.2;
   private readonly restActivateSec = 1.0;
 
   // Portal transition, underneath half-pipe & mechanical toggle switch state
@@ -431,8 +433,8 @@ export class SphereBallPhysics {
         slerpVec(dA, dB, this.pipeT, this.dir);
         this.edgeTangentAt(edge, this.pipeT, this.tmpTan);
 
-        // Gravity projected along the curved half-pipe axis
-        const accel = this.localGravity.dot(this.tmpTan) * 1.12;
+        // Gravity projected along the curved half-pipe axis: strong center-seeking pull + smooth damping
+        const accel = this.localGravity.dot(this.tmpTan) * 0.92;
         this.pipeSpeed += accel * subDt;
 
         // Subtle magnetic detent beneath open shutters along the rail: easy to glide past, effortless to rest under & tap!
@@ -445,21 +447,21 @@ export class SphereBallPhysics {
 
           if (nodeA.shutterId >= 0 && shutterOpen[nodeA.shutterId] > 0.72 && distA < detentRange) {
             const prof = Math.sin(Math.min(1, distA / detentRange) * Math.PI);
-            this.pipeSpeed -= 2.65 * speedFactor * prof * subDt;
-            if (distA < 0.072 && absSpd < 0.92) {
-              this.pipeSpeed *= Math.exp(-3.8 * subDt);
+            this.pipeSpeed -= 3.2 * speedFactor * prof * subDt;
+            if (distA < 0.072 && absSpd < 0.95) {
+              this.pipeSpeed *= Math.exp(-4.5 * subDt);
             }
           } else if (nodeB.shutterId >= 0 && shutterOpen[nodeB.shutterId] > 0.72 && distB < detentRange) {
             const prof = Math.sin(Math.min(1, distB / detentRange) * Math.PI);
-            this.pipeSpeed += 2.65 * speedFactor * prof * subDt;
-            if (distB < 0.072 && absSpd < 0.92) {
-              this.pipeSpeed *= Math.exp(-3.8 * subDt);
+            this.pipeSpeed += 3.2 * speedFactor * prof * subDt;
+            if (distB < 0.072 && absSpd < 0.95) {
+              this.pipeSpeed *= Math.exp(-4.5 * subDt);
             }
           }
         }
 
-        this.pipeSpeed *= Math.exp(-0.92 * subDt);
-        this.pipeSpeed = Math.max(-3.6, Math.min(3.6, this.pipeSpeed));
+        this.pipeSpeed *= Math.exp(-3.4 * subDt);
+        this.pipeSpeed = Math.max(-3.2, Math.min(3.2, this.pipeSpeed));
 
         this.pipeT += (this.pipeSpeed / Math.max(0.08, edge.arcLen)) * subDt;
 

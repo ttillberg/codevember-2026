@@ -28,9 +28,10 @@ import { createLedFilmDisplay } from './ledFilm';
 import {
   createArrowGlyphTexture,
   createDecalLabelTexture,
+  createFrostedWindowTextures,
   createLedHaloTexture,
+  createLedStripTextures,
   createMatteGrainTextures,
-  createNeonTubeTexture,
   createPadlockGlyphTexture,
   createPlasticScratchTextures,
   createTapeTexture,
@@ -1464,7 +1465,7 @@ function buildNeonBarGeometry(
   wall: WallSlot,
   baseRadius: number,
   halfWidth: number,
-  domeHeight: number,
+  stripHeight: number,
   endPadding = 0.018,
 ): THREE.BufferGeometry {
   const arcLen =
@@ -1473,15 +1474,18 @@ function buildNeonBarGeometry(
       : Math.abs(wall.phiEnd - wall.phiStart);
   const trimArc = POST_RAD_TOP + POLE_SEAM_GAP + endPadding;
   const trimFrac = Math.min(0.36, trimArc / Math.max(0.05, arcLen));
-  const steps = Math.max(8, Math.ceil(arcLen * 28));
+  const effectiveArc = arcLen * (1 - trimFrac * 2);
+  // Uniform physical SMD LED pitch along every wall strip, rounded to an integer so no LED is sliced at ends
+  const ledCount = Math.max(6, Math.round(effectiveArc * 34));
+  const steps = Math.max(10, Math.ceil(arcLen * 28));
 
-  // 5-point domed light-pipe diffuser profile (left base -> left shoulder -> apex -> right shoulder -> right base)
+  // Crisp low-profile flat-topped flex-PCB LED strip cross-section (seated cleanly in the wall crown)
   const profile: [number, number][] = [
-    [-halfWidth, baseRadius - 0.002],
-    [-halfWidth * 0.78, baseRadius + domeHeight * 0.72],
-    [0, baseRadius + domeHeight],
-    [halfWidth * 0.78, baseRadius + domeHeight * 0.72],
-    [halfWidth, baseRadius - 0.002],
+    [-halfWidth, baseRadius - 0.0012],
+    [-halfWidth * 0.88, baseRadius + stripHeight],
+    [0, baseRadius + stripHeight * 1.06],
+    [halfWidth * 0.88, baseRadius + stripHeight],
+    [halfWidth, baseRadius - 0.0012],
   ];
   const profN = profile.length;
 
@@ -1509,8 +1513,7 @@ function buildNeonBarGeometry(
     }
     binormal.crossVectors(dir, tangent).normalize();
 
-    // Gently taper height to 0 at both ends for sleek molded LED end-caps
-    const endTaper = s === 0 || s === steps ? 0.15 : 1.0;
+    const endTaper = s === 0 || s === steps ? 0.3 : 1.0;
 
     for (let p = 0; p < profN; p++) {
       const [offset, rawRad] = profile[p];
@@ -1518,7 +1521,7 @@ function buildNeonBarGeometry(
       pt.copy(dir).multiplyScalar(rad).addScaledVector(binormal, offset * rad);
       pt.normalize().multiplyScalar(rad);
       positions.push(pt.x, pt.y, pt.z);
-      uvs.push(u, p / (profN - 1));
+      uvs.push(u * ledCount, p / (profN - 1));
     }
   }
 
@@ -1542,6 +1545,63 @@ function buildNeonBarGeometry(
   };
   cap(0, false);
   cap(steps * profN, true);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Low-profile circular flex-PCB LED strip ring seated around switch-linked iris portals.
+ * Maps UV.u across `ledCount` discrete repeating SMD diode cells around the circumference
+ * and UV.v cleanly [0..1] radially across the strip width.
+ */
+function buildCircularLedStripGeo(
+  innerR: number,
+  outerR: number,
+  height: number,
+  ledCount = 20,
+  segments = 64,
+): THREE.BufferGeometry {
+  const midR = (innerR + outerR) * 0.5;
+  const halfW = (outerR - innerR) * 0.5;
+  // 5-point flat-topped recessed strip profile
+  const profile: [number, number][] = [
+    [innerR, 0],
+    [midR - halfW * 0.86, height],
+    [midR, height * 1.08],
+    [midR + halfW * 0.86, height],
+    [outerR, 0],
+  ];
+  const profN = profile.length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let s = 0; s <= segments; s++) {
+    const frac = s / segments;
+    const ang = frac * Math.PI * 2;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    for (let p = 0; p < profN; p++) {
+      const [r, y] = profile[p];
+      positions.push(ca * r, y, sa * r);
+      uvs.push(frac * ledCount, p / (profN - 1));
+    }
+  }
+
+  for (let s = 0; s < segments; s++) {
+    for (let p = 0; p < profN - 1; p++) {
+      const a = s * profN + p;
+      const b = (s + 1) * profN + p;
+      const c = (s + 1) * profN + (p + 1);
+      const d = s * profN + (p + 1);
+      indices.push(a, b, d, b, c, d);
+    }
+  }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1975,26 +2035,29 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
     disposables.push(mergedWinSeamGeo);
   }
 
-  // Flush crystal-clear polycarbonate inspection windows (excluded from GTAO so lower half-pipes get full SSAO!)
+  // Frosted cross-etched polycarbonate floor windows (clearly solid glass you roll across, while keeping lower half-pipes visible!)
   const mergedWindowGeo = mergeGeometries(windowPaneGeos);
+  const frostedWinTex = createFrostedWindowTextures();
   const windowPaneMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf7f5ef,
-    roughness: 0.08,
+    color: 0xfaf8f3,
+    map: frostedWinTex.map,
+    roughnessMap: frostedWinTex.roughnessMap,
+    roughness: 0.72,
     metalness: 0.0,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    reflectivity: 0.75,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    reflectivity: 0.8,
     ior: 1.49,
-    envMapIntensity: 1.45,
+    envMapIntensity: 1.5,
     transparent: true,
-    opacity: 0.16,
+    opacity: 1.0,
     depthWrite: false,
   });
   const windowPaneMesh = new THREE.Mesh(mergedWindowGeo, windowPaneMat);
   windowPaneMesh.renderOrder = 4;
   root.add(windowPaneMesh);
   baseAoExcluded.push(windowPaneMesh);
-  disposables.push(mergedWindowGeo, windowPaneMat);
+  disposables.push(mergedWindowGeo, frostedWinTex.map, frostedWinTex.roughnessMap, windowPaneMat);
 
   // =========================================================================
   // 3. SIX 6-BLADE MECHANICAL DIAPHRAGM IRIS SHUTTERS
@@ -2019,9 +2082,9 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
   const irisSeamGeo = buildHoleSeamGeo(holeWorldR);
   const irisLedRingGeo = new THREE.TorusGeometry(holeWorldR * 0.905, 0.0036, 10, 36);
   irisLedRingGeo.rotateX(Math.PI / 2);
-  // Delicate recessed outer LED light-pipe ring + soft glow halo for toggle-linked shutters (no dark outline!)
-  const irisOuterNeonGeo = new THREE.TorusGeometry(holeWorldR * 1.13, 0.0038, 12, 42);
-  irisOuterNeonGeo.rotateX(Math.PI / 2);
+  // Low-profile circular flex-PCB SMD LED strip ring + subtle floor light bleed for toggle-linked shutters
+  const ledStripTextures = [createLedStripTextures(0), createLedStripTextures(1)];
+  const irisOuterNeonGeo = buildCircularLedStripGeo(holeWorldR * 1.075, holeWorldR * 1.215, 0.0036, 20, 64);
   const shutterHaloGeo = new THREE.PlaneGeometry(holeWorldR * 3.1, holeWorldR * 3.1);
   shutterHaloGeo.rotateX(-Math.PI / 2);
   // Hollow-center circular ring glow texture so the open shutter aperture stays crystal clear while the outer bezel softly glows!
@@ -2102,17 +2165,19 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
     ringLed.position.y = 0.0026;
     shutterGroup.add(ringLed);
 
-    // Sleek glowing outer LED ring + soft floor light bleed (shown only when linked to SW A / SW B)
+    // Discrete circular SMD LED strip ring + subtle floor light bleed (shown only when linked to SW A / SW B)
     const outerNeonMat = new THREE.MeshStandardMaterial({
-      color: 0xff5a54,
-      emissive: new THREE.Color(0xff0a0a),
-      emissiveIntensity: 2.3,
-      roughness: 0.16,
-      metalness: 0.0,
-      envMapIntensity: 0.35,
+      color: 0xffffff,
+      map: ledStripTextures[0].map,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: ledStripTextures[0].emissiveMap,
+      emissiveIntensity: 2.5,
+      roughness: 0.28,
+      metalness: 0.12,
+      envMapIntensity: 0.55,
     });
     const outerNeonMesh = new THREE.Mesh(irisOuterNeonGeo, outerNeonMat);
-    outerNeonMesh.position.y = 0.0032;
+    outerNeonMesh.position.y = 0.0014;
     outerNeonMesh.visible = false;
     shutterGroup.add(outerNeonMesh);
 
@@ -2420,7 +2485,6 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
   const NEON_EMISSIVE_COLORS = [new THREE.Color(0xff0808), new THREE.Color(0x004eff)];
   const NEON_AURA_COLORS = [new THREE.Color(0xff1414), new THREE.Color(0x1466ff)];
   const GATE_WALL_GLOW = [new THREE.Color(0xf20808), new THREE.Color(0x084eff)];
-  const neonTubeTextures = [createNeonTubeTexture(0), createNeonTubeTexture(1)];
 
   // Soft transverse gradient halo texture for the neon light bars (bright center, smooth fade at edges & ends)
   const neonHaloCanvas = document.createElement('canvas');
@@ -2446,8 +2510,10 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
 
   disposables.push(
     neonHaloTex,
-    neonTubeTextures[0],
-    neonTubeTextures[1],
+    ledStripTextures[0].map,
+    ledStripTextures[0].emissiveMap,
+    ledStripTextures[1].map,
+    ledStripTextures[1].emissiveMap,
     bezelGeo,
     domeGeo,
     haloGeo,
@@ -2625,8 +2691,8 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
       levelDisposables.push(capMat, pipMat);
       toggleVisuals.push({ pad: tg, capMesh, capMat, pipMat, baseY });
 
-      // Embed a sleek, borderless frosted LED NEON LIGHT BAR along every linked gate wall + flush floor LED bar!
-      const tubeTex = neonTubeTextures[tg.colorId];
+      // Embed a discrete SMD LED strip along every linked gate wall + flush floor LED strip!
+      const stripTex = ledStripTextures[tg.colorId];
       const auraCol = NEON_AURA_COLORS[tg.colorId];
       for (const wid of tg.wallIds) {
         const blade = bladeRigs[wid];
@@ -2634,30 +2700,30 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
         blade.gateColorId = tg.colorId;
         blade.lastExt = -1;
 
-        // 1. Sleek domed frosted-acrylic LED neon light bar seated directly in the alabaster wall crown (no dark frame!)
-        const barGeo = buildNeonBarGeometry(blade.slot, R_WALL - 0.0005, WALL_HALF_WIDTH * 0.46, 0.0092, 0.015);
+        // 1. Low-profile discrete SMD LED strip seated directly in the alabaster wall crown
+        const barGeo = buildNeonBarGeometry(blade.slot, R_WALL - 0.0005, WALL_HALF_WIDTH * 0.5, 0.0044, 0.015);
         const barMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
-          map: tubeTex,
+          map: stripTex.map,
           emissive: new THREE.Color(0xffffff),
-          emissiveMap: tubeTex,
-          emissiveIntensity: 2.35,
-          roughness: 0.14,
-          metalness: 0.0,
-          envMapIntensity: 0.45,
+          emissiveMap: stripTex.emissiveMap,
+          emissiveIntensity: 2.65,
+          roughness: 0.28,
+          metalness: 0.12,
+          envMapIntensity: 0.55,
         });
         const barMesh = new THREE.Mesh(barGeo, barMat);
         blade.mesh.add(barMesh);
         attachedGateOverlays.push({ parent: blade.mesh, mesh: barMesh });
         levelDisposables.push(barGeo, barMat);
 
-        // 2. Soft diffused LED glow aura spilling gently onto the white wall shoulders
-        const haloStripGeo = buildNeonHaloStripGeometry(blade.slot, R_WALL + 0.0018, WALL_HALF_WIDTH * 1.48);
+        // 2. Subtle diffused LED glow aura spilling gently onto the white wall shoulders
+        const haloStripGeo = buildNeonHaloStripGeometry(blade.slot, R_WALL + 0.0014, WALL_HALF_WIDTH * 1.38);
         const haloMat = new THREE.MeshBasicMaterial({
           map: neonHaloTex,
           color: auraCol.clone(),
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.2,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -1,
@@ -2669,29 +2735,29 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
         dynamicAoExcluded.push(haloStripMesh);
         levelDisposables.push(haloStripGeo, haloMat);
 
-        // 3. Slender flush LED indicator bar embedded cleanly between the floor seams (visible when gate retracts open!)
-        const floorBarGeo = buildNeonBarGeometry(blade.slot, R_FLOOR + 0.0012, WALL_HALF_WIDTH * 0.32, 0.0032, 0.017);
+        // 3. Slender flush SMD LED strip embedded cleanly between the floor seams (visible when gate retracts open!)
+        const floorBarGeo = buildNeonBarGeometry(blade.slot, R_FLOOR + 0.001, WALL_HALF_WIDTH * 0.36, 0.0024, 0.017);
         const floorBarMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
-          map: tubeTex,
+          map: stripTex.map,
           emissive: new THREE.Color(0xffffff),
-          emissiveMap: tubeTex,
-          emissiveIntensity: 1.65,
-          roughness: 0.16,
-          metalness: 0.0,
-          envMapIntensity: 0.4,
+          emissiveMap: stripTex.emissiveMap,
+          emissiveIntensity: 2.0,
+          roughness: 0.28,
+          metalness: 0.12,
+          envMapIntensity: 0.5,
         });
         const floorBarMesh = new THREE.Mesh(floorBarGeo, floorBarMat);
         levelGroup.add(floorBarMesh);
         levelDisposables.push(floorBarGeo, floorBarMat);
 
-        // Subtle soft floor LED spill beneath the flush floor indicator bar
-        const floorHaloGeo = buildNeonHaloStripGeometry(blade.slot, R_FLOOR + 0.0016, WALL_HALF_WIDTH * 1.12);
+        // Subtle soft floor LED spill beneath the flush floor indicator strip
+        const floorHaloGeo = buildNeonHaloStripGeometry(blade.slot, R_FLOOR + 0.0014, WALL_HALF_WIDTH * 1.04);
         const floorHaloMat = new THREE.MeshBasicMaterial({
           map: neonHaloTex,
           color: auraCol.clone(),
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.15,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -1,
@@ -2734,76 +2800,58 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
   root.add(pipeAmbientLight);
 
   // =========================================================================
-  // 7. FROSTED GLASS MARBLE + THIN CLEAR PLASTIC SHELL + LIGHT SCRATCHES + SWEDEN TAPE
+  // 7. BLACK METAL BEARING BALL WITH WHITE CIRCLES + CLEAR PLASTIC SHELL + SWEDEN TAPE
   // =========================================================================
-  // Fine micro-etched sandblasted roughness & bump texture for authentic acid-etched Swedish glass
-  const frostCanvas = document.createElement('canvas');
-  frostCanvas.width = 256;
-  frostCanvas.height = 256;
-  const fCtx = frostCanvas.getContext('2d')!;
-  const fImg = fCtx.createImageData(256, 256);
-  let fSeed = 1337;
-  const fRand = () => {
-    fSeed = (fSeed * 1664525 + 1013904223) >>> 0;
-    return fSeed / 4294967296;
+  // Subtle micro-beaded satin texture for machined black PVD metal finish
+  const metalCanvas = document.createElement('canvas');
+  metalCanvas.width = 256;
+  metalCanvas.height = 256;
+  const mCtx = metalCanvas.getContext('2d')!;
+  const mImg = mCtx.createImageData(256, 256);
+  let mSeed = 1337;
+  const mRand = () => {
+    mSeed = (mSeed * 1664525 + 1013904223) >>> 0;
+    return mSeed / 4294967296;
   };
   for (let i = 0; i < 256 * 256; i++) {
-    // High-frequency fine frosted glass micro-grain centered around ~0.78 roughness scale
-    const v = Math.round(182 + (fRand() - 0.5) * 44 + (fRand() - 0.5) * 26);
+    // Tight micro-grain centered around ~0.88 so base roughness=0.26 stays sleek satin metal
+    const v = Math.round(224 + (mRand() - 0.5) * 34);
     const p = i * 4;
-    fImg.data[p] = fImg.data[p + 1] = fImg.data[p + 2] = Math.max(120, Math.min(245, v));
-    fImg.data[p + 3] = 255;
+    mImg.data[p] = mImg.data[p + 1] = mImg.data[p + 2] = Math.max(180, Math.min(255, v));
+    mImg.data[p + 3] = 255;
   }
-  fCtx.putImageData(fImg, 0, 0);
-  const frostRoughTex = new THREE.CanvasTexture(frostCanvas);
-  frostRoughTex.wrapS = frostRoughTex.wrapT = THREE.RepeatWrapping;
-  frostRoughTex.repeat.set(3, 3);
+  mCtx.putImageData(mImg, 0, 0);
+  const metalRoughTex = new THREE.CanvasTexture(metalCanvas);
+  metalRoughTex.wrapS = metalRoughTex.wrapT = THREE.RepeatWrapping;
+  metalRoughTex.repeat.set(3, 3);
 
-  // Zero-extra-pass frosted sea-glass marble: avoids Three.js full-scene transmission prepass while preserving
-  // identical velvety acid-etched glass optics, mineral internal depth, and luminous Fresnel rim bloom!
+  // Machined black PVD anodized steel ball with crisp studio softbox reflections
   const ballGeo = new THREE.SphereGeometry(R_BALL, DEVICE.ballSegsW, DEVICE.ballSegsH);
   const ballMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9ab4ba, // cool Scandinavian frosted sea-glass mineral body
-    metalness: 0.0,
-    roughness: 0.44,
-    roughnessMap: frostRoughTex,
-    bumpMap: frostRoughTex,
-    bumpScale: 0.0011,
-    clearcoat: 0.3,
-    clearcoatRoughness: 0.32,
-    reflectivity: 0.85,
-    ior: 1.52,
-    sheen: 0.65,
-    sheenRoughness: 0.52,
-    sheenColor: new THREE.Color(0xf4fbfc), // velvety frosted-glass Fresnel rim bloom
-    envMapIntensity: 1.75,
+    color: 0x16181c, // deep satin obsidian black metal
+    metalness: 0.94,
+    roughness: 0.25,
+    roughnessMap: metalRoughTex,
+    bumpMap: metalRoughTex,
+    bumpScale: 0.00045,
+    clearcoat: 0.38,
+    clearcoatRoughness: 0.14,
+    reflectivity: 0.95,
+    envMapIntensity: 1.9,
   });
-  ballMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <dithering_fragment>',
-      `
-      // Subtle translucent internal subsurface scatter & luminous frosted glass edge
-      vec3 mView = normalize(vViewPosition);
-      float mNdotV = clamp(abs(dot(normalize(normal), mView)), 0.0, 1.0);
-      float mRim = pow(1.0 - mNdotV, 2.1);
-      float mCore = pow(mNdotV, 1.5);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.84, 0.93, 0.95), mCore * 0.24);
-      gl_FragColor.rgb += vec3(0.24, 0.30, 0.31) * mRim;
-      #include <dithering_fragment>
-      `,
-    );
-  };
   const ballMesh = new THREE.Mesh(ballGeo, ballMat);
   ballMesh.castShadow = true;
   ballMesh.receiveShadow = true;
 
-  // 6 precision-inlaid octahedral calibration dots (±X, ±Y, ±Z) hugging the frosted marble surface
-  // Makes rolling inertia immediately readable; back-side dots softly ghost through the frosted glass!
-  const dotCapGeo = new THREE.SphereGeometry(R_BALL + 0.00055, 18, 10, 0, Math.PI * 2, 0, 0.165);
-  const dotMat = new THREE.MeshStandardMaterial({
-    color: 0x263236, // deep matte charcoal-slate inlay matching studio ink & smoked glass
-    roughness: 0.62,
-    metalness: 0.05,
+  // 6 precision-inlaid white calibration circles (±X, ±Y, ±Z) hugging the black metal sphere
+  // Makes 3D rolling inertia & spin immediately readable against the dark machined metal
+  const circleRingGeo = new THREE.SphereGeometry(R_BALL + 0.00055, 28, 3, 0, Math.PI * 2, 0.18, 0.072);
+  const circleRingMat = new THREE.MeshStandardMaterial({
+    color: 0xfafaf8,
+    roughness: 0.34,
+    metalness: 0.0,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.08,
   });
   const dotAxes: THREE.Vector3[] = [
     new THREE.Vector3(1, 0, 0),
@@ -2814,13 +2862,13 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
     new THREE.Vector3(0, 0, -1),
   ];
   for (const ax of dotAxes) {
-    const dot = new THREE.Mesh(dotCapGeo, dotMat);
-    dot.quaternion.setFromUnitVectors(upAxis, ax);
-    ballMesh.add(dot);
+    const ring = new THREE.Mesh(circleRingGeo, circleRingMat);
+    ring.quaternion.setFromUnitVectors(upAxis, ax);
+    ballMesh.add(ring);
   }
 
   root.add(ballMesh);
-  disposables.push(ballGeo, frostRoughTex, ballMat, dotCapGeo, dotMat);
+  disposables.push(ballGeo, metalRoughTex, ballMat, circleRingGeo, circleRingMat);
 
   const { roughnessMap: scratchRough, bumpMap: scratchBump, scratchMap, scratchAlphaMap } = createPlasticScratchTextures();
   disposables.push(scratchRough, scratchBump, scratchMap, scratchAlphaMap);
@@ -3040,22 +3088,28 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
       }
 
       if (s.linkedColorId >= 0) {
-        // Toggle-controlled shutter: delicate glowing Red/Blue LED ring + soft floor light halo
+        // Toggle-controlled shutter: discrete circular SMD LED strip ring + subtle floor light halo
+        const stripTex = ledStripTextures[s.linkedColorId];
         const tubeCol = NEON_TUBE_COLORS[s.linkedColorId];
         const emCol = NEON_EMISSIVE_COLORS[s.linkedColorId];
         const auraCol = NEON_AURA_COLORS[s.linkedColorId];
         s.outerNeonMesh.visible = true;
-        s.outerNeonMat.color.copy(tubeCol);
-        s.outerNeonMat.emissive.copy(emCol);
-        s.outerNeonMat.emissiveIntensity = 1.9 + open * 0.9;
+        s.outerNeonMat.color.setHex(0xffffff);
+        s.outerNeonMat.emissive.setHex(0xffffff);
+        if (s.outerNeonMat.map !== stripTex.map) {
+          s.outerNeonMat.map = stripTex.map;
+          s.outerNeonMat.emissiveMap = stripTex.emissiveMap;
+          s.outerNeonMat.needsUpdate = true;
+        }
+        s.outerNeonMat.emissiveIntensity = 2.35 + open * 1.05;
 
         s.outerHaloMesh.visible = true;
         s.outerHaloMat.color.copy(auraCol);
-        s.outerHaloMat.opacity = 0.2 + open * 0.14;
+        s.outerHaloMat.opacity = 0.14 + open * 0.1;
 
         s.ringLedMat.color.copy(tubeCol);
         s.ringLedMat.emissive.copy(emCol);
-        s.ringLedMat.emissiveIntensity = 1.3 + open * 1.1;
+        s.ringLedMat.emissiveIntensity = 1.2 + open * 1.0;
       } else {
         s.outerNeonMesh.visible = false;
         s.outerHaloMesh.visible = false;
@@ -3193,9 +3247,9 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
     for (let i = 0; i < gateNeonVisuals.length; i++) {
       const gn = gateNeonVisuals[i];
       const pulse = 0.5 + 0.5 * Math.sin(time * 2.6 + gn.colorId * 2.1);
-      gn.barMat.emissiveIntensity = 2.0 + pulse * 0.7;
-      gn.haloMat.opacity = 0.28 + pulse * 0.14;
-      gn.floorBarMat.emissiveIntensity = 1.45 + pulse * 0.45;
+      gn.barMat.emissiveIntensity = 2.4 + pulse * 0.85;
+      gn.haloMat.opacity = 0.16 + pulse * 0.09;
+      gn.floorBarMat.emissiveIntensity = 1.8 + pulse * 0.55;
     }
     const readyPulse = 0.5 + 0.5 * Math.sin(time * 6.4);
     for (let i = 0; i < shutterRigs.length; i++) {
@@ -3203,11 +3257,11 @@ export function buildLabyrinthRig(grid: SphereGrid): LabyrinthRig {
       const isReady = s.port.id === readyShutterId && s.lastOpen > 0.5;
       if (s.linkedColorId >= 0) {
         const pulse = 0.5 + 0.5 * Math.sin(time * 2.6 + s.linkedColorId * 2.1);
-        const openBoost = s.lastOpen > 0 ? s.lastOpen * 0.75 : 0;
+        const openBoost = s.lastOpen > 0 ? s.lastOpen * 0.85 : 0;
         const readyBoost = isReady ? 1.35 + readyDwell * 1.65 + readyPulse * 0.95 : 0;
-        s.outerNeonMat.emissiveIntensity = 1.85 + openBoost + pulse * 0.55 + readyBoost;
-        s.outerHaloMat.opacity = Math.min(0.62, 0.18 + (s.lastOpen > 0 ? s.lastOpen * 0.12 : 0) + pulse * 0.08 + (isReady ? 0.16 + readyDwell * 0.1 : 0));
-        s.ringLedMat.emissiveIntensity = 1.3 + Math.max(0, s.lastOpen) * 1.1 + readyBoost * 1.2;
+        s.outerNeonMat.emissiveIntensity = 2.3 + openBoost + pulse * 0.65 + readyBoost;
+        s.outerHaloMat.opacity = Math.min(0.45, 0.12 + (s.lastOpen > 0 ? s.lastOpen * 0.08 : 0) + pulse * 0.06 + (isReady ? 0.14 + readyDwell * 0.08 : 0));
+        s.ringLedMat.emissiveIntensity = 1.2 + Math.max(0, s.lastOpen) * 1.0 + readyBoost * 1.1;
       } else if (isReady) {
         s.ringLedMat.color.setHex(0xf2fff9);
         s.ringLedMat.emissive.setHex(0x3af0a2);

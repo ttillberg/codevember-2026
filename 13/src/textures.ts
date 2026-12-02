@@ -754,41 +754,241 @@ export function createTogglePadDecalTexture(label: string, accentHex: string): T
  * pure saturated red/blue glowing edges smoothly blooming into a luminous bright LED filament center
  * (calibrated to stay unmistakably red/blue while genuinely glowing like an LED under studioFilmic).
  */
-export function createNeonTubeTexture(colorId: 0 | 1): THREE.CanvasTexture {
-  const w = 64;
-  const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+/**
+ * Repeating single-diode SMD LED strip textures (albedo map + emissiveMap) for
+ * switch-linked wall doors and circular portal rings. Renders a dark matte flex-PCB
+ * strip carrier with metallic edge rails, micro solder pads, and discrete ceramic
+ * SMD LED packages separated by unlit dark gaps so every bar and ring reads
+ * unmistakably as a physical multi-LED strip rather than a solid glowing tube.
+ */
+export function createLedStripTextures(colorId: 0 | 1): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 128;
 
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  if (colorId === 0) {
-    // Sleek glowing laser-red LED light pipe (pure red edges -> luminous hot red-white filament core)
-    grad.addColorStop(0.0, '#e60404');
-    grad.addColorStop(0.22, '#ff120e');
-    grad.addColorStop(0.4, '#ff4842');
-    grad.addColorStop(0.5, '#ff8a84');
-    grad.addColorStop(0.6, '#ff4842');
-    grad.addColorStop(0.78, '#ff120e');
-    grad.addColorStop(1.0, '#e60404');
-  } else {
-    // Sleek glowing cobalt-blue LED light pipe (vivid blue edges -> luminous bright cyan-blue core)
-    grad.addColorStop(0.0, '#0038f0');
-    grad.addColorStop(0.22, '#0c5eff');
-    grad.addColorStop(0.4, '#4a98ff');
-    grad.addColorStop(0.5, '#9ed0ff');
-    grad.addColorStop(0.6, '#4a98ff');
-    grad.addColorStop(0.78, '#0c5eff');
-    grad.addColorStop(1.0, '#0038f0');
+  const cCanvas = document.createElement('canvas');
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const ctx = cCanvas.getContext('2d')!;
+
+  const eCanvas = document.createElement('canvas');
+  eCanvas.width = size;
+  eCanvas.height = size;
+  const eCtx = eCanvas.getContext('2d')!;
+
+  const isRed = colorId === 0;
+  const outerGlow = isRed ? 'rgba(255, 22, 18, 0.72)' : 'rgba(18, 118, 255, 0.74)';
+  const midGlow = isRed ? 'rgba(255, 52, 42, 0.96)' : 'rgba(54, 168, 255, 0.96)';
+  const coreHot = isRed ? '#fff0ee' : '#eef8ff';
+  const dieEdge = isRed ? '#ff2a20' : '#2694ff';
+
+  // --- 1. ALBEDO MAP: Clean matte alabaster-white flex-PCB strip carrier (zero dark/black bars) ---
+  ctx.fillStyle = '#f2efe9';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle recessed pale pearl diffuser rails along top & bottom edges (v = 0 and v = 1)
+  ctx.fillStyle = '#e6e2d9';
+  ctx.fillRect(0, 0, size, 14);
+  ctx.fillRect(0, size - 14, size, 14);
+  ctx.fillStyle = '#dbd6cc';
+  ctx.fillRect(0, 13, size, 2);
+  ctx.fillRect(0, size - 15, size, 2);
+
+  // Whisper-subtle silver/champagne micro-trace lines & solder pads flanking each LED
+  ctx.fillStyle = 'rgba(182, 176, 164, 0.28)';
+  ctx.fillRect(0, 22, size, 2.5);
+  ctx.fillRect(0, size - 24.5, size, 2.5);
+
+  ctx.fillStyle = 'rgba(188, 182, 170, 0.42)';
+  ctx.fillRect(14, 35, 8, 12);
+  ctx.fillRect(14, size - 47, 8, 12);
+  ctx.fillRect(size - 22, 35, 8, 12);
+  ctx.fillRect(size - 22, size - 47, 8, 12);
+
+  // Ultra-faint hairline segment seam at the repeat boundary (light alabaster shadow, never dark)
+  ctx.fillStyle = 'rgba(170, 164, 154, 0.22)';
+  ctx.fillRect(0, 14, 2, size - 28);
+  ctx.fillRect(size - 2, 14, 2, size - 28);
+
+  // Soft colored glow spilling gently onto the white strip carrier around each diode
+  const spill = ctx.createRadialGradient(size * 0.5, size * 0.5, 6, size * 0.5, size * 0.5, 48);
+  spill.addColorStop(0.0, midGlow);
+  spill.addColorStop(0.45, outerGlow);
+  spill.addColorStop(0.82, isRed ? 'rgba(255, 48, 42, 0.16)' : 'rgba(24, 128, 255, 0.16)');
+  spill.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = spill;
+  ctx.fillRect(0, 14, size, size - 28);
+
+  // Crisp pure-white ceramic 5050 SMD package housing with subtle light edge
+  const pkgX = 33;
+  const pkgY = 30;
+  const pkgW = size - pkgX * 2;
+  const pkgH = size - pkgY * 2;
+  ctx.fillStyle = 'rgba(255, 254, 252, 0.96)';
+  ctx.strokeStyle = 'rgba(196, 190, 180, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(pkgX, pkgY, pkgW, pkgH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner glowing LED emitter lens
+  const lensX = 40;
+  const lensY = 37;
+  const lensW = size - lensX * 2;
+  const lensH = size - lensY * 2;
+  const lensGrad = ctx.createRadialGradient(size * 0.5, size * 0.5, 2, size * 0.5, size * 0.5, 30);
+  lensGrad.addColorStop(0.0, coreHot);
+  lensGrad.addColorStop(0.45, midGlow);
+  lensGrad.addColorStop(1.0, dieEdge);
+  ctx.fillStyle = lensGrad;
+  ctx.beginPath();
+  ctx.roundRect(lensX, lensY, lensW, lensH, 6);
+  ctx.fill();
+
+  // --- 2. EMISSIVE MAP: Pitch black PCB gaps + blazing discrete SMD diode emitter ---
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  // Localized halo spill on the strip immediately around the emitter (strictly fading to black before u=0/1!)
+  const eSpill = eCtx.createRadialGradient(size * 0.5, size * 0.5, 6, size * 0.5, size * 0.5, 44);
+  eSpill.addColorStop(0.0, midGlow);
+  eSpill.addColorStop(0.42, isRed ? 'rgba(255, 20, 16, 0.45)' : 'rgba(16, 124, 255, 0.48)');
+  eSpill.addColorStop(0.8, isRed ? 'rgba(180, 10, 10, 0.08)' : 'rgba(10, 72, 220, 0.08)');
+  eSpill.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  eCtx.fillStyle = eSpill;
+  eCtx.fillRect(8, 16, size - 16, size - 32);
+
+  // Crisp hot rectangular SMD LED die
+  const eDie = eCtx.createRadialGradient(size * 0.5, size * 0.5, 2, size * 0.5, size * 0.5, 28);
+  eDie.addColorStop(0.0, coreHot);
+  eDie.addColorStop(0.5, midGlow);
+  eDie.addColorStop(1.0, dieEdge);
+  eCtx.fillStyle = eDie;
+  eCtx.beginPath();
+  eCtx.roundRect(lensX, lensY, lensW, lensH, 6);
+  eCtx.fill();
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.anisotropy = DEVICE.scratchAnisotropy;
+
+  const emissiveMap = new THREE.CanvasTexture(eCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.ClampToEdgeWrapping;
+  emissiveMap.anisotropy = DEVICE.scratchAnisotropy;
+
+  return { map, emissiveMap };
+}
+
+/**
+ * Sandblasted frosted polycarbonate inspection-window texture with crisp etched "+" cross
+ * reticles and matching roughnessMap so every floor window reads unmistakably as a solid
+ * frosted glass pane you can roll across (while keeping the underneath half-pipe tracks &
+ * subterranean LEDs clearly visible between the frosted markings).
+ */
+export function createFrostedWindowTextures(): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = DEVICE.isMobile ? 256 : 512;
+  const design = 512;
+  const scale = size / design;
+
+  const cCanvas = document.createElement('canvas');
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const ctx = cCanvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+  if (scale !== 1) rCtx.scale(scale, scale);
+
+  // 1. Subtle milky sandblasted base frost across the entire pane (still translucent to pipes below)
+  ctx.clearRect(0, 0, design, design);
+  ctx.fillStyle = 'rgba(244, 241, 234, 0.26)';
+  ctx.fillRect(0, 0, design, design);
+
+  // Base satin roughness (~0.24)
+  rCtx.fillStyle = 'rgb(62, 62, 62)';
+  rCtx.fillRect(0, 0, design, design);
+
+  // 2. Crisp 3×3 grid of sandblasted architectural "+" crosses
+  const cols = 3;
+  const rows = 3;
+  const pad = 74;
+  const stepX = (design - pad * 2) / (cols - 1);
+  const stepY = (design - pad * 2) / (rows - 1);
+  const arm = 28;
+
+  ctx.lineCap = 'square';
+  rCtx.lineCap = 'square';
+
+  const drawCross = (target: CanvasRenderingContext2D, cx: number, cy: number, halfLen: number) => {
+    target.beginPath();
+    target.moveTo(cx - halfLen, cy);
+    target.lineTo(cx + halfLen, cy);
+    target.moveTo(cx, cy - halfLen);
+    target.lineTo(cx, cy + halfLen);
+    target.stroke();
+  };
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cx = pad + c * stepX;
+      const cy = pad + r * stepY;
+
+      // Soft frosted acid-etch bloom around each cross
+      ctx.strokeStyle = 'rgba(255, 253, 248, 0.28)';
+      ctx.lineWidth = 12;
+      drawCross(ctx, cx, cy, arm + 1);
+
+      // Crisp bright frosted cross stroke
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 5.5;
+      drawCross(ctx, cx, cy, arm);
+
+      // Matte sandblasted roughness (~0.76) along each etched cross
+      rCtx.strokeStyle = 'rgb(194, 194, 194)';
+      rCtx.lineWidth = 10;
+      drawCross(rCtx, cx, cy, arm + 1);
+    }
   }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  // 3. Fine sandblasted acid-etch micro-grain across the pane
+  const rng = mulberry32(9113);
+  for (let i = 0; i < 900; i++) {
+    const gx = rng() * design;
+    const gy = rng() * design;
+    const ga = 0.06 + rng() * 0.14;
+    ctx.fillStyle = `rgba(255, 253, 248, ${ga.toFixed(3)})`;
+    ctx.fillRect(gx, gy, 2.2, 2.2);
+  }
+
+  // 4. Frosted inner perimeter edge framing each pane cleanly inside its chamfer lip
+  ctx.strokeStyle = 'rgba(255, 254, 250, 0.56)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, design - 10, design - 10);
+
+  ctx.strokeStyle = 'rgba(130, 124, 114, 0.26)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(1.5, 1.5, design - 3, design - 3);
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = DEVICE.scratchAnisotropy;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.anisotropy = DEVICE.scratchAnisotropy;
+
+  return { map, roughnessMap };
 }
 
 

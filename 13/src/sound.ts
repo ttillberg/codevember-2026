@@ -1,5 +1,8 @@
 /**
- * Minimalist tactile studio foley & acoustic SFX WebAudio engine (no background music):
+ * Minimalist tactile studio foley, acoustic SFX & four-act ElevenLabs soundtrack engine:
+ * - Four seamless electro-ambient soundtrack loops across the 10 levels:
+ *   Act 1 (Levels 1–3), Act 2 (Levels 4–6), Act 3 (Levels 7–8), Act 4 (Levels 9–10)
+ * - Smooth crossfade between acts and subtle subterranean low-pass dampening inside half-pipes
  * - Quiet filtered rolling bed as the sea-glass marble glides across matte ABS or the studio floor
  * - Tactile mechanical foley (wall clinks, morph actuator ticks, diaphragm iris drop/emerge, micro-switch clicks)
  * - Clean harmonic checkpoint chimes & grand-finale seal-pop, marble bounces, and smoke-plume whooshes
@@ -8,6 +11,28 @@
 
 import { DEVICE } from './device';
 
+interface MusicTrack {
+  el: HTMLAudioElement;
+  gain: GainNode;
+  primed: boolean;
+  pauseTimer: number | null;
+}
+
+const MUSIC_VOLUME = 0.40;
+const MUSIC_URLS: readonly string[] = [
+  `${import.meta.env.BASE_URL}audio/labyrinth-act1.mp3?v=7`,
+  `${import.meta.env.BASE_URL}audio/labyrinth-act2.mp3?v=7`,
+  `${import.meta.env.BASE_URL}audio/labyrinth-act3.mp3?v=7`,
+  `${import.meta.env.BASE_URL}audio/labyrinth-act4.mp3?v=7`,
+];
+
+function actIndexForLevel(levelNum: number): number {
+  if (levelNum <= 3) return 0;
+  if (levelNum <= 6) return 1;
+  if (levelNum <= 8) return 2;
+  return 3;
+}
+
 export class LabyrinthSound {
   private ctx: AudioContext | null = null;
   private sfxBus: GainNode | null = null;
@@ -15,6 +40,13 @@ export class LabyrinthSound {
   private rollGain: GainNode | null = null;
   private rollFilter: BiquadFilterNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+
+  private musicMaster: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicTracks: MusicTrack[] = [];
+  private currentAct = 0;
+  private musicMuteTimer: number | null = null;
+  private musicNeedsPlay = false;
 
   private enabled = true;
   private backgrounded = false;
@@ -26,9 +58,61 @@ export class LabyrinthSound {
     return this.enabled;
   }
 
+  /** Switch soundtrack act across the 4 chapters (1–3, 4–6, 7–8, 9–10) with smooth crossfading */
+  setLevel(levelNum: number) {
+    const nextAct = actIndexForLevel(levelNum);
+    if (nextAct === this.currentAct && this.musicTracks.length === MUSIC_URLS.length) {
+      return;
+    }
+    this.currentAct = nextAct;
+    if (!this.ctx || this.musicTracks.length < MUSIC_URLS.length) return;
+
+    const now = this.ctx.currentTime;
+    const incoming = this.musicTracks[nextAct];
+
+    if (incoming.pauseTimer !== null) {
+      window.clearTimeout(incoming.pauseTimer);
+      incoming.pauseTimer = null;
+    }
+
+    for (let i = 0; i < this.musicTracks.length; i++) {
+      if (i === nextAct) continue;
+      const track = this.musicTracks[i];
+      if (track.pauseTimer !== null) {
+        window.clearTimeout(track.pauseTimer);
+        track.pauseTimer = null;
+      }
+      if (this.enabled && !this.backgrounded && !track.el.paused) {
+        track.gain.gain.setTargetAtTime(0.0001, now, 0.55);
+        track.pauseTimer = window.setTimeout(() => {
+          track.pauseTimer = null;
+          if (this.currentAct !== i) {
+            track.el.pause();
+          }
+        }, 2200);
+      } else {
+        track.gain.gain.setValueAtTime(0.0001, now);
+        track.el.pause();
+      }
+    }
+
+    if (this.enabled && !this.backgrounded) {
+      this.playTrackElement(incoming);
+      incoming.gain.gain.setTargetAtTime(1.0, now, 0.55);
+    } else {
+      incoming.gain.gain.setValueAtTime(1.0, now);
+    }
+  }
+
   setEnabled(on: boolean) {
     this.enabled = on;
     if (!this.ctx) return;
+
+    if (this.musicMuteTimer !== null) {
+      window.clearTimeout(this.musicMuteTimer);
+      this.musicMuteTimer = null;
+    }
+
     const now = this.ctx.currentTime;
     if (this.rollGain) {
       this.rollGain.gain.setTargetAtTime(0, now, 0.04);
@@ -36,8 +120,25 @@ export class LabyrinthSound {
     if (this.sfxBus) {
       this.sfxBus.gain.setTargetAtTime(on ? 1.0 : 0.0001, now, 0.04);
     }
-    if (on && !this.backgrounded && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.musicMaster) {
+      this.musicMaster.gain.setTargetAtTime(on && !this.backgrounded ? MUSIC_VOLUME : 0.0001, now, 0.12);
+    }
+
+    if (on && !this.backgrounded) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      const active = this.musicTracks[this.currentAct];
+      if (active) {
+        this.playTrackElement(active);
+      }
+    } else if (!on) {
+      this.musicMuteTimer = window.setTimeout(() => {
+        this.musicMuteTimer = null;
+        if (!this.enabled) {
+          for (const t of this.musicTracks) t.el.pause();
+        }
+      }, 380);
     }
   }
 
@@ -56,17 +157,67 @@ export class LabyrinthSound {
     if (paused) {
       if (this.rollGain) this.rollGain.gain.setTargetAtTime(0, now, 0.02);
       if (this.sfxBus) this.sfxBus.gain.setTargetAtTime(0.0001, now, 0.02);
+      if (this.musicMaster) this.musicMaster.gain.setTargetAtTime(0.0001, now, 0.03);
       this.suspendTimer = window.setTimeout(() => {
         this.suspendTimer = null;
-        if (this.backgrounded && this.ctx && this.ctx.state === 'running') {
-          void this.ctx.suspend();
+        if (this.backgrounded) {
+          for (const t of this.musicTracks) t.el.pause();
+          if (this.ctx && this.ctx.state === 'running') {
+            void this.ctx.suspend();
+          }
         }
-      }, 110);
+      }, 120);
     } else if (this.enabled) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
       if (this.sfxBus) this.sfxBus.gain.setTargetAtTime(1.0, now, 0.04);
+      if (this.musicMaster) this.musicMaster.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.12);
+      const active = this.musicTracks[this.currentAct];
+      if (active) {
+        this.playTrackElement(active);
+      }
+    }
+  }
+
+  private playTrackElement(track: MusicTrack) {
+    if (track.pauseTimer !== null) {
+      window.clearTimeout(track.pauseTimer);
+      track.pauseTimer = null;
+    }
+    const p = track.el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        track.primed = true;
+        this.musicNeedsPlay = false;
+      }).catch(() => {
+        this.musicNeedsPlay = true;
+      });
+    } else {
+      track.primed = true;
+    }
+  }
+
+  /** Bless the next upcoming track on a user gesture so iOS Safari allows async act crossfades */
+  private primeNextTrack() {
+    const nextIdx = (this.currentAct + 1) % this.musicTracks.length;
+    const next = this.musicTracks[nextIdx];
+    if (!next || next.primed) return;
+    next.primed = true;
+    const p = next.el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        if (this.currentAct !== nextIdx) {
+          next.el.pause();
+          try {
+            next.el.currentTime = 0;
+          } catch {
+            // Ignore seek errors before metadata loads
+          }
+        }
+      }).catch(() => {
+        next.primed = false;
+      });
     }
   }
 
@@ -100,6 +251,32 @@ export class LabyrinthSound {
       sfxBus.gain.value = 1.0;
       sfxBus.connect(ctx.destination);
       this.sfxBus = sfxBus;
+
+      // Two-act ElevenLabs soundtrack bus with gentle subterranean low-pass filter
+      const musicFilter = ctx.createBiquadFilter();
+      musicFilter.type = 'lowpass';
+      musicFilter.frequency.value = this.lastSubterranean ? 1150 : 18500;
+      musicFilter.Q.value = 0.65;
+
+      const musicMaster = ctx.createGain();
+      musicMaster.gain.value = 0.0001;
+      musicFilter.connect(musicMaster);
+      musicMaster.connect(ctx.destination);
+      this.musicFilter = musicFilter;
+      this.musicMaster = musicMaster;
+
+      this.musicTracks = MUSIC_URLS.map((url, idx) => {
+        const el = new Audio(url);
+        el.loop = true;
+        el.preload = idx === this.currentAct ? 'auto' : 'metadata';
+        el.crossOrigin = 'anonymous';
+        const src = ctx.createMediaElementSource(el);
+        const gain = ctx.createGain();
+        gain.gain.value = idx === this.currentAct ? 1.0 : 0.0001;
+        src.connect(gain);
+        gain.connect(musicFilter);
+        return { el, gain, primed: false, pauseTimer: null };
+      });
 
       // Short subtle studio room reverb for chimes & finale acoustics
       const convolver = ctx.createConvolver();
@@ -137,15 +314,31 @@ export class LabyrinthSound {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+
+    if (!this.backgrounded && this.musicTracks.length === MUSIC_URLS.length) {
+      const active = this.musicTracks[this.currentAct];
+      if (active.el.paused || this.musicNeedsPlay) {
+        this.playTrackElement(active);
+        if (this.musicMaster) {
+          this.musicMaster.gain.setTargetAtTime(MUSIC_VOLUME, this.ctx.currentTime, 0.35);
+        }
+      }
+      this.primeNextTrack();
+    }
   }
 
-  /** Shift rolling resonance subtly darker while the marble travels inside the underneath half-pipe rails */
+  /** Shift rolling resonance & soundtrack air subtly darker while the marble travels inside the underneath half-pipe rails */
   updateAmbience(inPipe: boolean) {
     if (inPipe === this.lastSubterranean) return;
     this.lastSubterranean = inPipe;
-    if (!this.ctx || !this.rollFilter) return;
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    this.rollFilter.Q.setTargetAtTime(inPipe ? 4.2 : 2.6, now, 0.12);
+    if (this.rollFilter) {
+      this.rollFilter.Q.setTargetAtTime(inPipe ? 4.2 : 2.6, now, 0.12);
+    }
+    if (this.musicFilter) {
+      this.musicFilter.frequency.setTargetAtTime(inPipe ? 1150 : 18500, now, 0.22);
+    }
   }
 
   private createRoomReverbImpulse(ctx: AudioContext, seconds: number): AudioBuffer {

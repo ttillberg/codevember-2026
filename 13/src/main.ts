@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEVICE } from './device';
 import { FinaleSequence, STUDIO_FLOOR_Y } from './finale';
 import { buildLabyrinthRig } from './labyrinthMesh';
+import { LevelSphereBar } from './lcdPixels';
 import { R_BALL_CENTER, R_FLOOR, R_SHELL, computeEffectiveShutters, computeEffectiveWalls, createSphereGrid } from './maze';
 import { SphereBallPhysics } from './physics';
 import { StudioPost } from './post';
@@ -70,7 +71,9 @@ floatGroup.add(aimReticle.group);
 const initialLevelNum = Math.max(1, Math.min(grid.levels.length, Number(params.get('level')) || 1));
 let currentLevelIdx = initialLevelNum - 1;
 const PROGRESS_STORAGE_KEY = 'codevember-13-labyrinth-progress-v1';
+const TIMES_STORAGE_KEY = 'codevember-13-labyrinth-times-v1';
 const completedLevels = new Set<number>();
+const bestLevelTimes = new Map<number, number>();
 try {
   const savedProgress = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
   if (savedProgress) {
@@ -81,18 +84,59 @@ try {
       }
     }
   }
+  const savedTimes = window.localStorage.getItem(TIMES_STORAGE_KEY);
+  if (savedTimes) {
+    const obj = JSON.parse(savedTimes) as Record<string, unknown>;
+    if (obj && typeof obj === 'object') {
+      for (const [k, v] of Object.entries(obj)) {
+        const lvlNum = Number(k);
+        if (lvlNum >= 1 && lvlNum <= grid.levels.length && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          bestLevelTimes.set(lvlNum, v);
+        }
+      }
+    }
+  }
 } catch {
   // Ignore storage restrictions
 }
 function saveCompletedLevels() {
   try {
     window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(Array.from(completedLevels).sort((a, b) => a - b)));
+    const timesObj: Record<string, number> = {};
+    for (const [k, v] of bestLevelTimes) timesObj[String(k)] = Math.round(v * 100) / 100;
+    window.localStorage.setItem(TIMES_STORAGE_KEY, JSON.stringify(timesObj));
   } catch {
     // Ignore storage restrictions
   }
 }
+function getHighestUnlockedLevel(): number {
+  let highest = 1;
+  for (const n of completedLevels) {
+    if (n + 1 > highest) highest = n + 1;
+  }
+  return Math.min(grid.levels.length, highest);
+}
+function formatLevelTime(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const mins = Math.floor(clamped / 60);
+  const rem = clamped - mins * 60;
+  const whole = Math.floor(rem);
+  const tenths = Math.floor((rem - whole) * 10);
+  return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${tenths}`;
+}
+function recordLevelClear(levelNum: number, elapsed: number) {
+  completedLevels.add(levelNum);
+  if (elapsed > 0.05) {
+    const prev = bestLevelTimes.get(levelNum);
+    if (prev === undefined || elapsed < prev) {
+      bestLevelTimes.set(levelNum, elapsed);
+    }
+  }
+  saveCompletedLevels();
+}
 let levelElapsedSec = 0;
 let levelTimerStarted = false;
+let lastTimerDisplay = '';
 
 interface LevelTransition {
   kind: 'intro' | 'complete' | 'switch' | 'reset';
@@ -162,9 +206,11 @@ const angVel = new THREE.Vector3(0, 0, 0);
 
 // UI references
 const levelNumBtn = document.getElementById('level-num') as HTMLButtonElement;
+const levelTimerEl = document.getElementById('level-timer')!;
 const levelTitleEl = document.getElementById('level-title')!;
 const levelPicker = document.getElementById('level-picker')!;
-const btnReset = document.getElementById('btn-reset')!;
+const lpSegments = Array.from(document.querySelectorAll<HTMLButtonElement>('.lp-seg'));
+const levelSphereBar = new LevelSphereBar(grid, lpSegments);
 const btnSound = document.getElementById('btn-sound')!;
 const btnHelp = document.getElementById('btn-help')!;
 const tapCueBtn = document.getElementById('tap-cue') as HTMLButtonElement;
@@ -175,24 +221,69 @@ const levelButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.l
 const isDevControls =
   import.meta.env.DEV || params.has('debug') || params.has('settings') || location.hash === '#debug';
 
+function syncTimerDisplay(force = false) {
+  let text = '';
+  let running = false;
+  let cleared = false;
+  if (finaleActive) {
+    let totalBest = 0;
+    for (let i = 1; i <= grid.levels.length; i++) {
+      totalBest += bestLevelTimes.get(i) ?? 0;
+    }
+    text = totalBest > 0 ? formatLevelTime(totalBest) : formatLevelTime(levelElapsedSec);
+    cleared = true;
+  } else {
+    text = formatLevelTime(levelElapsedSec);
+    running = levelTimerStarted && !physics.allCleared && transition === null;
+    cleared = physics.allCleared;
+  }
+  if (force || text !== lastTimerDisplay) {
+    levelTimerEl.textContent = text;
+    lastTimerDisplay = text;
+  }
+  levelTimerEl.classList.toggle('running', running);
+  levelTimerEl.classList.toggle('cleared', cleared);
+}
+
 function updateStatusUI() {
   const level = grid.levels[currentLevelIdx];
+  const highestUnlocked = getHighestUnlockedLevel();
 
-  // Bottom-left level caption (English + Japanese Kanji matching title plate)
+  // Bottom-left level caption (English + Japanese Kanji)
   if (finaleActive) {
     levelNumBtn.textContent = 'ALL 10 CLEARED';
     levelTitleEl.innerHTML = `FREEDOM <span lang="ja">解放</span>`;
   } else {
-    levelNumBtn.textContent = `LEVEL ${level.level}`;
+    levelNumBtn.textContent = `LEVEL${level.level}`;
     levelTitleEl.innerHTML = physics.allCleared
       ? `${level.name} <span lang="ja">${level.nameJa}</span> · CLEAR`
       : `${level.name} <span lang="ja">${level.nameJa}</span>`;
   }
+  syncTimerDisplay(true);
 
   for (const btn of levelButtons) {
     const n = Number(btn.dataset.level);
     btn.classList.toggle('active', n === level.level);
     btn.classList.toggle('done', completedLevels.has(n));
+  }
+
+  // Bottom 10-level live 3D pixel LCD sphere progression bar
+  for (const seg of lpSegments) {
+    const n = Number(seg.dataset.level);
+    const lvlInfo = grid.levels[n - 1];
+    const done = completedLevels.has(n);
+    const unlocked = isDevControls || done || n <= highestUnlocked;
+    const active = !finaleActive && n === level.level;
+    seg.classList.toggle('active', active);
+    seg.classList.toggle('done', done);
+    seg.classList.toggle('unlocked', unlocked && !done);
+    seg.disabled = !unlocked;
+    levelSphereBar.setSlotState(n - 1, done, unlocked, active);
+    const best = bestLevelTimes.get(n);
+    const bestStr = best !== undefined ? ` · BEST ${formatLevelTime(best)}` : '';
+    const stateStr = done ? 'CLEARED' : unlocked ? 'UNLOCKED' : 'LOCKED';
+    seg.title = `LEVEL ${String(n).padStart(2, '0')} · ${lvlInfo.name} · ${stateStr}${bestStr}`;
+    seg.setAttribute('aria-current', active ? 'step' : 'false');
   }
 }
 
@@ -310,6 +401,7 @@ function loadLevelNow(
   const clamped = Math.max(0, Math.min(grid.levels.length - 1, index));
   currentLevelIdx = clamped;
   const level = grid.levels[currentLevelIdx];
+  sound.setLevel(level.level);
 
   const waveDir = new THREE.Vector3(-0.6, 0.72, 0.35).normalize().applyQuaternion(sphereQuat.clone().invert());
 
@@ -522,6 +614,8 @@ function getTwoPointerMetrics() {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  // Ignore non-primary mouse buttons (e.g. right-click context menu) so they can't start a stuck drag
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   sound.unlock();
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try {
@@ -562,6 +656,11 @@ canvas.addEventListener('pointerdown', (e) => {
 
 canvas.addEventListener('pointermove', (e) => {
   if (!activePointers.has(e.pointerId)) return;
+  // If a mouse/pen button was released outside the window without firing pointerup, end the drag immediately
+  if (e.pointerType !== 'touch' && e.buttons === 0) {
+    endDrag(e, true);
+    return;
+  }
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (transition !== null) return;
 
@@ -635,10 +734,36 @@ canvas.addEventListener('pointermove', (e) => {
   }
 });
 
-function endDrag(e: PointerEvent) {
+function cancelAllDrags() {
+  for (const id of activePointers.keys()) {
+    try {
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    } catch {
+      // Ignore already-released pointer captures
+    }
+  }
+  activePointers.clear();
+  primaryPointerId = null;
+  dragMode = 'sphere';
+  twoFingerActive = false;
+  suppressSingleUntilAllUp = false;
+  angVel.set(0, 0, 0);
+  canvas.classList.remove('dragging');
+  canvas.classList.toggle('aiming', cmdHeld);
+}
+
+function endDrag(e: PointerEvent, forceStopMotion = false) {
   if (!activePointers.has(e.pointerId)) return;
+  const rect = canvas.getBoundingClientRect();
+  const isOutside =
+    e.clientX < rect.left ||
+    e.clientX > rect.right ||
+    e.clientY < rect.top ||
+    e.clientY > rect.bottom;
   const maxTapMs = e.pointerType === 'touch' ? 420 : 340;
   const wasPrimaryTap =
+    !forceStopMotion &&
+    !isOutside &&
     e.type === 'pointerup' &&
     e.pointerId === primaryPointerId &&
     activePointers.size === 1 &&
@@ -648,8 +773,12 @@ function endDrag(e: PointerEvent) {
     (transition?.phase === 'tape' || (!tapMoved && performance.now() - tapStartTime < maxTapMs));
 
   activePointers.delete(e.pointerId);
-  if (canvas.hasPointerCapture(e.pointerId)) {
-    canvas.releasePointerCapture(e.pointerId);
+  try {
+    if (canvas.hasPointerCapture(e.pointerId)) {
+      canvas.releasePointerCapture(e.pointerId);
+    }
+  } catch {
+    // Ignore if browser already released capture
   }
 
   if (activePointers.size < 2) {
@@ -662,6 +791,10 @@ function endDrag(e: PointerEvent) {
     suppressSingleUntilAllUp = false;
     canvas.classList.remove('dragging');
     canvas.classList.toggle('aiming', cmdHeld);
+    // Prevent stuck coasting/drift when released outside, cancelled, or after pausing before release
+    if (forceStopMotion || isOutside || e.type !== 'pointerup' || performance.now() - lastMoveTime > 80) {
+      angVel.set(0, 0, 0);
+    }
   } else if (activePointers.size === 1) {
     const [remId, remPos] = activePointers.entries().next().value!;
     primaryPointerId = remId;
@@ -671,7 +804,6 @@ function endDrag(e: PointerEvent) {
 
   if (wasPrimaryTap) {
     if (finaleActive) {
-      const rect = canvas.getBoundingClientRect();
       const nx = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * 2 - 1 : 0;
       finale.celebrateTap(nx, finaleCallbacks);
     } else if (!advanceTapeIntro()) {
@@ -680,8 +812,17 @@ function endDrag(e: PointerEvent) {
   }
 }
 
-canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointerup', (e) => endDrag(e));
+canvas.addEventListener('pointercancel', (e) => endDrag(e, true));
+canvas.addEventListener('lostpointercapture', (e) => endDrag(e, true));
+canvas.addEventListener('contextmenu', () => cancelAllDrags());
+window.addEventListener('pointerup', (e) => endDrag(e));
+window.addEventListener('pointercancel', (e) => endDrag(e, true));
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'touch' && e.buttons === 0 && activePointers.has(e.pointerId)) {
+    endDrag(e, true);
+  }
+});
 
 canvas.addEventListener(
   'wheel',
@@ -757,7 +898,7 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   cmdHeld = false;
   keysDown.clear();
-  canvas.classList.remove('aiming');
+  cancelAllDrags();
   sound.setBackgrounded(true);
 });
 window.addEventListener('focus', () => {
@@ -766,6 +907,9 @@ window.addEventListener('focus', () => {
 document.addEventListener('visibilitychange', () => {
   sound.setBackgrounded(document.hidden);
   if (document.hidden) {
+    cmdHeld = false;
+    keysDown.clear();
+    cancelAllDrags();
     if (rafId !== 0) {
       cancelAnimationFrame(rafId);
       rafId = 0;
@@ -816,8 +960,7 @@ const physicsEvents = {
   onCheckpoint: (idx: number, allCleared: boolean) => {
     sound.playCheckpoint(idx, allCleared);
     if (allCleared) {
-      completedLevels.add(currentLevelIdx + 1);
-      saveCompletedLevels();
+      recordLevelClear(currentLevelIdx + 1, levelElapsedSec);
       if (currentLevelIdx >= grid.levels.length - 1) {
         startFinale();
       } else {
@@ -836,6 +979,7 @@ function tryActivatePortal(): boolean {
 let lastTapCueText = '';
 let lastTapCueDwell = -1;
 function syncTapCue() {
+  tapCueBtn.classList.toggle('finale', finaleActive);
   if (finaleActive) {
     if (!finaleReplayReady) {
       if (!tapCueBtn.hidden) tapCueBtn.hidden = true;
@@ -881,14 +1025,17 @@ function syncTapCue() {
   if (tapCueBtn.hidden) tapCueBtn.hidden = false;
 }
 
-btnReset.addEventListener('click', () => {
-  if (finaleActive) {
+for (const seg of lpSegments) {
+  seg.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const n = Number(seg.dataset.level);
+    if (!isDevControls && !completedLevels.has(n) && n > getHighestUnlockedLevel()) return;
     sound.unlock();
-    applyLevel(0, false, true);
-  } else {
-    resetCurrentLevel();
-  }
-});
+    if (!finaleActive && n - 1 === currentLevelIdx) return;
+    applyLevel(n - 1, false, true);
+  });
+}
+
 btnSound.addEventListener('click', toggleSound);
 btnHelp.addEventListener('click', () => toggleHelp());
 tapCueBtn.addEventListener('click', (e) => {
@@ -979,10 +1126,12 @@ function resetSettingsToFactory() {
   try {
     window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
     window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
+    window.localStorage.removeItem(TIMES_STORAGE_KEY);
   } catch {
     // Ignore storage restrictions
   }
   completedLevels.clear();
+  bestLevelTimes.clear();
   applyStudioSettings(FACTORY_SETTINGS, false);
   updateStatusUI();
 }
@@ -1058,6 +1207,9 @@ if (isDevControls) {
 let lastCanvasW = 0;
 let lastCanvasH = 0;
 let portraitDistScale = 1;
+let viewportDistScale = 1;
+const MAX_SPHERE_DIAMETER_PX = 550;
+const DEFAULT_CAM_DIST = 4.55;
 
 function resize() {
   const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
@@ -1072,6 +1224,11 @@ function resize() {
   camera.fov = 32;
   // Keep a true undistorted 32° studio lens on narrow mobile portraits by scaling distance instead of widening FOV
   portraitDistScale = aspect < 1 ? Math.max(1, 0.94 / Math.max(0.42, aspect)) : 1;
+  // Cap default projected sphere diameter to MAX_SPHERE_DIAMETER_PX (500px) on large displays
+  const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
+  const tanMaxAlpha = (MAX_SPHERE_DIAMETER_PX / Math.max(1, h)) * tanHalfFov;
+  const distForMaxPx = R_SHELL * Math.sqrt(1 + 1 / (tanMaxAlpha * tanMaxAlpha));
+  viewportDistScale = Math.max(portraitDistScale, distForMaxPx / DEFAULT_CAM_DIST);
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -1143,13 +1300,13 @@ resize();
     }
   },
   triggerComplete: () => {
-    completedLevels.add(currentLevelIdx + 1);
-    saveCompletedLevels();
+    recordLevelClear(currentLevelIdx + 1, levelElapsedSec);
     if (currentLevelIdx >= grid.levels.length - 1) {
       startFinale();
     } else {
       startLevelTransition('complete', currentLevelIdx + 1);
     }
+    updateStatusUI();
   },
   triggerFinale: () => startFinale(),
   stopFinale: () => applyLevel(0, false, true),
@@ -1277,6 +1434,8 @@ function frame(now: number) {
       sphereQuat.premultiply(stepQuat).normalize();
       angVel.multiplyScalar(Math.exp(-6.5 * dt));
     }
+  } else if (performance.now() - lastMoveTime > 70) {
+    angVel.multiplyScalar(Math.exp(-18 * dt));
   }
 
   const curW = Math.round(canvas.clientWidth);
@@ -1478,7 +1637,7 @@ function frame(now: number) {
     }
 
     camDist += (targetCamDist - camDist) * Math.min(1, dt * 9);
-    const effCamDist = camDist * portraitDistScale;
+    const effCamDist = camDist * viewportDistScale;
     const cosPitch = Math.cos(camPitch);
     camera.position.set(
       effCamDist * cosPitch * Math.sin(camYaw),
@@ -1524,6 +1683,7 @@ function frame(now: number) {
 
     rig.root.quaternion.copy(sphereQuat);
     rig.updateLeds(t, physics.cleared, physics.getNextCheckpointIndex(), physics.allCleared, physics.toggleMask, togglePulse);
+    levelSphereBar.update(dt, sphereQuat, camYaw, camPitch);
     post.render(t);
     telemetry.render({
       time: t,
@@ -1555,7 +1715,7 @@ function frame(now: number) {
   camYaw += (targetCamYaw - camYaw) * camEase;
   camPitch += (targetCamPitch - camPitch) * camEase;
 
-  const effCamDist = camDist * portraitDistScale;
+  const effCamDist = camDist * viewportDistScale;
   const cosPitch = Math.cos(camPitch);
   camera.position.set(
     effCamDist * cosPitch * Math.sin(camYaw),
@@ -1584,6 +1744,7 @@ function frame(now: number) {
     if (levelTimerStarted) {
       levelElapsedSec += dt;
     }
+    syncTimerDisplay();
   }
   sound.updateRoll(physics.speed);
   sound.updateAmbience(physics.layer === 'pipe' || physics.layer === 'dropping');
@@ -1606,6 +1767,7 @@ function frame(now: number) {
   rig.ballMesh.position.copy(physics.dir).multiplyScalar(physics.radius);
   rig.ballMesh.quaternion.copy(physics.ballQuat);
   rig.updateLeds(t, physics.cleared, nextIdx, physics.allCleared, physics.toggleMask, togglePulse);
+  levelSphereBar.update(dt, sphereQuat, camYaw, camPitch);
 
   post.render(t);
   telemetry.render({

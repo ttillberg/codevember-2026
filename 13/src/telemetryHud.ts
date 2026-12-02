@@ -711,15 +711,13 @@ export class TelemetryOverlay {
   }
 
   /** Last computed projected sphere silhouette in CSS pixels */
-  readonly sphereScreen = { cx: 0, cy: 0, radius: 0 };
-
   /**
-   * Draw precision flat GUI checkpoint & switch indicator dots along a thin orbital arc
-   * hugging the right contour of the 3D sphere (no pill container, no drop shadow).
+   * Draw crisp pixel-LCD checkpoint circles floating along the right contour of the 3D sphere
+   * (no connecting rail lines or ticks; exact integer device pixels matching the bottom LCD spheres).
    */
   private drawOrbitalLightsArc(st: TelemetryFrameState) {
     const ctx = this.ctx;
-    const { level, camera, clearedMask, nextCpIdx, allCleared, toggleMask } = st;
+    const { level, camera, clearedMask, nextCpIdx, allCleared } = st;
 
     // Exact projected screen center & pixel radius of the outer polycarbonate shell
     this.ndc.copy(this.sphereCenter).project(camera);
@@ -731,10 +729,6 @@ export class TelemetryOverlay {
     const tanA = sinA / Math.sqrt(1 - sinA * sinA);
     const spherePxR = (tanA / Math.tan(fovRad * 0.5)) * (this.height * 0.5);
 
-    this.sphereScreen.cx = cx;
-    this.sphereScreen.cy = cy;
-    this.sphereScreen.radius = spherePxR;
-
     const isCompact = this.width < 640;
     const marginRight = isCompact ? 18 : 26;
     const idealOffset = isCompact ? 16 : Math.max(20, Math.min(32, spherePxR * 0.068));
@@ -742,86 +736,70 @@ export class TelemetryOverlay {
     const arcR = Math.min(spherePxR + idealOffset, maxArcR);
 
     const cpCount = level.checkpoints.length;
-    const swCount = level.toggles.length;
-    const hasSw = swCount > 0;
+    if (cpCount <= 0) return;
 
-    // Compute taller, airier arc positions (in radians around 3 o'clock, top -> bottom)
-    const dotStepPx = isCompact ? 25 : 32;
-    const sepGapPx = isCompact ? 16 : 20;
+    const dotStepPx = isCompact ? 22 : 28;
     const dAng = dotStepPx / arcR;
-    const sepAng = sepGapPx / arcR;
-
-    const cpSpan = Math.max(0, cpCount - 1) * dAng;
-    const swSpan = hasSw ? Math.max(0, swCount - 1) * dAng : 0;
-    const totalSpan = cpSpan + (hasSw ? sepAng * 2 + swSpan : 0);
+    const totalSpan = Math.max(0, cpCount - 1) * dAng;
     const startAng = -totalSpan * 0.5;
-    const endAng = totalSpan * 0.5;
-    const railPad = (isCompact ? 20 : 26) / arcR;
-    const dotR = isCompact ? 4.0 : 4.6;
-    const gapPx = isCompact ? 4.0 : 5.0;
 
-    // Collect every occupied angular interval [ang - halfGap, ang + halfGap] so curved rail segments
-    // stop cleanly with generous breathing space before & after every circle and tick (zero intersections!)
-    const gaps: { a0: number; a1: number }[] = [];
-    for (let i = 0; i < cpCount; i++) {
-      const ang = startAng + i * dAng;
-      const cleared = !!clearedMask[i] || allCleared;
-      const isNext = !cleared && i === nextCpIdx;
-      const outerR = isNext ? dotR + 3.4 : dotR + 0.6;
-      const halfAng = (outerR + gapPx) / arcR;
-      gaps.push({ a0: ang - halfAng, a1: ang + halfAng });
-    }
-    if (hasSw) {
-      const sepCenterAng = startAng + cpSpan + sepAng;
-      const sepHalf = 5.5 / arcR;
-      gaps.push({ a0: sepCenterAng - sepHalf, a1: sepCenterAng + sepHalf });
+    // Exact integer device-pixel grid matching bottom 16.5px LCD spheres (no half-pixels!)
+    const dpr = this.dpr;
+    const cellPx = Math.max(2, Math.round(1.5 * dpr));
+    const drawPx = cellPx <= 2 ? 1 : cellPx <= 4 ? cellPx - 1 : cellPx - 2;
 
-      const swStartAng = sepCenterAng + sepAng;
-      for (let i = 0; i < swCount; i++) {
-        const ang = swStartAng + i * dAng;
-        const halfAng = (dotR + 0.6 + gapPx) / arcR;
-        gaps.push({ a0: ang - halfAng, a1: ang + halfAng });
+    const drawPixelBitmap = (centerXCss: number, centerYCss: number, rows: readonly string[]) => {
+      const n = rows.length;
+      const totalPx = n * cellPx;
+      const originX = Math.round(centerXCss * dpr - totalPx * 0.5);
+      const originY = Math.round(centerYCss * dpr - totalPx * 0.5);
+      for (let r = 0; r < n; r++) {
+        const line = rows[r];
+        const py = originY + r * cellPx;
+        for (let c = 0; c < n; c++) {
+          if (line[c] === '#') {
+            ctx.fillRect(originX + c * cellPx, py, drawPx, drawPx);
+          }
+        }
       }
-    }
-    gaps.sort((u, v) => u.a0 - v.a0);
+    };
+
+    const PIXEL_FILLED_7 = [
+      '..###..',
+      '.#####.',
+      '#######',
+      '#######',
+      '#######',
+      '.#####.',
+      '..###..',
+    ];
+    const PIXEL_RING_7 = [
+      '..###..',
+      '.#...#.',
+      '#.....#',
+      '#.....#',
+      '#.....#',
+      '.#...#.',
+      '..###..',
+    ];
+    const PIXEL_HALO_11 = [
+      '...#.#.#...',
+      '...........',
+      '.#.......#.',
+      '...........',
+      '#.........#',
+      '...........',
+      '#.........#',
+      '...........',
+      '.#.......#.',
+      '...........',
+      '...#.#.#...',
+    ];
 
     ctx.save();
+    // Draw directly in hardware device pixels so every LCD cell is 100% razor-sharp
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-    // 1. Hairline precision instrument arc hugging the right limb, segmented cleanly around every circle
-    ctx.strokeStyle = COLOR_INK;
-    ctx.globalAlpha = 0.22;
-    ctx.lineWidth = 1;
-    let cursorAng = startAng - railPad;
-    const railEndAng = endAng + railPad;
-    for (let i = 0; i < gaps.length; i++) {
-      const g = gaps[i];
-      if (g.a0 > cursorAng + 0.002) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, arcR, cursorAng, Math.min(railEndAng, g.a0));
-        ctx.stroke();
-      }
-      cursorAng = Math.max(cursorAng, g.a1);
-    }
-    if (railEndAng > cursorAng + 0.002) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, arcR, cursorAng, railEndAng);
-      ctx.stroke();
-    }
-
-    // Tiny radial end-cap ticks at top & bottom of the orbital rail
-    const drawRadialTick = (ang: number, innerOff: number, outerOff: number, alpha: number) => {
-      const ca = Math.cos(ang);
-      const sa = Math.sin(ang);
-      ctx.globalAlpha = alpha;
-      ctx.beginPath();
-      ctx.moveTo(cx + ca * (arcR - innerOff), cy + sa * (arcR - innerOff));
-      ctx.lineTo(cx + ca * (arcR + outerOff), cy + sa * (arcR + outerOff));
-      ctx.stroke();
-    };
-    drawRadialTick(startAng - railPad, 3.5, 3.5, 0.28);
-    drawRadialTick(endAng + railPad, 3.5, 3.5, 0.28);
-
-    // 2. Checkpoint indicator dots along the arc (cleanly isolated in their rail gaps)
     for (let i = 0; i < cpCount; i++) {
       const cp = level.checkpoints[i];
       const ang = startAng + i * dAng;
@@ -835,62 +813,18 @@ export class TelemetryOverlay {
       if (cleared) {
         ctx.globalAlpha = 0.96;
         ctx.fillStyle = '#24cc7e';
-        ctx.beginPath();
-        ctx.arc(x, y, dotR, 0, Math.PI * 2);
-        ctx.fill();
+        drawPixelBitmap(x, y, PIXEL_FILLED_7);
       } else if (isNext) {
         const fillCol = isPipe ? '#24cfc0' : '#f58420';
-        ctx.globalAlpha = 0.52;
-        ctx.strokeStyle = fillCol;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(x, y, dotR + 3.2, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.globalAlpha = 1;
         ctx.fillStyle = fillCol;
-        ctx.beginPath();
-        ctx.arc(x, y, dotR, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = 0.45;
+        drawPixelBitmap(x, y, PIXEL_HALO_11);
+        ctx.globalAlpha = 1;
+        drawPixelBitmap(x, y, PIXEL_FILLED_7);
       } else {
-        ctx.globalAlpha = isPipe ? 0.62 : 0.36;
-        ctx.strokeStyle = isPipe ? '#12998c' : COLOR_INK;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(x, y, dotR - 0.3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    // 3. Radial separator tick + Switch indicator dots (Red A / Blue B) along the lower portion of the arc
-    if (hasSw) {
-      const sepCenterAng = startAng + cpSpan + sepAng;
-      ctx.strokeStyle = COLOR_INK;
-      ctx.lineWidth = 1;
-      drawRadialTick(sepCenterAng, 4.5, 4.5, 0.32);
-
-      const swStartAng = sepCenterAng + sepAng;
-      for (let i = 0; i < swCount; i++) {
-        const tg = level.toggles[i];
-        const on = (toggleMask & (1 << tg.id)) !== 0;
-        const col = tg.colorId === 0 ? COLOR_RED : COLOR_BLUE;
-        const ang = swStartAng + i * dAng;
-        const x = cx + Math.cos(ang) * arcR;
-        const y = cy + Math.sin(ang) * arcR;
-
-        ctx.beginPath();
-        if (on) {
-          ctx.arc(x, y, dotR, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.96;
-          ctx.fillStyle = col;
-          ctx.fill();
-        } else {
-          ctx.arc(x, y, dotR - 0.2, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.55;
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
+        ctx.globalAlpha = isPipe ? 0.56 : 0.3;
+        ctx.fillStyle = isPipe ? '#12998c' : COLOR_INK;
+        drawPixelBitmap(x, y, PIXEL_RING_7);
       }
     }
 
@@ -910,7 +844,7 @@ export class TelemetryOverlay {
     st.sphereRoot.updateMatrixWorld();
     this.sphereCenter.setFromMatrixPosition(st.sphereRoot.matrixWorld);
 
-    // Always draw the curved orbital progress/switch GUI arc hugging the globe (even if tracking HUD is toggled off)
+    // Always draw the curved orbital checkpoint progress arc hugging the globe
     this.drawOrbitalLightsArc(st);
 
     if (!this.enabled || st.inTransition) return;
