@@ -15,7 +15,9 @@ uniform sampler2D uNoise;   // 64 px of white noise, bilinear, repeating: all th
 uniform float uThreads;     // threads across the canvas
 uniform float uSmudge;      // how wet the paint under a stroke still was: 0 every mark apart, 1 all of it worked together
 uniform float uLumpAmount; // ?debug: how much of the paint has lumps on it, 0 none … 1 all of it
-uniform float uTrace;       // ?debug: 0 the paint, 1 each mark in a flat colour of its own, 2 only the line the brush ran, 3 a colour per thing
+uniform float uTrace;       // ?debug: 0 the paint, 1 each mark in a flat colour of its own, 2 only the line the brush ran, 3 a colour per thing, 4 a colour per kind, 5 the kind as a number (the eyedropper)
+uniform float uSolo;        // ?debug: the kind being tuned (−1 none): the rest of the garden grey
+uniform vec3 uKindColour[KINDS];
 
 in vec2 vUv;       // −1…1, x along the stroke
 in vec3 vCol;
@@ -29,6 +31,7 @@ in float vTip;     // a dab, put on with the tip: round and thick, as a flower o
 in float vWater;   // a mark of the water: thin and flat, it stands up hardly at all
 in vec3 vWorld;
 flat in float vGroup;
+flat in vec3 vKind;
 in float vDepth;
 
 layout(location = 0) out vec4 outColor;
@@ -73,7 +76,7 @@ void main() {
   // the samples of each pixel, and a little grain hides the steps.
   // late he no longer works the paint together: it is laid on thick and left
   // (how wet is set by eye at the house; early it is less than half that, the pond's marks keep their edges)
-  float wet = uSmudge * mix(0.4, 1.0, vYear) * (1.0 - ground) * (1.0 - 0.7 * impasto) * (1.0 - 0.75 * vYear);
+  float wet = uSmudge * vKind.y * mix(0.4, 1.0, vYear) * (1.0 - ground) * (1.0 - 0.7 * impasto) * (1.0 - 0.75 * vYear);
   // it fades most where the brush lifts, less where it lands, least across: a thin smear stays a smear
   float softEnd = max(fwidth(dEnd) + 1e-4, wet * (along > 0.0 ? 0.8 : 0.5));
   float softSide = max(fwidth(dSide) + 1e-4, wet * 0.3);
@@ -140,8 +143,12 @@ void main() {
       if (abs(across) > 0.16) discard;
       col = own(vSeed);
       alpha = 1.0;
-    } else col = own(vGroup + 0.5) * (0.8 + 0.2 * body);
+    } else if (uTrace < 3.5) col = own(vGroup + 0.5) * (0.8 + 0.2 * body);
+    else if (uTrace < 4.5) col = uKindColour[int(vKind.x)] * (0.75 + 0.25 * body);
+    else { outColor = vec4((vKind.x + 1.0) / 255.0, 51.0 / 255.0, 204.0 / 255.0, 1.0); outGroup = vec4(0.0); return; } // the kind, read back under the pointer (debug.ts)
   }
+  // the kind being tuned in its paint (or its colour), the rest grey and faint
+  if (uSolo > -0.5 && abs(vKind.x - uSolo) > 0.5) col = vec3(dot(col, vec3(0.3, 0.59, 0.11))) * 0.45 + 0.25;
   outColor = vec4(col, alpha);
   // The lumps on top of it all: late the paint stands up in lumps that are not the marks, lying over them
   // where they fall, a few centimetres to a hand across, anchored to the garden so they stay put as you move.
@@ -149,13 +156,14 @@ void main() {
   // (none round the pond and the willow: they come with the arches, and are all there at the house. So
   // before that the five fetches are not made at all)
   float lumps = 0.0;
-  if (vYear > 0.6) {
+  float early = clamp(vKind.z - 1.0, 0.0, 1.0); // (a kind given more than 1: lumps before the late years too)
+  if (vYear > 0.6 || early > 0.0) {
     vec3 lw = vWorld * 0.16;
     float ln = (texture(uNoise, lw.xy).r + texture(uNoise, lw.zy + 0.37).g + texture(uNoise, lw.xz + 0.71).b) / 3.0;
     float ln2 = (texture(uNoise, lw.xy * 2.7 + 0.13).a + texture(uNoise, lw.zy * 2.7 + 0.59).r) * 0.5;
     // (how many: where the field rises past a level, lower the more; their height is the smudge pass's)
-    float level = mix(0.86, 0.3, uLumpAmount);
-    lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * smoothstep(0.6, 0.95, vYear);
+    float level = mix(0.86, 0.3, clamp(uLumpAmount * vKind.z, 0.0, 1.0));
+    lumps = (smoothstep(level, level + 0.28, ln) * 0.8 + (ln2 - 0.5) * 0.35 * min(1.0, uLumpAmount * 2.0)) * max(smoothstep(0.6, 0.95, vYear), early);
   }
   outGroup = vec4(vGroup, vDepth, relief, lumps);
 }

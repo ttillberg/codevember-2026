@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, EAST_POND, EAST_SHORE, fromPond, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, EAST_BOUNDS, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -9,6 +9,7 @@ import { createGait, type Stride } from './walk';
 import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
+import { kindOfGroupTexture, type KindUniforms } from './kinds';
 import { createSky, createWaterBed } from './sky';
 import { createJuxtapose } from './juxtapose';
 import { createMusic } from './music';
@@ -62,12 +63,29 @@ async function pixelsOf(url: string) {
 }
 useCanvas1899(await pixelsOf(footbridgeThumb));
 // (the garden's arrays are let go of once they are laid into the meshes: only the count is kept)
-const strokes = strokeMeshes(paintGarden(), vantage);
+const { strokes, kindOf, mapDots } = (() => {
+  const painted = paintGarden();
+  // ?debug: the garden from above, one stroke in eight, each a dot in the colour of its kind (debug.ts)
+  let mapDots: Float32Array | null = null;
+  if (query.has('debug')) {
+    const every = 8, m = Math.floor(painted.count / every);
+    mapDots = new Float32Array(m * 3);
+    for (let i = 0; i < m; i++) {
+      const k = i * every;
+      mapDots[i * 3] = painted.pos[k * 3];
+      mapDots[i * 3 + 1] = painted.pos[k * 3 + 2];
+      mapDots[i * 3 + 2] = painted.kind[k];
+    }
+  }
+  // (the strokes' arrays are let go once laid into the meshes: only the kinds of the groups are kept, for the smudge)
+  return { strokes: strokeMeshes(painted, vantage), kindOf: kindOfGroupTexture(painted.groupKind), mapDots };
+})();
 const gardenScene = new THREE.Scene();
 gardenScene.add(strokes.group);
 // behind every stroke: the dark of the ground below the eye, white and light blue above it (sky.ts)
 gardenScene.add(createSky(strokes.uniforms.uNoise.value));
-gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_POND, EAST_SHORE)); // (under the east of the pond)
+// (under the east of the pond and the neck to his; not where he stood, nor under his own water)
+gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_BOUNDS, onEastWater));
 const uniforms = strokes.uniforms;
 
 // (the museum's photograph, 1200 px wide: it is a photograph only from across the room, at most a third of the
@@ -87,15 +105,36 @@ roomScene.add(room.group);
 const WALK_FOV = studio ? 58 : 50;
 const start = studio ? { x: vantage.x, z: vantage.z, yaw: 0, pitch: THREE.MathUtils.degToRad(VANTAGE.pitch) } : { x: 0.7, z: CANVAS_C.z + 5.4, yaw: 0.13, pitch: -0.04 };
 const pose = { ...start };
-// ?at=x,z,yaw (workbench): start out in the garden, there (yaw 0 looks the way he did)
-if (query.has('at')) {
-  const [x, z, yaw = 0] = query.get('at')!.split(',').map(Number);
-  Object.assign(pose, { x, z, yaw, pitch: 0 });
+// ?at=x,z,yaw[,pitch,rise] (workbench): start out in the garden, there (yaw 0 looks the way he did); in ?debug
+// the button by the map copies where you are in this form, and how high you fly
+// ?debug without ?at: where you were when you left (remembered below), so a reload keeps you where you are
+const PLACE = '29-debug-place';
+let left: number[] | null = null;
+if (query.has('debug') && !studio) try { left = JSON.parse(localStorage.getItem(PLACE) ?? 'null'); } catch { /* no storage */ }
+const at = query.has('at') ? query.get('at')!.split(',').map(Number) : Array.isArray(left) && left.length === 5 && left.every(Number.isFinite) ? left : null;
+if (at) {
+  const [x, z, yaw = 0, pitch = 0] = at;
+  Object.assign(pose, { x, z, yaw, pitch });
 }
 const keys = new Set<string>();
 const gait = createGait();
 let stride: Stride = { forward: 0, right: 0, up: 0, sway: 0, nod: 0, roll: 0 };
 let lift = 0; // the ground under you over the level of the banks: the deck of the bridge
+// ?debug: you fly. Nothing in the garden stops you, W goes where you look (up or down with it), A D aside, E (or
+// Space) takes you up, Q (or C) down, the eye still.
+const fly = query.has('debug');
+let rise = fly ? at?.[4] ?? 0 : 0; // metres over the walk's eye height
+if (fly && !studio) {
+  const keep = () => { try { localStorage.setItem(PLACE, JSON.stringify([pose.x, pose.z, pose.yaw, pose.pitch, rise].map((v) => +v.toFixed(3)))); } catch { /* not remembered then */ } };
+  setInterval(keep, 500);
+  addEventListener('pagehide', keep);
+  // (an ?at= is where to start, once: taken off the address, so that a reload keeps you where you got to)
+  if (query.has('at')) {
+    const u = new URL(location.href);
+    u.searchParams.delete('at');
+    history.replaceState(history.state, '', u.toString().replace('debug=&', 'debug&').replace(/debug=$/, 'debug'));
+  }
+}
 let year = Number(query.get('year') ?? 0); // 0 = 1899 … 1 = 1922, added to the year of the place
 let smudge = Number(query.get('smudge') ?? 2); // wet into wet, 0…2
 const sweep = query.has('sweep'); // workbench: run the years back and forth, for a clip
@@ -126,11 +165,11 @@ const SILL = { room: CANVAS_C.z + 0.35, garden: CANVAS_C.z - 0.25 };
 // The room stands in the garden's own coordinates, where the garden goes on behind the canvas (there is no wall
 // round it): which of the two you are in is not where you stand but the way you came. In the room you are
 // until you are through the canvas; in the garden until you walk into the canvas from the pond.
-let inRoom = !studio && !query.has('at');
+let inRoom = !studio && !at && !fly; // (?debug: never in the room, the garden all round, no portal to go through)
 /** How far through the canvas you are, in metres: negative in the room, no end to it out in the garden past it. */
 const through = (at: { x: number; z: number }) => (inRoom || (Math.abs(at.x) < 8 && at.z < CANVAS_C.z) ? CANVAS_C.z - at.z : Infinity);
 function keepIn(from: { x: number; z: number }) {
-  if (studio) return;
+  if (studio || fly) return;
   // from the pond into the canvas: into the room. Its frame, and the canvas from behind, are in the way.
   const by = Math.abs(pose.x - CANVAS_C.x);
   if (!inRoom && from.z <= SILL.garden && pose.z > SILL.garden && by < CANVAS_W / 2 + 0.2) {
@@ -190,7 +229,7 @@ function placeCamera() {
   camera.aspect = aspect;
   // the walk carries the eye: up over each step, toward the foot it stands on, the head down late
   const g = stride;
-  camera.position.set(pose.x + Math.cos(pose.yaw) * g.sway, vantage.y + lift + g.up, pose.z - Math.sin(pose.yaw) * g.sway);
+  camera.position.set(pose.x + Math.cos(pose.yaw) * g.sway, vantage.y + lift + rise + g.up, pose.z - Math.sin(pose.yaw) * g.sway);
   camera.rotation.set(THREE.MathUtils.clamp(pose.pitch - g.nod, -1.25, 1.25), pose.yaw, -g.roll);
   if (portal.active) {
     // stepping in: from his eye, his view as narrow as the canvas fills the screen (and narrowing as you come
@@ -377,7 +416,6 @@ function years() {
   const inside = studio ? 0 : THREE.MathUtils.smoothstep(through(pose), 0, 3);
   const place = yearOfPlace(pose.x, pose.z) * inside;
   uniforms.uIn.value = inside;
-  uniforms.uHere.value = place;
   uniforms.uAhead.value = place + 5 / 23; // five years ahead, no more: the bridge turns as you come up to it
   here = THREE.MathUtils.clamp(year + place, 0, 1);
   const behind = through(pose) <= 0; // (in the room, short of the canvas)
@@ -433,10 +471,17 @@ if (timeline && preview) {
 const drawing = new THREE.Vector2();
 // Wet into wet: each thing's strokes worked into each other (smudge.ts), a centimetre in 1899, six by 1922
 // (set by eye in ?debug). ?dry leaves it out; `,` `.` set how wet.
-const smudger = createSmudge(renderer);
+const smudger = createSmudge(renderer, { kindOf, uKS: strokes.uniforms.uKS });
 // and one of its own for the canvas on the wall: it is the garden too, and worked the same (or the step in
 // would go from dry paint to wet)
-const canvasSmudger = createSmudge(renderer);
+const canvasSmudger = createSmudge(renderer, { kindOf, uKS: strokes.uniforms.uKS });
+// The water reflects what the frame before shows (stroke.vert.glsl): the garden alone, drawn through the smudge
+// pass, kept by it. Only then: the room, or the canvas on its wall, is nothing for the water to hold.
+uniforms.uLastView.value = smudger.last.view;
+uniforms.uLastProjection.value = smudger.last.projection;
+uniforms.uKindOf.value = kindOf;
+let kept = false; // the frame before is the garden alone, kept
+let gardenAlone = false; // (draw: this one is)
 /** the smudge pass: on, its radius in metres in 1899 and in 1922, how much (?debug sets these) */
 const wet = { on: !dry, from: 0.012, to: 0.064, amount: 0.67 }; // (set by eye in ?debug)
 // Stepping in, the photograph is laid over the garden where it was on the screen, and gives way to it over
@@ -486,10 +531,18 @@ function render() {
   const amount = clouded();
   const smudged = !studio && wet.on && smudge > 0;
   const out = amount > 0.004 ? lens.frame(!smudged) : null;
+  uniforms.uReflect.value = kept ? 1 : 0;
   if (smudged) {
     draw(smudger.target);
+    if (gardenAlone) {
+      if (!kept) smudger.forget();
+      smudger.keep(camera);
+      uniforms.uLastColor.value = smudger.last.color;
+      uniforms.uLastGroup.value = smudger.last.group;
+    }
     smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), camera.fov);
   } else draw(out);
+  kept = smudged && gardenAlone;
   if (portal.active) photoOver(out);
   if (amount > 0.004) lens.see(amount, ratio);
 }
@@ -499,6 +552,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
   renderer.setRenderTarget(target);
   renderer.setScissorTest(false);
   canvasFrame.visible = !inRoom && !portal.active && !jux?.on;
+  gardenAlone = false;
   if (studio || jux?.on) {
     renderer.setClearColor(ground(target));
     renderer.clear();
@@ -513,6 +567,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
     renderer.setClearColor(ground(target));
     renderer.clear();
     renderer.render(gardenScene, camera);
+    gardenAlone = !portal.active;
     return;
   }
   const reach = eye.distanceTo(CANVAS_C);
@@ -538,7 +593,10 @@ function draw(target: THREE.WebGLRenderTarget | null) {
       renderer.setRenderTarget(wetCanvas ? canvasSmudger.target : painted);
       renderer.setClearColor(GROUND_STORED);
       renderer.clear();
+      const reflect = uniforms.uReflect.value;
+      uniforms.uReflect.value = 0; // (the frame before is not seen from his easel)
       renderer.render(gardenScene, easel);
+      uniforms.uReflect.value = reflect;
       if (wetCanvas) canvasSmudger.run(painted, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), VANTAGE.fov);
       renderer.setRenderTarget(target);
     }
@@ -570,6 +628,7 @@ function draw(target: THREE.WebGLRenderTarget | null) {
     renderer.render(roomScene, camera);
     renderer.render(lidScene, camera);
     renderer.render(gardenScene, camera);
+    gardenAlone = true; // (out in the garden: the room only through its hole, and it writes no things or distances)
   }
 }
 
@@ -629,16 +688,29 @@ function tick(dt: number) {
   time += dt;
   const still = jux?.on ? 0 : 1; // (side by side with the canvas you stand where he stood)
   const f = still * ((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger);
-  const lr = still * ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0));
+  // (flying, A D step you aside and only the arrows turn you)
+  const lr = still * ((keys.has('ArrowRight') || (!fly && keys.has('KeyD')) ? 1 : 0) - (keys.has('ArrowLeft') || (!fly && keys.has('KeyA')) ? 1 : 0));
+  const aside = fly ? still * ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) : 0;
   // left and right turn your head, slower late, eased in and out
   const turnTo = -lr * THREE.MathUtils.lerp(1.5, 1.05, here);
   turning += (turnTo - turning) * Math.min(1, dt * (turnTo ? 7 : 10));
   if (Math.abs(turning) < 1e-3 && !turnTo) turning = 0;
   pose.yaw += turning * dt;
   const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), 0 /* A D turn you, they do not step aside */, studio ? 0 : here, wheel, portal.hold, run);
+  const went = gait.step(dt, THREE.MathUtils.clamp(f, -1, 1), aside /* walking, A D turn you, they do not step aside */, studio ? 0 : here, wheel, portal.hold, run);
   wheel = went.wheel;
-  stride = went.stride;
+  stride = fly ? { ...went.stride, up: 0, sway: 0, nod: 0, roll: 0 } : went.stride;
+  if (fly) {
+    const up = (keys.has('KeyE') || keys.has('Space') ? 1 : 0) - (keys.has('KeyQ') || keys.has('KeyC') ? 1 : 0);
+    // (four times the walk, faster on the run, high up faster still)
+    const FLY = 4;
+    rise = Math.max(0.3 - vantage.y, rise + up * dt * FLY * (run ? 8 : 2.5));
+    const k = FLY * (run ? 3 + rise / 4 : 1);
+    // forward is where you look, up or down with it (as in a scene view): what of it is not over the ground is up
+    const pitch = THREE.MathUtils.clamp(pose.pitch, -1.25, 1.25), on = stride.forward * k;
+    rise = Math.max(0.3 - vantage.y, rise + on * Math.sin(pitch));
+    stride = { ...stride, forward: on * Math.cos(pitch), right: stride.right * k * 1.8 };
+  }
   if (stride.forward || stride.right) {
     const from = { x: pose.x, z: pose.z };
     pose.x += -Math.sin(pose.yaw) * stride.forward + Math.cos(pose.yaw) * stride.right;
@@ -821,6 +893,8 @@ if (import.meta.env.DEV) {
       music,
       /** the year where you stand, 0…1 */
       get here() { return here; },
+      /** ?debug: how high you fly over the walk's eye */
+      get rise() { return rise; },
       set year(v: number) { year = v; },
       get year() { return year; },
       set ratio(v: number) { ratio = v; resize(); },
@@ -844,6 +918,8 @@ if (import.meta.env.DEV) {
 
 // ?debug: the panel for the smudge, the paint and the traces of the brush (debug.ts)
 if (query.has('debug')) {
+  const pickTarget = new THREE.WebGLRenderTarget(1, 1);
+  const pickPixel = new Uint8Array(4);
   void import('./debug').then(({ debugPanel }) => debugPanel({
     music,
     wet,
@@ -858,5 +934,31 @@ if (query.has('debug')) {
     get lens() { return fixedLens; },
     set lens(v: number | null) { fixedLens = v; },
     info: () => ({ ms: frameMs, ratio, strokes: strokes.count }),
+    kinds: uniforms as unknown as KindUniforms,
+    kindAt: (cx, cy) => {
+      // the eyedropper: the garden drawn again for the one pixel under the pointer, each kind as a number
+      // (stroke.frag.glsl, trace 5), and read back. Not the room, not the canvas on the wall: the garden.
+      const r = canvas.getBoundingClientRect();
+      const trace = uniforms.uTrace.value, solo = uniforms.uSolo.value;
+      uniforms.uTrace.value = 5;
+      uniforms.uSolo.value = -1;
+      camera.setViewOffset(r.width, r.height, cx - r.left, cy - r.top, 1, 1);
+      renderer.setRenderTarget(pickTarget);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear();
+      renderer.render(gardenScene, camera);
+      renderer.readRenderTargetPixels(pickTarget, 0, 0, 1, 1, pickPixel);
+      camera.clearViewOffset();
+      renderer.setRenderTarget(null);
+      uniforms.uTrace.value = trace;
+      uniforms.uSolo.value = solo;
+      return pickPixel[1] === 51 && pickPixel[2] === 204 ? pickPixel[0] - 1 : -1;
+    },
+    layout: () => resize(),
+    map: {
+      dots: mapDots,
+      pose: () => ({ x: pose.x, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, rise }),
+      go: (x, z) => { Object.assign(pose, { x, z }); inRoom = false; carried.on = false; wheel = 0; },
+    },
   }));
 }

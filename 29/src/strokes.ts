@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EAST_YEAR, GROUND, VANTAGE, type Strokes } from './garden';
+import { KIND_COUNT, kindUniforms } from './kinds';
 import vertexShader from './stroke.vert.glsl?raw';
 import fragmentShader from './stroke.frag.glsl?raw';
 
@@ -52,7 +53,10 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
     glslVersion: THREE.GLSL3,
     vertexShader,
     fragmentShader,
-    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uHere: { value: 0 }, uStir: { value: 1 }, uStirAmount: { value: 0.09 }, uStirSpeed: { value: 0.7 }, uStirWave: { value: 1 }, uStirCount: { value: 1 }, uScramble: { value: 0 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 2 }, uNear: { value: 0.08 }, uSize: { value: 1.16 }, uSway: { value: 1.43 }, uTrace: { value: 0 }, uLumpAmount: { value: 0.52 } }, // (set by eye at the house in ?debug) // (the near cap, size and sway set by eye in ?debug)
+    uniforms: { uTime: { value: 0 }, uYear: { value: 0 }, uIn: { value: 0 }, uAhead: { value: 1 }, uStir: { value: 1 }, uStirAmount: { value: 0.09 }, uStirSpeed: { value: 0.7 }, uStirWave: { value: 1 }, uStirCount: { value: 1 }, uScramble: { value: 0 }, uVantage: { value: vantage }, uNoise: { value: noiseTexture() }, uCanvas: { value: canvasMatrix }, uThreads: { value: 560 }, uSmudge: { value: 2 }, uNear: { value: 0.08 }, uSize: { value: 1.16 }, uSway: { value: 1.43 }, uTrace: { value: 0 }, uLumpAmount: { value: 0.52 }, ...kindUniforms(),
+      // the frame before, for the water to reflect (main.ts, smudge.ts keep): off until there is one
+      uReflect: { value: 0 }, uLastColor: { value: null as THREE.Texture | null }, uLastGroup: { value: null as THREE.Texture | null }, uLastView: { value: new THREE.Matrix4() }, uLastProjection: { value: new THREE.Matrix4() }, uKindOf: { value: null as THREE.Texture | null } },
+    defines: { KINDS: KIND_COUNT }, // (set by eye at the house in ?debug) // (the near cap, size and sway set by eye in ?debug)
     depthFunc: THREE.LessDepth, // of two strokes at one depth (the water is flat) the first drawn stays, the other is not shaded
     side: THREE.DoubleSide,
     alphaToCoverage: true, // the soft edge of a stroke, without blending and without sorting
@@ -90,12 +94,15 @@ export function strokeMeshes(s: Strokes, vantage: THREE.Vector3) {
   const order = new Uint32Array(n), fill = first.slice(0, regions);
   for (let i = 0; i < n; i++) order[fill[region[i]]++] = i;
   for (let r = 0; r < regions; r++) order.subarray(first[r], first[r + 1]).sort((a, b) => depth[a] - depth[b]);
+  // the group and the kind in one number: group + 8192 × kind (stroke.vert.glsl takes them apart)
+  const packed = new Float32Array(n);
+  for (let i = 0; i < n; i++) packed[i] = s.group[i] + 8192 * s.kind[i];
   const sorted = (src: Float32Array, k: number) => {
     const out = new Float32Array(n * k);
     for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) out[i * k + j] = src[order[i] * k + j];
     return out;
   };
-  const data = { iPos: sorted(s.pos, 3), iTan: sorted(s.tan, 3), iCol: sorted(s.col, 3), iCol2: sorted(s.col2, 3), iSize: sorted(s.size, 3), iParams: sorted(s.params, 4), iBend: sorted(s.bend, 3), iGroup: sorted(s.group, 1) };
+  const data = { iPos: sorted(s.pos, 3), iTan: sorted(s.tan, 3), iCol: sorted(s.col, 3), iCol2: sorted(s.col2, 3), iSize: sorted(s.size, 3), iParams: sorted(s.params, 4), iBend: sorted(s.bend, 3), iGroup: sorted(packed, 1) };
   const width: Record<keyof typeof data, number> = { iPos: 3, iTan: 3, iCol: 3, iCol2: 3, iSize: 3, iParams: 4, iBend: 3, iGroup: 1 };
 
   const quad = new THREE.PlaneGeometry(2, 2);

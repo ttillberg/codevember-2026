@@ -57,35 +57,44 @@ export function createSky(noise: THREE.Texture) {
 }
 
 /**
- * The bed of the water round the east of the pond (garden.ts, east): what shows between its strokes. The
+ * The bed of the water round the east of the pond (garden.ts, east, and the bay that joins it to his): what
+ * shows between its strokes. The
  * strokes on the water lie flat, and seen along it from your height even many leave it bare; there it was
- * the dark of the ground. Now it is the deep blue and violet of the Nymphéas, a little lighter out in the
- * middle, under the strokes, and nothing of the garden for the smudge pass.
+ * the dark of the ground. Now it is the deep green of the water, a little lighter out in the middle, under
+ * the strokes, and nothing of the garden for the smudge pass.
  */
-export function createWaterBed(noise: THREE.Texture, outline: [number, number][], shore: { z0: number; x0: number; slope: number }) {
-  const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const geometry = new THREE.ShapeGeometry(shape);
-  geometry.rotateX(-Math.PI / 2); // (x, −z) on the shape → (x, 0, z)
-  geometry.translate(0, -0.02, 0);
+export function createWaterBed(noise: THREE.Texture, [x0, x1, z0, z1]: number[], wet: (x: number, z: number) => boolean) {
+  // where the water is, as a mask of 25 cm cells: read smoothly, its edge is the shore's curve, not the cells
+  const CELL = 0.25, w = Math.ceil((x1 - x0) / CELL), h = Math.ceil((z1 - z0) / CELL);
+  const data = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) data[j * w + i] = wet(x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL) ? 255 : 0;
+  const mask = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  mask.magFilter = mask.minFilter = THREE.LinearFilter;
+  mask.unpackAlignment = 1; // (a row of it is any number of bytes)
+  mask.needsUpdate = true;
+  const geometry = new THREE.PlaneGeometry(w * CELL, h * CELL);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(x0 + (w * CELL) / 2, -0.02, z0 + (h * CELL) / 2);
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: { uNoise: { value: noise } },
+    uniforms: { uNoise: { value: noise }, uMask: { value: mask }, uBox: { value: new THREE.Vector4(x0, z0, w * CELL, h * CELL) } },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       out vec3 vWorld;
       void main() { vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uNoise;
+      uniform sampler2D uNoise, uMask;
+      uniform vec4 uBox;
       in vec3 vWorld;
       layout(location = 0) out vec4 outColor;
       layout(location = 1) out vec4 outGroup;
       void main() {
-        // (toward his bank the water of today is land: the pond he painted ended there)
-        if (vWorld.z < ${shore.z0.toFixed(2)} + ${shore.slope.toFixed(3)} * (vWorld.x - (${shore.x0.toFixed(2)}))) discard;
+        // (where he stood is land, and his own water is painted from his canvas: none of it there)
+        if (texture(uMask, (vWorld.xz - uBox.xy) / uBox.zw).r < 0.5) discard;
         vec2 w = vWorld.xz;
         float k = texture(uNoise, w * 0.031).r * 0.6 + texture(uNoise, w * 0.09 + 0.4).g * 0.4;
-        vec3 deep = vec3(0.13, 0.16, 0.32), blue = vec3(0.27, 0.33, 0.55), violet = vec3(0.33, 0.29, 0.5);
-        vec3 c = mix(deep, mix(blue, violet, smoothstep(0.4, 0.7, texture(uNoise, w * 0.05 + 0.7).b)), smoothstep(0.3, 0.75, k));
+        vec3 deep = vec3(0.13, 0.19, 0.12), green = vec3(0.24, 0.34, 0.22), teal = vec3(0.18, 0.3, 0.27);
+        vec3 c = mix(deep, mix(green, teal, smoothstep(0.4, 0.7, texture(uNoise, w * 0.05 + 0.7).b)), smoothstep(0.3, 0.75, k));
         outColor = vec4(c, 1.0);
         outGroup = vec4(0.0);
       }`,
