@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, EAST_BOUNDS, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, EAST_BOUNDS, GROUP, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -85,7 +85,7 @@ gardenScene.add(strokes.group);
 // behind every stroke: the dark of the ground below the eye, white and light blue above it (sky.ts)
 gardenScene.add(createSky(strokes.uniforms.uNoise.value));
 // (under the east of the pond and the neck to his; not where he stood, nor under his own water)
-gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_BOUNDS, onEastWater));
+gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_BOUNDS, onEastWater, GROUP.water));
 const uniforms = strokes.uniforms;
 
 // (the museum's photograph, 1200 px wide: it is a photograph only from across the room, at most a third of the

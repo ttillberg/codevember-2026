@@ -63,7 +63,12 @@ export function createSky(noise: THREE.Texture) {
  * the dark of the ground. Now it is the deep green of the water, a little lighter out in the middle, under
  * the strokes, and nothing of the garden for the smudge pass.
  */
-export function createWaterBed(noise: THREE.Texture, [x0, x1, z0, z1]: number[], wet: (x: number, z: number) => boolean) {
+/**
+ * `group`: the water's group (garden.ts), which the bed is of in the frame kept: the water's reflections look
+ * through the frame before for what is not water, and the bed read as nothing there was taken for the sky, so
+ * that the water reflected the bed's dark, and it blinked as you moved (smudge.ts, stroke.vert.glsl reflection).
+ */
+export function createWaterBed(noise: THREE.Texture, [x0, x1, z0, z1]: number[], wet: (x: number, z: number) => boolean, group: number) {
   // where the water is, as a mask of 25 cm cells: read smoothly, its edge is the shore's curve, not the cells
   const CELL = 0.25, w = Math.ceil((x1 - x0) / CELL), h = Math.ceil((z1 - z0) / CELL);
   const data = new Uint8Array(w * h);
@@ -77,15 +82,23 @@ export function createWaterBed(noise: THREE.Texture, [x0, x1, z0, z1]: number[],
   geometry.translate(x0 + (w * CELL) / 2, -0.02, z0 + (h * CELL) / 2);
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: { uNoise: { value: noise }, uMask: { value: mask }, uBox: { value: new THREE.Vector4(x0, z0, w * CELL, h * CELL) } },
+    uniforms: { uNoise: { value: noise }, uMask: { value: mask }, uBox: { value: new THREE.Vector4(x0, z0, w * CELL, h * CELL) }, uGroup: { value: group } },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       out vec3 vWorld;
-      void main() { vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`,
+      out float vDepth;
+      void main() {
+        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec4 v = viewMatrix * vec4(vWorld, 1.0);
+        vDepth = -v.z;
+        gl_Position = projectionMatrix * v;
+      }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D uNoise, uMask;
       uniform vec4 uBox;
+      uniform float uGroup;
       in vec3 vWorld;
+      in float vDepth;
       layout(location = 0) out vec4 outColor;
       layout(location = 1) out vec4 outGroup;
       void main() {
@@ -96,7 +109,7 @@ export function createWaterBed(noise: THREE.Texture, [x0, x1, z0, z1]: number[],
         vec3 deep = vec3(0.13, 0.19, 0.12), green = vec3(0.24, 0.34, 0.22), teal = vec3(0.18, 0.3, 0.27);
         vec3 c = mix(deep, mix(green, teal, smoothstep(0.4, 0.7, texture(uNoise, w * 0.05 + 0.7).b)), smoothstep(0.3, 0.75, k));
         outColor = vec4(c, 1.0);
-        outGroup = vec4(0.0);
+        outGroup = vec4(uGroup, vDepth, 0.0, 0.0); // (of the water, at its distance: not the sky)
       }`,
   });
   const mesh = new THREE.Mesh(geometry, material);

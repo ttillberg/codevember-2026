@@ -41,7 +41,7 @@ export interface Strokes {
 
 export const GROUND = 0, COLOUR = 1, DETAIL = 2, LIGHT = 3;
 /** The things the garden is made of, whose strokes are worked into each other; every mass (a tree, a bush, a yew) is one of its own, from 100 on. */
-const GROUP = { trees: 1, banks: 2, water: 3, bridge: 4, willow: 5, way: 6, arches: 7, beds: 10, house: 13, sky: 14, flowers: 15, pads: 17 };
+export const GROUP = { trees: 1, banks: 2, water: 3, bridge: 4, willow: 5, way: 6, arches: 7, beds: 10, house: 13, sky: 14, flowers: 15, pads: 17 };
 let nextMass = 100;
 /** The kind of a group's strokes, where nothing says otherwise (kinds.ts). */
 const kindOfGroup = (g: number) => g >= 100 ? KIND.bushes : ({ 1: KIND.leafWall, 2: KIND.banks, 3: KIND.water, 4: KIND.bridge, 5: KIND.willow, 6: KIND.way, 7: KIND.arches, 10: KIND.beds, 13: KIND.house, 14: KIND.sky, 15: KIND.flowers, 17: KIND.pads } as Record<number, number>)[g] ?? KIND.way;
