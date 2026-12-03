@@ -74,6 +74,8 @@ interface BombRecipe {
   colorC: Vec3;   // Lower ribbon stripe RGB
   radius: number;
   fizzRate: number;
+  dropBg: string; // Gradient matching this bath bomb on the Drop button
+  dropInk: string;
 }
 
 const RECIPES: BombRecipe[] = [
@@ -84,6 +86,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.99, 0.95, 0.84],
     radius: 0.069,
     fizzRate: 1.18,
+    dropBg: 'linear-gradient(148deg, #10a8b3 0%, #f56359 62%, #f2d99d 100%)',
+    dropInk: '#ffffff',
   },
   {
     label: 'Iris Cloud · Periwinkle, Orchid & Ice',
@@ -92,6 +96,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.66, 0.90, 0.98],
     radius: 0.069,
     fizzRate: 1.12,
+    dropBg: 'linear-gradient(148deg, #6273e6 0%, #de67c9 56%, #7fd4f5 100%)',
+    dropInk: '#ffffff',
   },
   {
     label: 'Peony Sorbet · Rosewater, Ivory & Plum',
@@ -100,6 +106,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.76, 0.24, 0.48],
     radius: 0.068,
     fizzRate: 1.05,
+    dropBg: 'linear-gradient(148deg, #e87da3 0%, #c23d7a 62%, #f4dce5 100%)',
+    dropInk: '#ffffff',
   },
   {
     label: 'Yuzu Fizz · Apricot, Lemon & Milk',
@@ -108,6 +116,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.99, 0.96, 0.90],
     radius: 0.068,
     fizzRate: 1.15,
+    dropBg: 'linear-gradient(148deg, #f28324 0%, #f5c831 64%, #fae8b8 100%)',
+    dropInk: '#1c1c1c',
   },
   {
     label: 'Eucalyptus Dew · Sage, Mint & Seafoam',
@@ -116,6 +126,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.56, 0.88, 0.66],
     radius: 0.068,
     fizzRate: 0.96,
+    dropBg: 'linear-gradient(148deg, #3ba382 0%, #72cc97 64%, #d9f2e1 100%)',
+    dropInk: '#ffffff',
   },
   {
     label: 'Midnight Tide · Cobalt, Amethyst & Magenta',
@@ -124,6 +136,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.96, 0.34, 0.64],
     radius: 0.069,
     fizzRate: 1.10,
+    dropBg: 'linear-gradient(148deg, #2744be 0%, #9b4ee4 54%, #ef4f9c 100%)',
+    dropInk: '#ffffff',
   },
   {
     label: 'Cloud Foam · Whipped White Bubble Bath',
@@ -132,6 +146,8 @@ const RECIPES: BombRecipe[] = [
     colorC: [0.99, 0.95, 0.88],
     radius: 0.069,
     fizzRate: -1.30, // Negative fizzRate signals billowing 3D Cloud Foam bomb to GPU!
+    dropBg: 'linear-gradient(148deg, #ffffff 0%, #dceefa 58%, #f8efdf 100%)',
+    dropInk: '#1c1c1c',
   },
 ];
 
@@ -170,7 +186,6 @@ const soundBtn = document.getElementById('btn-sound') as HTMLButtonElement;
 const freshBtn = document.getElementById('btn-fresh') as HTMLButtonElement;
 const dropBtn = document.getElementById('btn-drop') as HTMLButtonElement;
 const viewBtn = document.getElementById('btn-view') as HTMLButtonElement;
-const viewLabelEl = document.getElementById('view-label') as HTMLSpanElement;
 
 const sound = new BathSound();
 
@@ -670,12 +685,14 @@ async function init() {
       pitch = targetPitch;
       dist = targetDist;
     }
-    viewLabelEl.textContent = v.label;
     viewBtn.dataset.view = v.id;
+    viewBtn.title = `Switch camera view: ${v.label} (V)`;
+    viewBtn.setAttribute('aria-label', `Switch camera view: ${v.label}`);
   }
 
-  // Interaction state: turntable outside bath, water interaction inside bath, tap on tube, plus picking up floor bombs!
-  let mode: 'none' | 'tub' | 'orbit' | 'carry' | 'tap' = 'none';
+  // Interaction state: turntable outside bath, water interaction inside bath, tap on tube, drain chain pull, plus floor bombs!
+  let mode: 'none' | 'tub' | 'orbit' | 'carry' | 'tap' | 'drain' = 'none';
+  let drainPullApplied = false;
   let activePointerId = -1;
   let downClientX = 0;
   let downClientY = 0;
@@ -817,10 +834,56 @@ async function init() {
     return false;
   }
 
-  // Ray-vs-sphere hit test directly on the 3D hinged drain valve inside the bath!
-  function hitTestDrain(clientX: number, clientY: number): boolean {
+  // Exact 3D anchor of the stainless-steel pull-ring hanging outside the front-left bathtub border!
+  function getDrainPullRingPos(): Vec3 {
+    return [-1.092, 0.571 - drainSmooth * 0.10, 0.174];
+  }
+
+  // Ray-vs-sphere hit test on the stainless-steel rim pull-ring, rim clip & beaded chain!
+  function hitTestDrainChain(clientX: number, clientY: number): boolean {
     const { ro, rd } = clientToRay(clientX, clientY);
-    const center: Vec3 = [DRAIN_POS[0], DRAIN_POS[1] + 0.02 + drainSmooth * 0.04, DRAIN_POS[2]];
+    const ringPos = getDrainPullRingPos();
+    const plugX = DRAIN_POS[0] - 0.055 * drainSmooth;
+    const plugY = TUB_FLOOR_Y + 0.025 + 0.095 * drainSmooth;
+    const plugZ = DRAIN_POS[2] + 0.018 * drainSmooth;
+    const pCtrl: Vec3 = [
+      -0.920 + 0.045 * drainSmooth,
+      0.255 + 0.190 * drainSmooth,
+      0.108 - 0.013 * drainSmooth,
+    ];
+    const pInTop: Vec3 = [-1.008, 0.692, 0.145];
+    const centers: [Vec3, number][] = [
+      [ringPos, 0.095],
+      [[-1.088, 0.675, 0.172], 0.085],
+      [[-1.049, 0.728, 0.159], 0.085],
+      [pInTop, 0.075],
+    ];
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 5;
+      const omt = 1 - t;
+      centers.push([[
+        omt * omt * plugX + 2 * omt * t * pCtrl[0] + t * t * pInTop[0],
+        omt * omt * plugY + 2 * omt * t * pCtrl[1] + t * t * pInTop[1],
+        omt * omt * plugZ + 2 * omt * t * pCtrl[2] + t * t * pInTop[2],
+      ], 0.068]);
+    }
+    for (const [center, rad] of centers) {
+      const oc = sub(center, ro);
+      const t = dot(oc, rd);
+      if (t <= 0 || t > 26) continue;
+      const dx = oc[0] - rd[0] * t;
+      const dy = oc[1] - rd[1] * t;
+      const dz = oc[2] - rd[2] * t;
+      if (Math.hypot(dx, dy, dz) < rad) return true;
+    }
+    return false;
+  }
+
+  // Ray-vs-sphere hit test on the 3D drain plug inside the bath (or its chain)!
+  function hitTestDrain(clientX: number, clientY: number): boolean {
+    if (hitTestDrainChain(clientX, clientY)) return true;
+    const { ro, rd } = clientToRay(clientX, clientY);
+    const center: Vec3 = [DRAIN_POS[0] - 0.055 * drainSmooth, TUB_FLOOR_Y + 0.018 + drainSmooth * 0.095, DRAIN_POS[2] + 0.018 * drainSmooth];
     const oc = sub(center, ro);
     const t = dot(oc, rd);
     if (t <= 0 || t > 26) return false;
@@ -1042,9 +1105,9 @@ async function init() {
   let suppressBombClickUntil = 0;
 
   function computeVisibleBombCount(vw: number): number {
-    if (vw <= 360) return 3;
-    if (vw <= 520) return 4;
-    if (vw <= 640) return 5;
+    if (vw <= 420) return 3;
+    if (vw <= 540) return 4;
+    if (vw <= 680) return 5;
     return RECIPES.length;
   }
 
@@ -1137,14 +1200,26 @@ async function init() {
   syncResponsiveBombLayout();
   window.addEventListener('resize', syncResponsiveBombLayout);
 
+  function applyDropButtonTheme(idx: number) {
+    const recipe = RECIPES[idx];
+    dropBtn.style.setProperty('--drop-bg', recipe.dropBg);
+    dropBtn.style.setProperty('--drop-ink', recipe.dropInk);
+    dropBtn.style.setProperty(
+      '--drop-shadow',
+      recipe.dropInk === '#ffffff' ? 'drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.28))' : 'none',
+    );
+  }
+
   function selectBomb(idx: number) {
     selectedBombIdx = Math.max(0, Math.min(RECIPES.length - 1, idx));
     bombLabel.textContent = RECIPES[selectedBombIdx].label;
     bombBtns.forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.bomb) === selectedBombIdx);
     });
+    applyDropButtonTheme(selectedBombIdx);
     ensureBombIndexVisible(selectedBombIdx);
   }
+  applyDropButtonTheme(selectedBombIdx);
 
   // --- UI Event Wiring ---
   bombBtns.forEach((btn) => {
@@ -1248,6 +1323,14 @@ async function init() {
       return;
     }
 
+    // 1b. Check if grabbing/pulling the stainless-steel drain plug chain or rim pull-ring!
+    if (hitTestDrainChain(e.clientX, e.clientY)) {
+      mode = 'drain';
+      drainPullApplied = false;
+      canvas.className = 'over-bath';
+      return;
+    }
+
     // 2. Check if picking up a spilled bath bomb from the studio floor!
     const floorBomb = hitTestFloorBomb(e.clientX, e.clientY);
     if (floorBomb) {
@@ -1306,9 +1389,9 @@ async function init() {
       return;
     }
 
-    // Hover cursor feedback: pointer on tap valve or inside bath, grab on floor bomb or outside bath
+    // Hover cursor feedback: pointer on tap valve, drain pull-chain or inside bath, grab on floor bomb or outside bath
     if (mode === 'none') {
-      if (hitTestTap(e.clientX, e.clientY)) {
+      if (hitTestTap(e.clientX, e.clientY) || hitTestDrainChain(e.clientX, e.clientY)) {
         canvas.className = 'over-bath';
         return;
       }
@@ -1343,6 +1426,20 @@ async function init() {
       return;
     }
 
+    if (mode === 'drain') {
+      // Physically pull the outer rim ring downward (or lift inner chain upward) to yank the plug open!
+      const dy = e.clientY - downClientY;
+      if (!drainPullApplied && Math.abs(dy) > 16) {
+        drainPullApplied = true;
+        const nextOpen = dy > 0 ? true : !drainOn;
+        if (nextOpen !== drainOn) {
+          setDrain(nextOpen);
+          sound.triggerSplash(0.32);
+        }
+      }
+      return;
+    }
+
     if (mode === 'orbit') {
       const dx = e.clientX - lastClientX;
       const dy = e.clientY - lastClientY;
@@ -1371,6 +1468,11 @@ async function init() {
         if (!hasDragged) {
           setFill(!fillOn);
           sound.triggerSplash(0.18);
+        }
+      } else if (mode === 'drain') {
+        if (!drainPullApplied) {
+          setDrain(!drainOn);
+          sound.triggerSplash(0.32);
         }
       } else if (mode === 'carry' && carriedBomb) {
         const b = carriedBomb;
@@ -1647,6 +1749,7 @@ async function init() {
     effectiveWaterY = Math.min(TUB_TOP_Y - 0.020, baseWaterLevel + bombDisplacement);
 
     // --- Update Active Bath Bombs (carried pickup, tub buoyancy, slosh hop-over onto floor, floor bounce & roll!) ---
+    const waterFillRatio = Math.max(0, Math.min(1, (effectiveWaterY - EMPTY_WATER_Y) / Math.max(0.01, FULL_WATER_Y - EMPTY_WATER_Y)));
     let fizzActivity = 0;
     for (let i = bombs.length - 1; i >= 0; i--) {
       const b = bombs[i];
@@ -1728,7 +1831,7 @@ async function init() {
         if (!b.splashed) {
           b.splashed = true;
           pendingSplash = { pos: [b.pos[0], effectiveWaterY, b.pos[2]], rad: b.radius * 1.45 };
-          sound.triggerSplash(Math.min(1, Math.abs(b.vel[1]) * 0.6 + 0.5));
+          sound.triggerSplash(Math.min(1, Math.abs(b.vel[1]) * 0.6 + 0.5), waterFillRatio);
         }
 
         const targetY = Math.max(TUB_FLOOR_Y + b.radius, effectiveWaterY - b.radius * 0.28);
@@ -1786,8 +1889,21 @@ async function init() {
 
       const minY = TUB_FLOOR_Y + b.radius * 0.92;
       if (insideTubXZ && b.pos[1] < minY) {
+        const impactSpd = -b.vel[1];
         b.pos[1] = minY;
-        b.vel[1] = Math.abs(b.vel[1]) * 0.25;
+        if (!hasStandingWater) {
+          // Dry stainless-steel tub impact: lively bounce + metallic hollow tub reverb!
+          if (impactSpd > 0.22) {
+            sound.triggerDryTubDrop(Math.min(1, impactSpd * 0.48));
+          }
+          b.vel[1] = impactSpd > 0.24 ? impactSpd * 0.36 : 0;
+        } else {
+          // Very shallow water: faint water-damped steel-floor tap if the bomb reaches the bottom with speed
+          if (waterFillRatio < 0.20 && impactSpd > 0.42) {
+            sound.triggerDryTubDrop(Math.min(0.42, impactSpd * 0.18));
+          }
+          b.vel[1] = Math.abs(b.vel[1]) * 0.25;
+        }
       }
 
       if (b.pos[1] < TUB_TOP_Y + b.radius && (insideTubXZ || b.splashed)) {
@@ -2060,12 +2176,16 @@ async function init() {
         }
       }
       if (!tipDrainDismissed) {
-        const drainAnchor: Vec3 = [DRAIN_POS[0], DRAIN_POS[1] + 0.015, DRAIN_POS[2]];
+        const drainAnchor: Vec3 = getDrainPullRingPos();
         const pt = projectWorldToClient(drainAnchor, camPos, camFwd, camRight, camUp, fovTan, aspect, rect);
         if (pt) {
           tipDrainEl.classList.remove('offscreen');
-          const halfPad = Math.min(rect.width * 0.45, 78);
-          const cx = Math.max(halfPad, Math.min(rect.width - halfPad, pt[0]));
+          const nearLeft = pt[0] < 84;
+          tipDrainEl.classList.toggle('tip-down-right', nearLeft);
+          tipDrainEl.classList.toggle('tip-down', !nearLeft);
+          const cx = nearLeft
+            ? Math.max(12, Math.min(rect.width - 148, pt[0]))
+            : Math.max(78, Math.min(rect.width - 78, pt[0]));
           const cy = Math.max(76, Math.min(rect.height - 148, pt[1]));
           tipDrainEl.style.setProperty('--x', `${cx.toFixed(1)}px`);
           tipDrainEl.style.setProperty('--y', `${cy.toFixed(1)}px`);

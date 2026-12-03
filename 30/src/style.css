@@ -67,47 +67,6 @@ canvas.orbiting { cursor: grabbing; }
 }
 
 /* Top right controls */
-.view-switch {
-  position: fixed;
-  top: max(22px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 4;
-}
-
-.view-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 14px 0 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(28, 28, 28, 0.12);
-  background: rgba(255, 253, 248, 0.64);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: #1c1c1c;
-  font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  cursor: pointer;
-  transition: transform 120ms ease, background 150ms ease;
-}
-.view-btn:hover { background: rgba(255, 253, 248, 0.90); }
-.view-btn:active { transform: scale(0.95); }
-.view-btn svg {
-  width: 15px;
-  height: 15px;
-  display: none;
-  flex-shrink: 0;
-}
-.view-btn[data-view="perspective"] .ico-perspective,
-.view-btn[data-view="side"] .ico-side,
-.view-btn[data-view="top"] .ico-top {
-  display: block;
-}
-
 .top-actions {
   position: fixed;
   z-index: 3;
@@ -357,18 +316,20 @@ canvas.orbiting { cursor: grabbing; }
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 0;
-  background: #1c1c1c;
-  color: #f4f2ec;
+  border: 1px solid rgba(28, 28, 28, 0.16);
+  background: var(--drop-bg, linear-gradient(148deg, #14b8c2 0%, #fc6b61 60%, #f5dfad 100%));
+  color: var(--drop-ink, #ffffff);
   border-radius: 50%;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.42), 0 2px 6px rgba(0, 0, 0, 0.14);
   cursor: pointer;
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 120ms ease, filter 140ms ease, background 220ms ease, color 160ms ease;
 }
 .drop-btn svg {
   width: 17px;
   height: 17px;
+  filter: var(--drop-shadow, drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.28)));
 }
-.drop-btn:hover { opacity: 0.88; }
+.drop-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
 .drop-btn:active { transform: scale(0.92); }
 
 .action-pill {
@@ -388,6 +349,14 @@ canvas.orbiting { cursor: grabbing; }
 .action-pill svg {
   width: 17px;
   height: 17px;
+}
+.view-btn svg {
+  display: none;
+}
+.view-btn[data-view="perspective"] .ico-perspective,
+.view-btn[data-view="side"] .ico-side,
+.view-btn[data-view="top"] .ico-top {
+  display: block;
 }
 .action-pill:hover { background: rgba(255, 253, 248, 0.88); }
 .action-pill:active { transform: scale(0.92); }
@@ -445,6 +414,11 @@ canvas.orbiting { cursor: grabbing; }
   flex-direction: column;
   transform: translate(calc(var(--x, -999px) - 50%), calc(var(--y, -999px) - 4px));
 }
+.tip-down-right {
+  flex-direction: column;
+  align-items: flex-start;
+  transform: translate(calc(var(--x, -999px) - 4px), calc(var(--y, -999px) - 4px));
+}
 
 .tip-dot {
   position: relative;
@@ -476,11 +450,15 @@ canvas.orbiting { cursor: grabbing; }
   background: rgba(28, 28, 28, 0.36);
   flex-shrink: 0;
 }
-.tip-down .tip-stem {
+.tip-down .tip-stem,
+.tip-down-right .tip-stem {
   width: 1px;
   height: 54px;
   background: rgba(28, 28, 28, 0.36);
   flex-shrink: 0;
+}
+.tip-down-right .tip-stem {
+  margin-left: 3.5px;
 }
 
 .tip-pill {
@@ -531,7 +509,6 @@ canvas.orbiting { cursor: grabbing; }
   .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
   .plate b { font-size: 36px; }
   .plate .head > i { font-size: 10px; }
-  .view-switch { top: max(76px, calc(env(safe-area-inset-top) + 60px)); }
   .top-actions { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
   .tray { gap: 4px; padding: 5px 6px; }
   .bomb-strip { --bomb-w: 30px; --bomb-gap: 4px; }
@@ -541,11 +518,10 @@ canvas.orbiting { cursor: grabbing; }
   .drop-btn, .action-pill { width: 30px; height: 30px; flex-shrink: 0; }
   .drop-btn svg, .action-pill svg { width: 15px; height: 15px; }
   .tip-left .tip-stem, .tip-right .tip-stem { width: 18px; }
-  .tip-down .tip-stem { height: 36px; }
+  .tip-down .tip-stem, .tip-down-right .tip-stem { height: 38px; }
 }
 
 .clean .plate,
-.clean .view-switch,
 .clean .top-actions,
 .clean .tray-wrap,
 .clean .onboard-tips {
