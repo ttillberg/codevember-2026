@@ -1975,17 +1975,12 @@ async function init() {
       baseWaterLevel = EMPTY_WATER_Y;
     }
 
-    // Subtle physical Archimedes displacement from submerged bath bombs (smooth immersion, never a sudden jump!)
-    const waterFillMask = Math.max(0, Math.min(1, (baseWaterLevel - EMPTY_WATER_Y) / 0.09));
-    let bombDisplacement = 0;
+    // Count bombs currently inside the tub (water level stays steady — bombs never shift water height!)
     let bombsInTub = 0;
     for (let i = 0; i < bombs.length; i++) {
       const b = bombs[i];
       if (!b.onFloor && b.pos[1] - b.radius < baseWaterLevel + 0.08) {
         bombsInTub++;
-        const subFrac = Math.max(0, Math.min(1, (baseWaterLevel - (b.pos[1] - b.radius)) / Math.max(0.01, b.radius * 2)));
-        const volRatio = Math.pow(b.radius / 0.069, 3);
-        bombDisplacement += volRatio * subFrac * 0.0045 * waterFillMask;
       }
     }
 
@@ -2006,8 +2001,8 @@ async function init() {
     }
     sloshEnergy *= Math.exp(-2.0 * dt);
 
-    // Compute overflow from BOTH bomb displacement / overfill AND vigorous water sloshing!
-    const rawLevel = baseWaterLevel + bombDisplacement;
+    // Compute overflow from tap overfill AND vigorous water sloshing!
+    const rawLevel = baseWaterLevel;
     const dispExcess = Math.max(0, rawLevel - RIM_OVERFLOW_Y);
     const targetGlobalOverflow = Math.min(1.0, dispExcess * 24.0);
     globalOverflow += (targetGlobalOverflow - globalOverflow) * Math.min(1, 9.0 * dt);
@@ -2032,7 +2027,7 @@ async function init() {
       }
     }
 
-    effectiveWaterY = Math.min(TUB_TOP_Y - 0.020, baseWaterLevel + bombDisplacement);
+    effectiveWaterY = Math.min(TUB_TOP_Y - 0.020, baseWaterLevel);
 
     // --- Update Active Bath Bombs (carried pickup, tub buoyancy, slosh hop-over onto floor, floor bounce & roll!) ---
     const waterFillRatio = Math.max(0, Math.min(1, (effectiveWaterY - EMPTY_WATER_Y) / Math.max(0.01, FULL_WATER_Y - EMPTY_WATER_Y)));
