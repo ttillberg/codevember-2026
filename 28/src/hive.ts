@@ -1269,9 +1269,12 @@ export function makeHive(
     // its place still free? (looked at close in, now and then: a bee walks onto it while it comes)
     if (b.air === 2 && ((b.id + frameNo) & 3) === 0 && b.F.distanceTo(b.back) < 4) reroom(b);
     if (b.air === 2 && !b.app && b.F.distanceTo(b.back) < 0.2) {
-      // a last look: down only where there is room (else on to a free place, and down there; none: it waits over it)
+      // a last look: down only where there is room (else on to a free place, and down there; none anywhere: up and
+      // round again, a while, and back to try once more: not waiting over it, where those waiting made a heap)
       wasBack.copy(b.back);
-      if (reroom(b) && b.back.equals(wasBack)) land(b), landed.push(b);
+      const room = reroom(b);
+      if (room && b.back.equals(wasBack)) land(b), landed.push(b);
+      else if (!room) (b.air = 1), (b.away = t + 4 + 6 * rand()), (b.flower = -1), (b.atFlower = false);
     }
   }
 

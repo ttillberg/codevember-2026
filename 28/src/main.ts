@@ -1878,6 +1878,105 @@ function placeHeroes(dt: number) {
   }
 }
 
+// ---- a bee on the lens -------------------------------------------------------------------------------------------------------
+// Now and then (every 25 to 70 s; ?lens one every few seconds, ?nolens never) a bee walks across the camera, on its
+// glass: seen from under, its belly and its feet to us, a third of the picture long. It comes in at an edge, wanders
+// across (stopping once, some of them, to wipe its face), and goes out at another. In picture heights (x across, y
+// up, from the middle). The focus stays on the hive: the bee, so near the lens, is a blur going over the picture.
+const LENS = { every: query.has('lens') ? [2, 5] : [25, 70], tall: 0.36, pace: 0.24 };
+const LENS_ON = !!crowd && !query.has('nolens') && !query.has('clean');
+type LensBee = { hero: Hero; x: number; y: number; a: number; phase: number; gait: number; groom: number; stopAt: number; stopFor: number; t: number; seed: number; inside: boolean };
+let lensBee: LensBee | null = null, lensHero: Hero | null = null, lensNext = 8 + Math.random() * 10, lensClock = 0, lensRow: Float32Array | null = null;
+const lensCol: Record<string, number> = {};
+const lensAhead = new THREE.Vector3(), lensUp = new THREE.Vector3(), lensLeft = new THREE.Vector3(), lensAt = new THREE.Vector3();
+const lensSize = new THREE.Vector3(1.05, 1.05, 1.05), camRight = new THREE.Vector3(), camUpV = new THREE.Vector3(), camFwd = new THREE.Vector3();
+/** how far in front of the camera a bee of its own size is LENS.tall of the picture, cm */
+const lensDistance = () => (1.85 * 1.05) / (LENS.tall * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+function lens(dt: number) {
+  if (!LENS_ON || !hive || !heroBase) return;
+  if (!paused) lensClock += dt;
+  if (!lensBee && lensClock > lensNext && !riding) {
+    // in at an edge, a bee's length outside it, heading in towards somewhere near the middle
+    const w = camera.aspect / 2 + LENS.tall * 0.7, h = 0.5 + LENS.tall * 0.7, side = Math.floor(Math.random() * 4);
+    const x = side < 2 ? (side ? w : -w) : (Math.random() - 0.5) * camera.aspect, y = side < 2 ? (Math.random() - 0.5) * 0.8 : side === 2 ? h : -h;
+    const tx = (Math.random() - 0.5) * camera.aspect * 0.5, ty = (Math.random() - 0.5) * 0.4;
+    lensHero ??= newHero();
+    lensHero.fade = 1;
+    lensHero.group.visible = true;
+    lensBee = { hero: lensHero, x, y, a: Math.atan2(ty - y, tx - x), phase: 0, gait: 0, groom: 0, stopAt: Math.random() < 0.6 ? 1.5 + Math.random() * 2 : 1e9, stopFor: 1.5 + Math.random() * 2, t: 0, seed: Math.random() * 100, inside: false };
+  }
+  const b = lensBee;
+  if (!b) return;
+  // walking: a wander on its heading; stopped, a while, wiping its face with one front foot and the other
+  if (!paused) {
+    b.t += dt;
+    const stopped = b.t > b.stopAt && b.t < b.stopAt + b.stopFor;
+    b.gait += ((stopped ? 0 : 1) - b.gait) * (1 - Math.exp(-dt * 6));
+    b.groom += ((stopped ? 1 : 0) - b.groom) * (1 - Math.exp(-dt * 4));
+    b.a += (Math.sin(b.t * 0.9 + b.seed) * 0.5 + Math.sin(b.t * 2.1 + b.seed * 2) * 0.3) * dt * b.gait;
+    const step = LENS.pace * b.gait * dt;
+    b.x += Math.cos(b.a) * step;
+    b.y += Math.sin(b.a) * step;
+    b.phase += (LENS.pace * b.gait / (LENS.tall * 0.28)) * dt * 6.2832;
+  }
+  const w = camera.aspect / 2 + LENS.tall * 0.75, h = 0.5 + LENS.tall * 0.75;
+  const inFrame = Math.abs(b.x) < camera.aspect / 2 && Math.abs(b.y) < 0.5;
+  if (inFrame) b.inside = true;
+  const out = Math.abs(b.x) > w || Math.abs(b.y) > h;
+  if ((b.inside && out) || b.t > 30 || (out && b.t > 4)) { // (and one that wandered off without coming in, or for too long)
+    // out: gone, till the next
+    b.hero.group.visible = false;
+    lensBee = null;
+    lensClock = 0;
+    lensNext = LENS.every[0] + Math.random() * (LENS.every[1] - LENS.every[0]);
+    return;
+  }
+  // on the glass: its up into the picture (its back away from us), its heading across it
+  camera.updateMatrixWorld();
+  camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  camUpV.setFromMatrixColumn(camera.matrixWorld, 1);
+  camFwd.setFromMatrixColumn(camera.matrixWorld, 2).negate();
+  const d = lensDistance(), H = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  lensUp.copy(camFwd);
+  lensAhead.copy(camRight).multiplyScalar(Math.cos(b.a)).addScaledVector(camUpV, Math.sin(b.a));
+  lensLeft.crossVectors(lensUp, lensAhead);
+  lensAt.copy(camera.position).addScaledVector(camFwd, d).addScaledVector(camRight, b.x * H).addScaledVector(camUpV, b.y * H);
+  b.hero.group.matrix.makeBasis(lensLeft, lensUp, lensAhead).scale(lensSize).setPosition(lensAt);
+  b.hero.group.matrixWorldNeedsUpdate = true;
+  // its pose: a walk on its two tripods, its antennae feeling about, grooming when stopped
+  if (!lensRow) {
+    lensRow = new Float32Array(names.length + 1);
+    names.forEach((n, i) => (lensCol[n] = i + 1));
+  }
+  const row = lensRow, set = (n: string, v: number) => lensCol[n] && (row[lensCol[n]] = v);
+  row.fill(0);
+  row[0] = 1;
+  const c = Math.cos(b.phase), sw = Math.sin(b.phase), g = b.gait, tt = lensClock;
+  for (const leg of LEGS) {
+    const tri = leg === 'fl' || leg === 'mr' || leg === 'hl', cs = tri ? c : -c, sn = tri ? sw : -sw;
+    set(`leg_${leg}_fwd`, Math.max(0, cs) * 0.8 * g);
+    set(`leg_${leg}_back`, Math.max(0, -cs) * 0.8 * g);
+    set(`leg_${leg}_lift`, Math.max(0, -sn) * 0.8 * g);
+  }
+  const wipe = Math.sin(tt * 6 + b.seed);
+  if (b.groom > 0.01) {
+    set('leg_fl_lift', Math.max(0, wipe) * 0.9 * b.groom);
+    set('leg_fr_lift', Math.max(0, -wipe) * 0.9 * b.groom);
+    set('head_down', 0.35 * b.groom);
+  }
+  set('abdomen_left', Math.max(0, sw) * 0.25 * g);
+  set('abdomen_right', Math.max(0, -sw) * 0.25 * g);
+  set('abdomen_stretch', 0.12 + 0.1 * Math.sin(tt * 3.1 + b.seed));
+  set('abdomen_down', 0.12);
+  set('antenna_l_up', 0.35 + 0.35 * Math.sin(tt * 6 + b.seed));
+  set('antenna_r_up', 0.35 + 0.35 * Math.sin(tt * 6 + b.seed + 2));
+  set('antenna_l_out', 0.3 + 0.3 * Math.sin(tt * 2.3 + b.seed * 2));
+  set('antenna_r_out', 0.3 + 0.3 * Math.sin(tt * 2.3 + b.seed * 2 + 1.4));
+  set('wing_l_fold', 0.9);
+  set('wing_r_fold', 0.9);
+  poseHero(b.hero, row);
+}
+
 // ---- the room ----------------------------------------------------------------------------------------------------------------
 // A hive's comb is lit from beneath in a dark room: a warm lamp under it (and the comb's own cells glowing, see
 // hive.ts), the room near black and brown. Light off (the bench's button, ?light=0) it is dim and cold: blue
@@ -1936,10 +2035,12 @@ flowerPaperDrawn.value = post ? 0 : 1;
 const spread = post?.spread ?? { value: 3 };
 const drew = { tris: 0, calls: 0 };
 
+/** cm from the camera that is sharp: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle) */
+const hiveFocus = () => choreFocus ?? Math.max(0.15, camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus);
 function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
-    const focus = choreFocus ?? Math.max(0.15, camera.position.distanceTo(controls.target) - (hive ? hive.radius + 0.8 : 0) + tune.focus);
+    const focus = hiveFocus();
     flowerTime.value = performance.now() / 1000; // (the wind in the meadow)
     if (meadow?.group.visible) meadow.lod(camera, renderer.domElement.height, performance.now() / 1000); // (far plants in fewer triangles)
     const done = post.render(scene, camera, { focus, dof: tune.dof * lensOpen, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
@@ -2034,6 +2135,7 @@ function frame(t: number) {
   choreLookAt();
   if (hive) cost(t);
   else detail();
+  lens(dt);
   anatomy();
   refZoom();
   scaleFollows();
@@ -3742,6 +3844,7 @@ if (import.meta.env.DEV) {
       /** how many bees are heroes now (the nearest, with hair) */
       heroes: () => heroes.size,
       overlaps: () => hive?.overlaps(),
+      lens: () => void (lensClock = lensNext), // (a bee onto the lens now)
       hive: () => hive,
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {

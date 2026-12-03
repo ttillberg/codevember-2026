@@ -213,6 +213,11 @@ pnpm -C 28 dev                                                             # htt
   speeds off and swings past a little when it stops), banks into a turn and sways a touch; its up kept square to the
   look. A bee that goes
   into a hole is left for another. `f` again lets go to the drift.
+- Now and then (every 25 to 70 s; `?lens` every few, `?nolens` or `?clean` never, `bee.lens()` one now) a bee walks
+  across the camera, as on its glass: seen from under, its feet to us, a third of the picture long. It comes in at an
+  edge, wanders over (some stop once to wipe their face) and goes out at another. The focus stays on the hive, so
+  the bee, a few centimetres from the lens, is a blur going over the picture, as one on a real lens is (`lens`,
+  `LENS`). A hero bee of its own.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
   And a folded `meadow` section: its radius (in radii of the ball; the meadow made again once the slider rests, the same
@@ -278,7 +283,8 @@ pnpm -C 28 dev                                                             # htt
   way by; after all have moved, each pair that overlaps is pushed apart along the ground, each half of it (one held to
   its place gives nothing), twice over (`part`). One coming in to land looks at its place now and then on the way
   down and once more at the last (`clearAt`, `reroom`): taken, it goes to the nearest free place round it, or one
-  anywhere (the ground is nearly full: it goes on round), and waits over it with none. `bee.overlaps()` (dev) counts
+  anywhere, and with none anywhere goes up and round again for a while (waiting over a full place, they made heaps
+  in the air: some 500 to 900 pairs of bees in each other, now under a hundred). `bee.overlaps()` (dev) counts
   pairs in each other: from a fraction of a centimetre deep on every landing to none.
 - Round each hole the ground is kept clear (`HOLE_CLEAR`, 2.2 cm from its middle; no comb there either): a bee in
   the ring that is not going in walks out of it the shortest way, none lands in it, and one on the mouth is put off
