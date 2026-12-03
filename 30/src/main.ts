@@ -4,6 +4,7 @@ import renderWgsl from './render.wgsl?raw';
 import particlesRenderWgsl from './particles_render.wgsl?raw';
 import postWgsl from './post.wgsl?raw';
 import { BathSound } from './sound';
+import { drawWireframeScene } from './wireframe';
 
 const NX = 128;
 const NY = 48;
@@ -178,6 +179,9 @@ if (params.has('clean')) {
 }
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
+const wireCanvas = document.getElementById('wire') as HTMLCanvasElement;
+const wireCtx = wireCanvas.getContext('2d');
+const loadLabelSpan = document.querySelector<HTMLElement>('.loading-label span');
 const fallbackEl = document.getElementById('fallback') as HTMLDivElement;
 const bombLabel = document.getElementById('bomb-label') as HTMLDivElement;
 const bombStripEl = document.getElementById('bomb-strip') as HTMLDivElement;
@@ -324,13 +328,79 @@ function buildViewProj(
   out[12] = sx * tx;       out[13] = sy * ty;    out[14] = a * tz + b; out[15] = tz;
 }
 
+// Prebuild 128-point drain tube centerline once -> shared between instant Canvas 2D wireframe & GPU uniform!
+const tubeGeoData = buildDrainTubeGeo();
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+function sizeWireCanvas(): { cssW: number; cssH: number; dpr: number } {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = Math.max(1, window.innerWidth);
+  const cssH = Math.max(1, window.innerHeight);
+  const pw = Math.floor(cssW * dpr);
+  const ph = Math.floor(cssH * dpr);
+  if (wireCanvas.width !== pw || wireCanvas.height !== ph) {
+    wireCanvas.width = pw;
+    wireCanvas.height = ph;
+  }
+  return { cssW, cssH, dpr };
+}
+
+function drawBootWireframe() {
+  if (!wireCtx || wireCanvas.hidden) return;
+  const { cssW, cssH, dpr } = sizeWireCanvas();
+  const aspect = cssW / Math.max(1, cssH);
+  const fovTan = Math.tan((34 * Math.PI) / 360);
+  const portraitMul = aspect >= 0.92 ? 1.0 : Math.min(1.66, Math.pow(0.92 / Math.max(0.38, aspect), 0.78));
+  const vParam = params.get('view');
+  const bootYaw = vParam === 'side' || vParam === 'top' ? 0.0 : 0.46;
+  const bootPitch = vParam === 'side' ? 0.11 : vParam === 'top' ? 1.47 : 0.43;
+  const bootDist = (vParam === 'side' ? 5.15 : vParam === 'top' ? 5.20 : 5.95) * portraitMul;
+  const target: Vec3 = [0.04, 0.28, 0.0];
+  const cp = Math.cos(bootPitch);
+  const camPos: Vec3 = [
+    target[0] + Math.sin(bootYaw) * cp * bootDist,
+    target[1] + Math.sin(bootPitch) * bootDist,
+    target[2] + Math.cos(bootYaw) * cp * bootDist,
+  ];
+  const camFwd = norm(sub(target, camPos));
+  const camRight = norm(cross(camFwd, [0, 1, 0]));
+  const camUp = cross(camRight, camFwd);
+  const bootWater = params.has('overflow') ? 0.64
+    : params.has('foam') ? 0.625
+    : (params.has('party') || params.has('demo') || params.has('drain') || params.has('carve')) ? FULL_WATER_Y
+    : START_WATER_Y;
+  drawWireframeScene(wireCtx, cssW, cssH, dpr, {
+    camPos, camFwd, camRight, camUp, fovTan, aspect,
+    waterY: bootWater,
+    tapSmooth: 0,
+    drainSmooth: 0,
+    duckPos: [0.32, bootWater - 0.02, 0.10],
+    duckYaw: -0.68,
+    duckPitch: 0,
+    duckRoll: 0,
+    tubePts: tubeGeoData,
+    bombs: [],
+    timeSec: 0,
+  });
+}
+
+// Render the architectural blueprint immediately on frame 0 before WebGPU initializes or compiles!
+drawBootWireframe();
+window.addEventListener('resize', drawBootWireframe);
+
 async function init() {
-  if (!navigator.gpu) { fallbackEl.hidden = false; return; }
+  const failNoGpu = () => {
+    window.removeEventListener('resize', drawBootWireframe);
+    document.body.classList.remove('loading');
+    wireCanvas.hidden = true;
+    fallbackEl.hidden = false;
+  };
+  if (!navigator.gpu) { failNoGpu(); return; }
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) { fallbackEl.hidden = false; return; }
+  if (!adapter) { failNoGpu(); return; }
   const device = await adapter.requestDevice();
   const ctx = canvas.getContext('webgpu');
-  if (!ctx) { fallbackEl.hidden = false; return; }
+  if (!ctx) { failNoGpu(); return; }
 
   const format = navigator.gpu.getPreferredCanvasFormat();
   const DPR_OPTIONS = [1, 1.5, 2] as const;
@@ -549,7 +619,7 @@ async function init() {
   const tubeFluidA = device.createBuffer({ size: TUBE_FLUID_N * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const tubeFluidB = device.createBuffer({ size: TUBE_FLUID_N * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const tubeGeoBuf = device.createBuffer({ size: TUBE_PTS_N * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(tubeGeoBuf, 0, buildDrainTubeGeo().buffer);
+  device.queue.writeBuffer(tubeGeoBuf, 0, tubeGeoData.buffer);
   const divBuf = device.createBuffer({ size: scalarSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const pressA = device.createBuffer({ size: scalarSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const pressB = device.createBuffer({ size: scalarSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -590,79 +660,95 @@ async function init() {
     ],
   });
 
-  // --- Compute Pipelines with minimal per-kernel Bind Group Layouts (<= 5 storage buffers each) ---
-  const stepVelPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_velocity' } });
-  const divPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'compute_divergence' } });
-  const jacobiPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'jacobi_pressure' } });
-  const projPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'project_velocity' } });
-  const dyePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_dye' } });
-  const surfDyePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_surf_dye' } });
-  const wavePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_waves' } });
-  const causticPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'bake_caustics' } });
-  const puddlePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_puddle' } });
-  const drainTubePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_drain_tube' } });
-  const spawnPartPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'spawn_particles' } });
-  const updPartPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'update_particles' } });
+  // --- Async WebGPU Pipeline Compilation (keeps the millimeter-paper wireframe responsive while compiling!) ---
+  const setLoadStage = (txt: string) => { if (loadLabelSpan) loadLabelSpan.textContent = txt; };
+  setLoadStage('20%');
+  await nextFrame();
 
-  const volPipe = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL] }),
-    vertex: { module: renderMod, entryPoint: 'vs_main' },
-    fragment: {
-      module: renderMod,
-      entryPoint: 'vol_fs',
-      targets: [
-        { format: 'rgba16float' },
-        { format: 'rgba16float' },
-        { format: 'rgba16float' },
-      ],
-    },
-    primitive: { topology: 'triangle-list' },
-  });
+  const [
+    stepVelPipe, divPipe, jacobiPipe, projPipe, dyePipe, surfDyePipe,
+    wavePipe, causticPipe, puddlePipe, drainTubePipe, spawnPartPipe, updPartPipe,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_velocity' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'compute_divergence' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'jacobi_pressure' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'project_velocity' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_dye' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_surf_dye' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_waves' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'bake_caustics' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_puddle' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_drain_tube' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'spawn_particles' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'update_particles' } }),
+  ]);
 
-  const renderPipe = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL, renderTexBGL] }),
-    vertex: { module: renderMod, entryPoint: 'vs_main' },
-    fragment: { module: renderMod, entryPoint: 'fs_main', targets: [{ format: 'rgba16float' }] },
-    primitive: { topology: 'triangle-list' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
-  });
+  setLoadStage('55%');
+  await nextFrame();
 
-  const partRenderPipe = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [partRenderBGL] }),
-    vertex: { module: partRenderMod, entryPoint: 'vs_particle' },
-    fragment: {
-      module: partRenderMod,
-      entryPoint: 'fs_particle',
-      targets: [{
-        format: 'rgba16float',
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-        },
-      }],
-    },
-    primitive: { topology: 'triangle-list' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
-  });
-
-  // --- Multi-pass HDR Bloom & ACES Tonemap Pipelines ---
   const postSingleLayout = device.createPipelineLayout({ bindGroupLayouts: [postSrcBGL] });
-  const makeBloomPipe = (entryPoint: string) => device.createRenderPipeline({
+  const makeBloomPipeAsync = (entryPoint: string) => device.createRenderPipelineAsync({
     layout: postSingleLayout,
     vertex: { module: postMod, entryPoint: 'vs_post' },
     fragment: { module: postMod, entryPoint, targets: [{ format: 'rgba16float' }] },
     primitive: { topology: 'triangle-list' },
   });
-  const bloomExtractPipe = makeBloomPipe('fs_bloom_extract');
-  const bloomDownPipe = makeBloomPipe('fs_downsample');
-  const bloomBlurHPipe = makeBloomPipe('fs_blur_h');
-  const bloomBlurVPipe = makeBloomPipe('fs_blur_v');
-  const compositePipe = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [postSrcBGL, postBloomBGL] }),
-    vertex: { module: postMod, entryPoint: 'vs_post' },
-    fragment: { module: postMod, entryPoint: 'fs_composite', targets: [{ format }] },
-    primitive: { topology: 'triangle-list' },
-  });
+
+  const [
+    volPipe, renderPipe, partRenderPipe,
+    bloomExtractPipe, bloomDownPipe, bloomBlurHPipe, bloomBlurVPipe, compositePipe,
+  ] = await Promise.all([
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL] }),
+      vertex: { module: renderMod, entryPoint: 'vs_main' },
+      fragment: {
+        module: renderMod,
+        entryPoint: 'vol_fs',
+        targets: [
+          { format: 'rgba16float' },
+          { format: 'rgba16float' },
+          { format: 'rgba16float' },
+        ],
+      },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL, renderTexBGL] }),
+      vertex: { module: renderMod, entryPoint: 'vs_main' },
+      fragment: { module: renderMod, entryPoint: 'fs_main', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [partRenderBGL] }),
+      vertex: { module: partRenderMod, entryPoint: 'vs_particle' },
+      fragment: {
+        module: partRenderMod,
+        entryPoint: 'fs_particle',
+        targets: [{
+          format: 'rgba16float',
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+    }),
+    makeBloomPipeAsync('fs_bloom_extract'),
+    makeBloomPipeAsync('fs_downsample'),
+    makeBloomPipeAsync('fs_blur_h'),
+    makeBloomPipeAsync('fs_blur_v'),
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [postSrcBGL, postBloomBGL] }),
+      vertex: { module: postMod, entryPoint: 'vs_post' },
+      fragment: { module: postMod, entryPoint: 'fs_composite', targets: [{ format }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+  ]);
+
+  setLoadStage('95%');
 
   // Prebuild compact per-kernel ping-pong bind groups
   const stepVelBGs = [0, 1].map((vp) => device.createBindGroup({
@@ -1809,6 +1895,27 @@ async function init() {
     targetDist = Math.max(2.2, Math.min(8.5, targetDist * (1 + e.deltaY * 0.001)));
   }, { passive: false });
 
+  // Architectural wireframe loader reveal & live W-key blueprint mode (inspired by 12 Feather)
+  let drawing = params.has('drawing');
+  let reveal = 0;
+  let revealStartMs = 0;
+  let revealing = false;
+  let firstReveal = true;
+  const holdLoading = params.has('loading');
+
+  function setDrawing(on: boolean) {
+    drawing = on;
+    document.body.classList.toggle('drawing', on);
+    if (revealing && !firstReveal) {
+      reveal = on ? 0 : 1;
+      wireCanvas.hidden = !on;
+      wireCanvas.style.opacity = on ? '1' : '0';
+    }
+  }
+  if (drawing) {
+    document.body.classList.add('drawing');
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.key >= '1' && e.key <= '7') {
       sound.unlock();
@@ -1824,6 +1931,8 @@ async function init() {
     } else if (e.key === '=') {
       const idx = DPR_OPTIONS.indexOf(dprMode);
       setDprMode(DPR_OPTIONS[(idx + 1) % DPR_OPTIONS.length], true);
+    } else if (e.key === 'w' || e.key === 'W') {
+      setDrawing(!drawing);
     } else if (e.key === 'd' || e.key === 'D') {
       sound.unlock();
       setDrain(!drainOn);
@@ -1853,6 +1962,7 @@ async function init() {
     setDrain: (on: boolean) => setDrain(on),
     setFill: (on: boolean) => setFill(on),
     setDpr: (n: 1 | 1.5 | 2) => setDprMode(n),
+    setDrawing: (on: boolean) => setDrawing(on),
     setView: (idx: number, snap = false) => setCameraView(idx, snap),
     setCamera: (y: number, p: number, d: number) => { yaw = targetYaw = y; pitch = targetPitch = p; dist = targetDist = d; },
     slosh: (dx = 0.2, dz = 1.0, strength = 1.8) => {
@@ -1934,8 +2044,7 @@ async function init() {
 
   let lastTime = performance.now();
 
-  function tick(now: number) {
-    requestAnimationFrame(tick);
+  function stepFrame(now: number) {
     const dt = Math.min(0.025, Math.max(0.005, (now - lastTime) * 0.001));
     lastTime = now;
     const timeSec = now * 0.001;
@@ -2696,8 +2805,64 @@ async function init() {
     cpOut.end();
 
     device.queue.submit([enc.finish()]);
+
+    // Smoothly dissolve architectural wireframe into the live WebGPU bath on first reveal (or render live in W mode)
+    if (revealing && firstReveal && !drawing && !holdLoading) {
+      reveal = Math.min(1, (now - revealStartMs) / 1100);
+      const ease = reveal * reveal * (3 - 2 * reveal);
+      wireCanvas.style.opacity = String(Math.max(0, 1 - ease));
+      if (reveal >= 1) {
+        firstReveal = false;
+        wireCanvas.hidden = true;
+      }
+    }
+    if (wireCtx && !wireCanvas.hidden && (drawing || holdLoading || reveal < 1)) {
+      const { cssW, cssH, dpr: wDpr } = sizeWireCanvas();
+      drawWireframeScene(wireCtx, cssW, cssH, wDpr, {
+        camPos, camFwd, camRight, camUp, fovTan, aspect,
+        waterY: effectiveWaterY,
+        tapSmooth,
+        drainSmooth,
+        duckPos,
+        duckYaw,
+        duckPitch,
+        duckRoll,
+        tubePts: tubeGeoData,
+        bombs,
+        timeSec,
+      });
+    }
   }
 
+  function tick(now: number) {
+    requestAnimationFrame(tick);
+    stepFrame(now);
+  }
+
+  // Render 1 full hidden GPU frame while the wireframe covers the canvas so the reveal has zero stall or blank flash!
+  window.removeEventListener('resize', drawBootWireframe);
+  stepFrame(performance.now());
+  await device.queue.onSubmittedWorkDone();
+  setLoadStage('100%');
+
+  if (!holdLoading) {
+    document.body.classList.remove('loading');
+    revealing = true;
+    revealStartMs = performance.now();
+    if (drawing) {
+      firstReveal = false;
+      reveal = 0;
+      wireCanvas.hidden = false;
+      wireCanvas.style.opacity = '1';
+    } else if (params.has('clean')) {
+      firstReveal = false;
+      reveal = 1;
+      wireCanvas.hidden = true;
+      wireCanvas.style.opacity = '0';
+    }
+  }
+
+  lastTime = performance.now();
   requestAnimationFrame(tick);
 }
 

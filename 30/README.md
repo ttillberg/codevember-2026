@@ -24,4 +24,5 @@ pnpm -C 30 dev
 - **`1`–`7` / `Space`**: select and drop bath bombs (paginated with arrows & swipe on mobile; Drop button matches the selected bomb's gradient)
 - **`=`** (or top-right settings wheel): switch render DPR between `1×`, `1.5×`, and `2×` (defaults to `2×` on HiDPI displays, with half-resolution volumetric water/steam and pre-baked caustics)
 - **`V`** (or bottom-right icon): cycle camera views (`Perspective`, `Side`, `Top`)
+- **`W`**: toggle architectural ink wireframe mode on millimeter drafting paper
 - **`M` / `R`**: toggle sound / reset to a fresh bath

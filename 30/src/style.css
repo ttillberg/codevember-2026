@@ -15,12 +15,60 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-canvas {
+canvas#c {
   display: block;
   width: 100vw;
   height: 100vh;
   touch-action: none;
   cursor: grab;
+}
+
+canvas#wire {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 1;
+  pointer-events: none;
+}
+canvas#wire[hidden] {
+  display: none;
+}
+
+/* Loading & W-key architectural blueprint mode: millimeter drafting paper (inspired by 12 Feather) */
+body.loading,
+body.drawing {
+  background-color: #f1f2ee;
+  background-image:
+    linear-gradient(rgba(78, 122, 124, 0.32) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(78, 122, 124, 0.32) 1px, transparent 1px),
+    linear-gradient(rgba(78, 122, 124, 0.20) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(78, 122, 124, 0.20) 1px, transparent 1px),
+    linear-gradient(rgba(78, 122, 124, 0.10) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(78, 122, 124, 0.10) 1px, transparent 1px);
+  background-size: 50px 50px, 50px 50px, 25px 25px, 25px 25px, 5px 5px, 5px 5px;
+}
+
+.plate .loading-label {
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+body.loading .plate .loading-label {
+  opacity: 0.62;
+}
+body:not(.loading) .plate .loading-label {
+  display: none;
+}
+body.loading .top-actions,
+body.loading .tray-wrap,
+body.loading .onboard-tips {
+  opacity: 0;
+  pointer-events: none;
+}
+.top-actions,
+.tray-wrap,
+.onboard-tips {
+  transition: opacity 0.6s ease;
 }
 
 canvas.over-bath { cursor: pointer; }
