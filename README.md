@@ -38,7 +38,7 @@ Live: https://ttillberg.github.io/codevember-2026/
 | 27 | Burrow | — | — |
 | 28 | Hive | — | — |
 | 29 | Portal | — | — |
-| 30 | Dissolve | — | — |
+| 30 | Dissolve | [View](https://ttillberg.github.io/codevember-2026/30/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/30) |
 <!-- days:end -->
 
 ## Working on it
