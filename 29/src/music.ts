@@ -162,7 +162,7 @@ const when = (q: number) => q + 0.12 * Math.sin((q / PHRASE) * Math.PI * 2);
 
 export function createMusic() {
   let darkness = 0;
-  const tweak: Tweak = { inst: [null, null, null], bowed: 0.75, transpose: 0, octave: [0, 0, 0], gain: { marimba: 1, bell: 0.45, glass: 0.6, piano: 1 }, ring: 1, odd: 1, dark: null, music: 0.7, rest: 1, amb: { wind: 1, water: 1, birds: 1, chimes: 1, bees: 1 } };
+  const tweak: Tweak = { inst: [null, null, null], bowed: 0.75, transpose: 0, octave: [0, 0, 0], gain: { marimba: 1, bell: 0.45, glass: 0.6, piano: 1 }, ring: 1, odd: 1, dark: null, music: 0.18, rest: 1, amb: { wind: 1, water: 1, birds: 1, chimes: 1, bees: 1 } };
   const NAMES = gymnopedies().map((p) => p.name);
   let pieceName = '';
   const heard: Heard[] = [];

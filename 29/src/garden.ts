@@ -179,12 +179,31 @@ export function groundAt(x: number, z: number) {
   return onDeck(x, z) ? Math.max(0, deckTop(Math.max(-BRIDGE.half, Math.min(BRIDGE.half, x)))) : 0;
 }
 /**
- * Where you can walk: round the pond, on it, over the bridge, and on to the house. Through the canvas you are
- * on the strip of bank where he stood, the water at your feet, and you walk straight on out over the water of
- * his picture (stopped at its edge you were stuck, coming in): to the bridge, over it, and out at its north
- * foot. The land of the right bank and the far one are shut (trees, reeds), so the bridge is the only way.
+ * Where you can walk: anywhere on the ground of the two gardens, through the beds and the trees, but not on the
+ * water of the east, through the rails of the bridge, into the house and the buildings of the Clos, or off the
+ * edge of the ground. (Held to the paths it was a maze: past the bridge you were stuck, short of the path.) His
+ * water you walk on, as you come in through the canvas: out over it to the bridge.
  */
 export function walkable(x: number, z: number) {
+  if (onDeck(x, z)) return true;
+  if (Math.abs(z) < 0.7 && Math.abs(x) < BRIDGE.half + 0.15) return false; // its rails, and the water under it
+  if (onEastWater(x, z)) return false;
+  const t = along(x, z), l = aside(x, z);
+  if (t < AXIS.fence + 0.3) {
+    // the water garden: its ground, a little in from its edge (and the far end of the path round the water,
+    // which goes on out past it)
+    const [x0, x1, z0, z1] = GARDEN_BOUNDS;
+    return (Math.abs(l) < 74 || toLoop(x, z) < 1.5) && x > x0 + 3 && x < x1 - 3 && z > z0 + 3 && z < z1 - 3;
+  }
+  // the Clos Normand: up to the trees behind the house, not into the house or the barn, the studio, the glass
+  if (t > 106 || l < -74 || l > 67) return false;
+  if (t > AXIS.house - 1.6 && l > AXIS.front[0] - 0.5 && l < AXIS.front[1] + 0.5) return false;
+  for (const r of CLOS.houses) if (inRect(t, l, r, 0.4)) return false;
+  for (const r of CLOS.glass) if (inRect(t, l, r, 0.4)) return false;
+  return Math.hypot(t - PILLAR[0], l - PILLAR[1]) > 0.7; // the pillar of roses at the top of the way
+}
+/** Where the way was, round the pond, over the bridge and on up to the house: the trees stand off it. */
+function onTheWay(x: number, z: number) {
   if (onDeck(x, z)) return true;
   if (Math.abs(z) < 0.7 && Math.abs(x) < BRIDGE.half + 0.15) return false; // its rails, and the water under it
   if (x > -9.8 && x < 7 && z > -1.5 && z < 9.6) {
@@ -1157,7 +1176,7 @@ function axis(b: Brush) {
     for (let i = 0; i < n; i++) b.dab(at(t + (r() - 0.5) * 0.05, (r() * 2 - 1) * WIDE, 0.2), lie(E, 0.05), mix(R.blue, R.maroon, r()), R.violet, 0.3, 0.03, COLOUR, 1);
   }
   // the Clos Normand: the allée, its borders, grass beyond
-  const WEST = -15, EAST = 16;
+  const WEST = -15; // (the front before the house, from a little west of its own edge)
   const [G0, G1] = AXIS.allee;
   const SPAN = 3.8, ARCH0 = G0 + 1.9; // from arch to arch, and the first one
   const archAt = (t: number) => Math.abs(((t - ARCH0 + SPAN * 100.5) % SPAN) - SPAN / 2); // metres to the nearest arch
@@ -1313,7 +1332,7 @@ function axis(b: Brush) {
   // sky between them (they were hung as curtains of leaves and read as cypresses), and bamboo in the water
   // garden by the fence, as there is today.
   const tree = (foot: V3, high: number, spread: number, side: number, pale = 0, leaves: (() => RGB) | null = null, coats = 2) => {
-    if (toPath(foot[0], foot[2]) < 1.4 || walkable(foot[0], foot[2]) && Math.abs(aside(foot[0], foot[2])) < 2) return; // never in the way
+    if (toPath(foot[0], foot[2]) < 1.4 || onTheWay(foot[0], foot[2]) && Math.abs(aside(foot[0], foot[2])) < 2) return; // never in the way
     const g = nextMass++;
     const t = along(foot[0], foot[2]);
     // the crown from not far above the ground to the top, and the stem up into it: not a ball on a pole
@@ -1559,6 +1578,8 @@ function axis(b: Brush) {
   for (let i = 0, n = 70 * 30 * per(at(FRONT + 10, 5, 20), 1.2, 0.6, 3.6); i < n; i++) { // (patches every way cover less than level drags: more of them)
     const l = -30 + r() * 70, y = 4 + 30 * r() ** 1.3;
     const k = fbm(l * 0.1, y * 0.15);
+    // (thinning out toward its ends, raggedly: from the side of the house its ends were straight cuts)
+    if (ss(Math.abs(l - 5), 22, 35) > fbm(l * 0.35 + 11, y * 0.3 + 7) * 0.8 + r() * 0.35) continue;
     const col = Math.abs(l - 5) > 30 && r() < 0.5 ? H.violet : y > 14 ? mix(H.sky, H.orange, k * 0.7) : mix(H.sky, H.cream, k);
     // (laid every way, in patches, as the top of the canvas is: no long drags)
     b.dab(at(FRONT + 10 + y * 0.08, l, y), [r() - 0.5, r() - 0.5, (r() - 0.5) * 0.3], col, y > 14 ? H.orange : H.cream, 0.9, 0.75, GROUND);
@@ -1639,19 +1660,21 @@ function axis(b: Brush) {
     const U: V3 = longT ? D : E, Wv: V3 = longT ? E : D;
     const pitch = ridge - eaves, slope = Math.hypot(hw, pitch);
     const sides = len * eaves * 2, ends = wide * eaves * 2 + wide * pitch, roofs = len * slope * 2, all = sides + ends + roofs;
+    // (counted for marks this size, laid half again longer and twice as wide: up close, from the paths beside
+    // them, the glass was a scatter of panes with the sky between)
     const n = all * per(pt(len / 2, 0, eaves), 0.2, 0.06, 2.6);
     const jit = (v: V3, k: number): V3 => [v[0] + (r() - 0.5) * k, (r() - 0.5) * k * 0.5, v[2] + (r() - 0.5) * k];
     for (let i = 0; i < n; i++) {
       const k = r() * all;
       if (k < sides) {
         const u = r() * len, y = r() * eaves, [c, c2] = wall(u, y);
-        b.dab(pt(u, r() < 0.5 ? -hw : hw, y), jit(U, 0.15), c, c2, 0.2, 0.06, COLOUR);
+        b.dab(pt(u, r() < 0.5 ? -hw : hw, y), jit(U, 0.15), c, c2, 0.3, 0.12, COLOUR);
       } else if (k < sides + ends) {
         const w = (r() - 0.5) * wide, y = r() * (eaves + pitch * (1 - Math.abs(w) / hw)), [c, c2] = wall(w + len, y);
-        b.dab(pt(r() < 0.5 ? 0 : len, w, y), jit(Wv, 0.15), c, c2, 0.2, 0.06, COLOUR);
+        b.dab(pt(r() < 0.5 ? 0 : len, w, y), jit(Wv, 0.15), c, c2, 0.3, 0.12, COLOUR);
       } else {
         const q = r(), side = r() < 0.5 ? -1 : 1, [c, c2] = roof();
-        b.dab(pt(r() * len, side * hw * (1 - q), eaves + pitch * q), jit(U, 0.1), c, c2, 0.22, 0.07, r() < 0.15 ? GROUND : COLOUR);
+        b.dab(pt(r() * len, side * hw * (1 - q), eaves + pitch * q), jit(U, 0.1), c, c2, 0.32, 0.13, r() < 0.15 ? GROUND : COLOUR);
       }
     }
     // the frame: white bars up the walls and over the roof
@@ -1684,7 +1707,7 @@ function axis(b: Brush) {
   const tile = (): [RGB, RGB] => [pick(r(), [[0.62, 0.3, 0.22], 0.5], [[0.5, 0.24, 0.2], 0.8], [[0.72, 0.42, 0.3], 1]), [0.62, 0.3, 0.22]];
   box(CLOS.houses[0], shutters, slate, 0);
   // the studio of the Water Lilies: tall, light from the north through glass in its roof
-  box(CLOS.houses[1], (u, y) => (y > 5.2 ? pane() : [mix(pinkWall(), P.cream, 0.5), P.cream]), () => (r() < 0.45 ? pane() : slate()), 0);
+  box(CLOS.houses[1], (u, y) => (y > 4.2 ? pane() : [mix(pinkWall(), P.cream, 0.5), P.cream]), () => (r() < 0.45 ? pane() : slate()), 0);
   box(CLOS.houses[2], shutters, tile, 0);
   b.curl = curled;
   b.group = GROUP.way;
@@ -1778,9 +1801,10 @@ const toLine = (poly: [number, number][], x: number, z: number, closed: boolean)
   for (let i = 0, n = poly.length - (closed ? 0 : 1); i < n; i++) {
     const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
     const dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-    best = Math.min(best, Math.hypot(x - ax - dx * k, z - az - dz * k));
+    const ex = x - ax - dx * k, ez = z - az - dz * k;
+    best = Math.min(best, ex * ex + ez * ez);
   }
-  return best;
+  return Math.sqrt(best); // (squared until here: Math.hypot is slow, and this runs for every mark tried in the east)
 };
 /** How far from the path round the east (not its way back over the bridge, which closes it as a ring). */
 const toLoop = (x: number, z: number) => toLine(LOOP, x, z, false);
@@ -1794,8 +1818,9 @@ export const onEastWater = (x: number, z: number) => inPoly(EAST_POND, x, z);
 /** The paths that are laid as a bed of sand, not in marks (sky.ts, createPathBed): round the water, behind him,
  * and up from the bridge to the fence under the trees. Not where he stood: that is his canvas. */
 export const onPathBed = (x: number, z: number) => {
-  if (onEastWater(x, z) || inPocket(x, z)) return 0;
   const t = along(x, z);
+  // (round his pond none: his canvas. But up from the foot of the bridge, behind it from his eye, the path)
+  if (onEastWater(x, z) || (inPocket(x, z) && t < 0)) return 0;
   // 1 on the path, going to nothing half a metre out from its edge (under the grass laid there)
   const fade = (d: number, half: number) => Math.max(0, Math.min(1, 1 - (d - half) / 1.0));
   const up = t > -0.6 && t < AXIS.fence ? fade(Math.abs(aside(x, z)), 0.85) : 0;
@@ -1832,7 +1857,7 @@ const CLOS = {
   /** glass: the two greenhouses of the west, the big one at the top of the east; ridges up the plan */
   glass: [[-69.5, -65.5, 54.5, 72, 2.2, 3.4], [-63, -57.5, 54.5, 72, 2.4, 3.8], [53.5, 63.5, 76.5, 92.5, 2.8, 4.6]] as [number, number, number, number, number, number][],
   /** buildings: the barn at the top of the west, the studio of the Water Lilies on the east, the outbuilding by the yard */
-  houses: [[-70, -53, 77.5, 93, 5.5, 9], [51, 63.5, 55, 65, 6.5, 9.5], [37, 46, 90.6, 96.5, 4.5, 7]] as [number, number, number, number, number, number][],
+  houses: [[-70, -53, 77.5, 93, 5.5, 9], [51, 63.5, 55, 65, 5.2, 7.6], [37, 46, 90.6, 96.5, 4.5, 7]] as [number, number, number, number, number, number][],
   /** flower beds, each a run of plants: worked out below */
   beds: [] as Rect[],
 };
@@ -1861,7 +1886,10 @@ const CLOS = {
 }
 const inRect = (t: number, l: number, [l0, l1, t0, t1]: number[], m = 0) => l > l0 - m && l < l1 + m && t > t0 - m && t < t1 + m;
 /** how far out of a rect, 0 inside */
-const outOf = (t: number, l: number, [l0, l1, t0, t1]: number[]) => Math.hypot(Math.max(0, l0 - l, l - l1), Math.max(0, t0 - t, t - t1));
+const outOf = (t: number, l: number, [l0, l1, t0, t1]: number[]) => {
+  const a = Math.max(0, l0 - l, l - l1), c = Math.max(0, t0 - t, t - t1);
+  return Math.sqrt(a * a + c * c);
+};
 const fadeOut = (d: number, w: number) => Math.max(0, Math.min(1, 1 - d / w));
 const nearest = (t: number, l: number, rects: number[][]) => {
   let d = Infinity;
@@ -1872,7 +1900,7 @@ const nearest = (t: number, l: number, rects: number[][]) => {
 export const closGround = (x: number, z: number) => {
   const t = along(x, z), l = aside(x, z);
   // (the road and the railway too, to the ends of the plan: between the two gardens, the whole width)
-  return inRect(t, l, [-76, 69, AXIS.fence + 0.3, 100]) ? 1 : 0;
+  return inRect(t, l, [-76, 69, AXIS.fence + 0.3, 108]) ? 1 : 0;
 };
 export const closLawn = (x: number, z: number) => {
   const t = along(x, z), l = aside(x, z);
@@ -1895,7 +1923,7 @@ const closWalk = (t: number, l: number) => inRect(t, l, CLOS.all) && (CLOS.paths
 export const gardenGround = (x: number, z: number) => {
   const t = along(x, z), l = aside(x, z);
   if (t > AXIS.fence + 0.3 || Math.abs(l) > 76) return 0;
-  if (x > -20 && x < 16 && z > -1.6 && z < 24) return 0;
+  if (x > -20 && x < 16 && z > -1.6 && z < 24 && t < 0) return 0; // (up from the bridge's foot: ground)
   return onEastWater(x, z) ? 0 : 1;
 };
 export const GARDEN_BOUNDS = (() => {
@@ -1904,7 +1932,7 @@ export const GARDEN_BOUNDS = (() => {
   return [Math.min(...xs, ...c.map((p) => p[0])) - 12, Math.max(...xs, ...c.map((p) => p[0])) + 12, Math.min(...zs, ...c.map((p) => p[2])) - 12, Math.max(...zs, ...c.map((p) => p[2])) + 12];
 })();
 export const CLOS_BOUNDS = (() => {
-  const c = [at(AXIS.fence, -77), at(AXIS.fence, 70), at(101, -77), at(101, 70)];
+  const c = [at(AXIS.fence, -77), at(AXIS.fence, 70), at(109, -77), at(109, 70)];
   return [Math.min(...c.map((p) => p[0])), Math.max(...c.map((p) => p[0])), Math.min(...c.map((p) => p[2])), Math.max(...c.map((p) => p[2]))];
 })();
 /** The bounds of that water, x0 x1 z0 z1 (for its bed, main.ts). */
@@ -2131,6 +2159,7 @@ function east(b: Brush) {
         // view ends in leaves and not in the sky between stems
         const off = row ? 9 + r() * 5 : 3.5 + r() * 3.5, x = px - uz * side * off, z = pz + ux * side * off;
         if (inPoly(LOOP, x, z) || toLoop(x, z) < 2.8) continue;
+        if (along(x, z) > AXIS.fence - 1.5) continue; // (not over the fence: the road is walked now, and the Clos has its own)
         if (between(x, z) || inPocket(x, z) || onWay(x, z) || toWest(x, z) < 2.8 || nearEastWater(x, z, 1.5)) continue; // (the lawn round his pond stays open, the way up is clear, and none stand in the water)
         const rad = row ? 3.6 + r() * 2.4 : 2.2 + r() * 1.8, high = row ? 6 + r() * 6 : 3.5 + r() * 3.5;
         if (!row || r() < 0.3) trunk(x, z, high * 0.6);
@@ -2149,7 +2178,7 @@ function east(b: Brush) {
       const side = -uz * px + ux * (pz - 4) > 0 ? 1 : -1; // (the side away from the middle of his pond)
       for (const row of [0, 1]) {
         const off = row ? 9 + r() * 5 : 3.5 + r() * 3.5, x = px - uz * side * off, z = pz + ux * side * off;
-        if (toPath(x, z) < 2.8 || Math.hypot(x, z - 4) < 12 || onWay(x, z) || nearEastWater(x, z, 1.5)) continue;
+        if (toPath(x, z) < 2.8 || Math.hypot(x, z - 4) < 12 || onWay(x, z) || nearEastWater(x, z, 1.5) || along(x, z) > AXIS.fence - 1.5) continue;
         const rad = row ? 3.6 + r() * 2.4 : 2.2 + r() * 1.8, high = row ? 6 + r() * 6 : 3.5 + r() * 3.5;
         if (!row || r() < 0.3) trunk(x, z, high * 0.6);
         mass([x, high, z], rad, rad * (0.8 + r() * 0.5), rad, 0, row ? 2 : 1.5);
@@ -2248,6 +2277,8 @@ function fromCanvas(name: string, p: V3, k: number): CanvasMark | null {
   const u = 0.5 + (d[0] * c.right[0] + d[1] * c.right[1] + d[2] * c.right[2]) / z / c.tanH / 2;
   const v = 0.5 - (d[0] * c.up[0] + d[1] * c.up[1] + d[2] * c.up[2]) / z / c.tanV / 2;
   if (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) return null; // (not the very edge: the frame and the wall are in the photographs)
+  // (and going from it toward the edge: a mark just in and one just out were a straight cut through a crown)
+  k *= ss(Math.min(u, 1 - u, v, 1 - v), 0.02, 0.14);
   const x = Math.min(g.w - 1, Math.floor(u * g.w)), y = Math.min(g.h - 1, Math.floor(v * g.h));
   const o = (y * g.w + x) * 8, px = g.px;
   const th = (px[o + 6] / 255) * Math.PI;

@@ -667,7 +667,8 @@ function resize() {
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   renderer.getDrawingBufferSize(drawing);
   lens.setSize(drawing.x, drawing.y);
-  smudger.setSize(drawing.x, drawing.y);
+  // (the frame kept for the water: from the size on the page, not the resolution, which steps as the load does)
+  smudger.setSize(drawing.x, drawing.y, Math.round(canvas.clientWidth * 0.75), Math.round(canvas.clientHeight * 0.75));
   placeCamera();
 }
 

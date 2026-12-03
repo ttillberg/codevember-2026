@@ -167,10 +167,15 @@ export function createSmudge(renderer: THREE.WebGLRenderer, kinds: { kindOf: THR
     uniforms,
     /** the frame kept (its textures change from frame to frame: read them after keep) */
     last: lastOut,
-    setSize(w: number, h: number) {
+    /** `kw`×`kh`, the frame kept: by default half the target. Given apart, it stays when only the resolution
+     * steps (a kept frame resized is a black one: the water read it as a flash each step). */
+    setSize(w: number, h: number, kw = Math.round(w / 2), kh = Math.round(h / 2)) {
       target.setSize(w, h);
-      for (const l of lasts) l.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
       uniforms.uTexel.value.set(1 / w, 1 / h);
+      kw = Math.max(1, kw);
+      kh = Math.max(1, kh);
+      if (lasts[0].width === kw && lasts[0].height === kh) return;
+      for (const l of lasts) l.setSize(kw, kh);
       fresh = true;
     },
     /** Keep the frame just drawn into the target, as seen by `eye`; `ease`, how much of it over the one before (1 all). */

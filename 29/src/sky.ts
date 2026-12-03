@@ -32,39 +32,40 @@ float gnoise(vec2 p) {
                 mix(dot(grad(i + vec2(0, 1)), f - vec2(0, 1)), dot(grad(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
   return 0.5 + n * 0.85;
 }
-vec4 tex(vec2 p) {
-  p *= 64.0; // (the scale the texture had: 64 texels to 1)
-  return vec4(gnoise(p), gnoise(p + vec2(31.7, 17.3)), gnoise(p + vec2(-23.1, 47.9)), gnoise(p + vec2(71.3, -11.9)));
-}
+// (at the scale the texture had, 64 texels to 1; only the channels read are worked out)
+float texR(vec2 p) { return gnoise(p * 64.0); }
+float texG(vec2 p) { return gnoise(p * 64.0 + vec2(31.7, 17.3)); }
 layout(location = 1) out vec4 outGroup;
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
   // the dark under the grass, as the clear colour was (0x4b5236)
   vec3 ground = vec3(0.294, 0.322, 0.212);
+  outGroup = vec4(0.0);
+  // (below the line between trees only the ground: none of the sky's noise worked out for it)
+  if (h <= -0.03) { outColor = vec4(ground, 1.0); return; }
   // the sky: no marks, smudged. A pale turquoise worked wet into cream, the cream in long smears dragged one
   // way, a deeper blue where it is thin, whiter and warmer down toward the trees (the skies of the late
   // canvases, laid in flat and rubbed)
   vec2 q = d.xz / (h + 0.3);
   // dragged: the noise drawn out along one way, and pushed about by a slower noise, as a rag would
-  vec2 warp = tex(q * 0.021 + 0.7).rg - 0.5;
+  vec2 warp = vec2(texR(q * 0.021 + 0.7), texG(q * 0.021 + 0.7)) - 0.5;
   // (dragged across the low sky; overhead, where the drag would close into rings round the zenith, every way)
   vec2 s = vec2(q.x * mix(0.32, 1.0, smoothstep(0.45, 0.85, h)), q.y) + warp * 0.9;
   // (each finer layer turned against the last, so nothing lines up with the texture's grid)
   mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-  float smear = tex(s * 0.05).r * 0.55 + tex(turn * s * 0.13 + 0.4).g * 0.3 + tex(turn * turn * s * 0.31 + 0.1).r * 0.15;
-  float thin = tex(s * 0.034 + 0.25).g;
+  float smear = texR(s * 0.05) * 0.55 + texG(turn * s * 0.13 + 0.4) * 0.3 + texR(turn * turn * s * 0.31 + 0.1) * 0.15;
+  float thin = texG(s * 0.034 + 0.25);
   vec3 cream = vec3(0.94, 0.91, 0.79), aqua = vec3(0.71, 0.85, 0.85), blue = vec3(0.55, 0.76, 0.84);
   vec3 sky = mix(aqua, blue, smoothstep(0.45, 0.75, thin) * smoothstep(0.1, 0.6, h));
   sky = mix(sky, cream, smoothstep(0.38, 0.8, smear) * 0.75);
   sky = mix(sky, cream, (1.0 - smoothstep(0.0, 0.4, h)) * 0.55);
   // and rubbed: a fine mottle in it, lighter and darker, as the canvas's weave catches the paint
-  float rub = tex(s * 0.9 + 0.33).r * 0.6 + tex(q * 2.3).g * 0.4;
+  float rub = texR(s * 0.9 + 0.33) * 0.6 + texG(q * 2.3) * 0.4;
   sky *= 0.95 + 0.1 * rub;
   // below the eye's level the dark of the ground, the sky down to the line between trees
   vec3 col = mix(ground, sky, smoothstep(-0.03, 0.05, h));
   outColor = vec4(col, 1.0);
-  outGroup = vec4(0.0);
 }`;
 
 export function createSky(noise: THREE.Texture) {
@@ -92,8 +93,7 @@ export function createSky(noise: THREE.Texture) {
  * strokes on the water lie flat, and seen along it from your height even many leave it bare; there it was
  * the dark of the ground. Now it is the deep green of the water, a little lighter out in the middle, under
  * the strokes, and nothing of the garden for the smudge pass.
- */
-/**
+ *
  * `group`: the water's group (garden.ts), which the bed is of in the frame kept: the water's reflections look
  * through the frame before for what is not water, and the bed read as nothing there was taken for the sky, so
  * that the water reflected the bed's dark, and it blinked as you moved (smudge.ts, stroke.vert.glsl reflection).
