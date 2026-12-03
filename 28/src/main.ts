@@ -2175,12 +2175,12 @@ function draw() {
 }
 
 // ---- the frame -------------------------------------------------------------------------------------------------------------
-// The hive is drawn at 1.5 pixels to a pixel at most: every pass of the post chain is paid for per pixel. The settings
+// The hive is drawn at 1 pixel to a pixel unless picked otherwise: every pass of the post chain is paid for per pixel. The settings
 // wheel top right (or =, the key whatever the layout puts it on) picks 1, 1.5 or 2, kept for the next visit; ?dpr= sets
 // it for the one; never over 2, nor over what the screen has
 const DPRS = [1, 1.5, 2];
 const dprKept = (() => { try { return Number(localStorage.getItem('hive-dpr')); } catch { return 0; } })();
-let dprCap = Math.min(Number(query.get('dpr')) || (DPRS.includes(dprKept) ? dprKept : crowd ? 1.5 : 2), 2);
+let dprCap = Math.min(Number(query.get('dpr')) || (DPRS.includes(dprKept) ? dprKept : crowd ? 1 : 2), 2);
 let sayDpr = () => {};
 function setDpr(to: number) {
   dprCap = to;

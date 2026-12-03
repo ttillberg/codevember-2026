@@ -306,7 +306,7 @@ pnpm -C 28 dev                                                             # htt
   to a flower goes on to the nearest in the new meadow to where its was); its json, as tuned
   (to paste into the known ones). `copy all json` copies the seed, every species as tuned and the layout, as the lab
   does; `reset all` puts every one back.
-- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.5 pixels to a pixel at most: at 4 and
+- The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1 pixel to a pixel unless picked otherwise: at 4 and
   2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (up to 2) set them; the one bee keeps what it had.
   The settings wheel top right (left of the notes' button) opens a small panel, RESOLUTION 1x 1.5x 2x, the one in use
   filled; `=` goes round the three. The pick is kept for the next visit (`?dpr=` wins over it); never more than 2,
