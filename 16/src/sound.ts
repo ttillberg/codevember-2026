@@ -8,20 +8,25 @@ export class Sound {
   ctx: AudioContext | null = null; // read by the forest's sounds too
   private noise: AudioBuffer | null = null;
   out: GainNode | null = null;
-  /** The mute: a gain after out, so the soundboard's master stays as it was. Remembered between visits. */
-  muted = (() => { try { return localStorage.getItem('16-muted') === '1'; } catch { return false; } })();
+  /** The mute: a gain after out, so the soundboard's master stays as it was. Sound starts on by default. */
+  muted = false;
   private hush: GainNode | null = null;
   send: AudioNode | null = null; // into the wood's reverb (forest.ts sets it), a little of each sound
   private v = new THREE.Vector3();
 
   constructor(private camera: THREE.Camera) {
     const wake = () => this.wake();
+    // Try starting immediately on load (plays right away when autoplay is permitted),
+    // and resume cleanly on the very first interaction if the browser suspended the context.
+    this.wake();
     addEventListener('pointerdown', wake, { capture: true });
     addEventListener('keydown', wake, { capture: true });
+    addEventListener('touchstart', wake, { capture: true, passive: true });
+    addEventListener('wheel', wake, { capture: true, passive: true });
   }
 
   private wake() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     const ctx = new AC();
@@ -36,11 +41,12 @@ export class Sound {
     this.out.connect(this.hush).connect(ctx.destination);
     this.ctx = ctx;
     this.noise = buf;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
   }
 
   mute(on: boolean) {
     this.muted = on;
-    try { localStorage.setItem('16-muted', on ? '1' : '0'); } catch { /* no storage */ }
+    if (!on) this.wake();
     if (this.ctx && this.hush) this.hush.gain.setTargetAtTime(on ? 0 : 1, this.ctx.currentTime, 0.05);
   }
 
@@ -127,6 +133,43 @@ export class Sound {
     sg.gain.exponentialRampToValueAtTime(0.0001, t + len);
     s.connect(bp).connect(sg).connect(panner);
     s.start(t, Math.random() * 1.5); s.stop(t + len + 0.03);
+  }
+
+  /** Red squirrel alarm chatter: a rapid run of sharp woody "chuk-chuk-chuk!" barks, spatialised to p. */
+  chatter(p?: THREE.Vector3, alarm = 1) {
+    const ctx = this.ctx;
+    if (!ctx || !this.noise || !this.out) return;
+    const { gain, pan } = this.place(p);
+    const amp = gain * Math.min(1.4, 0.65 + 0.45 * alarm);
+    if (amp < 0.015) return;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    panner.connect(this.out);
+    if (this.send) panner.connect(this.send);
+    const n = alarm > 1 ? 5 + Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 2);
+    let t = ctx.currentTime + 0.01;
+    for (let i = 0; i < n; i++) {
+      // sharp nasal bark chirp gliding down rapidly
+      const osc = ctx.createOscillator(), og = ctx.createGain();
+      const f0 = (1650 + Math.random() * 650) * (alarm > 1 ? 1.18 : 1);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.42, t + 0.042);
+      og.gain.setValueAtTime(0.0001, t);
+      og.gain.linearRampToValueAtTime(0.11 * amp, t + 0.004);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+      osc.connect(og).connect(panner);
+      osc.start(t); osc.stop(t + 0.055);
+      // raspy dry "chuk" transient layered over the chirp
+      const s = this.source(ctx), bp = ctx.createBiquadFilter(), sg = ctx.createGain();
+      bp.type = 'bandpass'; bp.frequency.value = 2600 + Math.random() * 900; bp.Q.value = 3.2;
+      sg.gain.setValueAtTime(0.0001, t);
+      sg.gain.linearRampToValueAtTime(0.16 * amp, t + 0.003);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+      s.connect(bp).connect(sg).connect(panner);
+      s.start(t, Math.random() * 1.5); s.stop(t + 0.04);
+      t += 0.07 + Math.random() * 0.045;
+    }
   }
 
   /** A soft puff of spores at p (landing, sowing): `size` 0..1, a burst bigger than a sowing. */

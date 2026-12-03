@@ -52,25 +52,121 @@ canvas:active { cursor: grabbing; }
 body.touch .mouseonly, body:not(.touch) .touchonly { display: none; }
 @keyframes fire { 0% { transform: scale(0.6); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
 .clean .target { display: none; }
-/* top right, phones only: turn the phone to look around */
-.gyro {
-  display: none; position: fixed; z-index: 3;
+/* top right: controls help ? (rightmost), mute to its left, view options eye to mute's left */
+.help {
+  display: grid; position: fixed; z-index: 6;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
+  font: 600 15px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  transition: background 0.2s, color 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.help:active { transform: scale(0.94); }
+.help.on { background: #f4f4f2; color: #14100a; }
+.clean .help { display: none; }
+/* top right: view options eye button + popover */
+.viewbtn {
+  display: grid; position: fixed; z-index: 6;
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 88px);
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
   transition: background 0.2s, color 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
 }
-.gyro:active { transform: scale(0.94); }
-.gyro.on { background: #f4f4f2; color: #14100a; }
-body.touch .gyro { display: grid; }
-@media (max-width: 640px) { .gyro { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
-.clean .gyro { display: none; }
-/* top right: the sound on or off, the gyro's round button; on a phone it sits left of the gyro */
+.viewbtn:active { transform: scale(0.94); }
+.viewbtn.on { background: #f4f4f2; color: #14100a; }
+.clean .viewbtn, .clean .viewmenu { display: none; }
+.viewmenu {
+  position: fixed; z-index: 6;
+  top: calc(max(24px, env(safe-area-inset-top)) + 44px); right: max(24px, env(safe-area-inset-right));
+  display: flex; flex-direction: column; gap: 2px; min-width: 192px; padding: 7px; box-sizing: border-box;
+  border-radius: 14px;
+  background: rgba(20, 16, 10, 0.76); color: #f4f4f2;
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(244, 244, 242, 0.2);
+  font: 500 12.5px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transform: translateY(-6px) scale(0.97); transform-origin: top right;
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), visibility 0s linear 0.18s;
+}
+.viewmenu.open {
+  opacity: 1; visibility: visible; pointer-events: auto;
+  transform: translateY(0) scale(1);
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), visibility 0s;
+}
+.viewopt {
+  position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 9px; cursor: pointer; user-select: none; -webkit-user-select: none;
+  color: rgba(244, 244, 242, 0.92); transition: background 0.15s;
+}
+.viewopt:hover { background: rgba(244, 244, 242, 0.08); }
+.viewopt input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.viewopt .box {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; box-sizing: border-box;
+  border-radius: 5px; border: 1.2px solid rgba(244, 244, 242, 0.45);
+  background: rgba(244, 244, 242, 0.04); color: #14100a;
+  transition: background 0.15s, border-color 0.15s;
+}
+.viewopt .box svg { opacity: 0; transform: scale(0.75); transition: opacity 0.12s, transform 0.15s; }
+.viewopt input:checked + .box { background: #f4f4f2; border-color: #f4f4f2; }
+.viewopt input:checked + .box svg { opacity: 1; transform: scale(1); }
+.viewopt input:focus-visible + .box { outline: 2px solid rgba(244, 244, 242, 0.7); outline-offset: 2px; }
+.viewsep { height: 1px; margin: 4px 6px; background: rgba(244, 244, 242, 0.14); }
+.viewact {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 9px; background: transparent; cursor: pointer;
+  color: rgba(244, 244, 242, 0.92); font: inherit; text-align: left;
+  transition: background 0.15s, transform 0.15s;
+}
+.viewact:hover { background: rgba(244, 244, 242, 0.08); }
+.viewact:active { transform: scale(0.98); }
+.viewact svg { flex: none; opacity: 0.78; }
+body.hide-map .minimap { display: none; }
+body.hide-shortcuts .keymap { display: none; }
+/* right edge, vertically centered: transparent circular heading-up woodland radar */
+.minimap {
+  position: fixed; z-index: 4;
+  top: 50%; right: -54px;
+  width: 320px; height: 320px; padding: 0; border: 0; border-radius: 50%; overflow: visible;
+  background: transparent; cursor: pointer;
+  box-shadow: none;
+  transform: translateY(-50%);
+  transition: opacity 0.8s ease, transform 0.22s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.minimap canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.minimap:active { transform: translateY(-50%) scale(0.99); }
+@media (max-width: 640px) {
+  .minimap {
+    top: auto; right: auto;
+    left: max(8px, env(safe-area-inset-left));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: 148px; height: 148px;
+    transform: none;
+  }
+  .minimap:active { transform: scale(0.98); }
+  .keymap { display: none; }
+}
+body.touch .minimap {
+  top: auto; right: auto;
+  left: max(8px, env(safe-area-inset-left));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: 148px; height: 148px;
+  transform: none;
+}
+body.touch .minimap:active { transform: scale(0.98); }
+.clean .minimap { display: none; }
+/* full-screen 2D field-scanner canvas overlay */
+.scan-hud {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3; pointer-events: none;
+}
+.clean .scan-hud, body.loading .scan-hud { display: none; }
+/* top right: sound on/off sits left of the ? help button */
 .mute {
-  display: grid; position: fixed; z-index: 3;
-  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  display: grid; position: fixed; z-index: 6;
+  top: max(24px, env(safe-area-inset-top)); right: calc(max(24px, env(safe-area-inset-right)) + 44px);
   place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(20, 16, 10, 0.35); color: #f4f4f2; cursor: pointer;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -81,169 +177,442 @@ body.touch .gyro { display: grid; }
 .mute .off, .mute.muted .on { display: none; }
 .mute.muted .off { display: inline; }
 .mute.muted { opacity: 0.7; }
-body.touch .mute { right: calc(max(24px, env(safe-area-inset-right)) + 44px); }
 @media (max-width: 640px) {
-  .mute { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
-  body.touch .mute { right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  .help { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .mute { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 44px); }
+  .viewbtn { top: max(16px, env(safe-area-inset-top)); right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
+  .viewmenu { top: calc(max(16px, env(safe-area-inset-top)) + 42px); right: max(16px, env(safe-area-inset-right)); }
 }
 .clean .mute { display: none; }
 
-/* the fungarium: a little notebook that comes up out of the packet, olive cloth cover round a paper page */
+/* frosted controls card (auto-shown at start on phones; opened from ? on both desktop and phones) */
+.veil {
+  display: grid; position: fixed; inset: 0; z-index: 5; place-items: center; box-sizing: border-box; padding: 72px 24px;
+  color: #f4f4f2; pointer-events: none; opacity: 0; visibility: hidden;
+  background: rgba(10, 8, 5, 0.35);
+  transition: opacity 0.45s ease-out, visibility 0s 0.45s;
+}
+.veil.open { opacity: 1; visibility: visible; pointer-events: auto; cursor: pointer; transition: opacity 0.45s ease-out; }
+@keyframes controls-in { from { opacity: 0; transform: translateY(10px); } }
+.veil .card {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: 248px; box-sizing: border-box; padding: 28px 24px 24px; border-radius: 36px;
+  text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: rgba(20, 16, 10, 0.56);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(244, 244, 242, 0.14);
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.veil .card-close {
+  position: absolute; top: 14px; right: 14px; display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: rgba(244, 244, 242, 0.1); color: rgba(244, 244, 242, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.25);
+  transition: background 0.18s, color 0.18s, transform 0.2s;
+}
+.veil .card-close:hover { background: rgba(244, 244, 242, 0.22); color: #f4f4f2; }
+.veil .card-close:active { transform: scale(0.92); }
+@supports (corner-shape: squircle) { .veil .card { corner-shape: squircle; border-radius: 56px; } }
+.veil.open .card { animation: controls-in 0.6s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.veil:not(.open) .card { transform: scale(0.94); }
+.veil .card > svg { opacity: 0.95; }
+.veil .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.veil .card i {
+  margin-top: -4px; font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif;
+}
+.veil .card ul {
+  display: grid; justify-content: center; justify-items: start; gap: 8px; margin: 10px 0 0; padding: 16px 0 0;
+  list-style: none; align-self: stretch; box-shadow: inset 0 1px 0 rgba(244, 244, 242, 0.16);
+  font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.veil .card li { display: flex; align-items: center; gap: 10px; }
+.veil .card li svg { flex: none; }
+.veil .card kbd {
+  display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 18px; padding: 0 5px; box-sizing: border-box;
+  border: 0.75px solid rgba(244, 244, 242, 0.55); border-radius: 4px; background: rgba(20, 16, 10, 0.22);
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.05em; color: #f4f4f2; flex: none;
+}
+.veil .card .wasd {
+  display: inline-grid; grid-template-columns: repeat(3, 22px); grid-template-areas: ". w ." "a s d"; gap: 3px;
+  font-style: normal; flex: none; margin: 0; opacity: 1;
+}
+.veil .card .wasd kbd, .veil .card kbd.sq { width: 22px; padding: 0; }
+.veil .card .range { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; width: 72px; flex: none; }
+.veil .card .range .dash { opacity: 0.7; }
+.veil .card .wasd kbd:nth-child(1) { grid-area: w; }
+.veil .card .wasd kbd:nth-child(2) { grid-area: a; }
+.veil .card .wasd kbd:nth-child(3) { grid-area: s; }
+.veil .card .wasd kbd:nth-child(4) { grid-area: d; }
+.veil .card li:has(.wasd) { align-items: flex-end; }
+.veil .card li:has(.wasd) span { line-height: 18px; }
+body:not(.touch) .veil .card { width: 296px; }
+.veil .card em {
+  margin-top: 10px; font-style: normal; font-weight: 600; font-size: 10px; line-height: 1; letter-spacing: 0.12em;
+  text-transform: uppercase; opacity: 0.55;
+}
+.veil .card em:empty { display: none; }
+.clean .veil { display: none; }
+
+/* the fungarium: "den lilla boken" — compact pocket field guide with woven olive cloth spine, stacked warm cream graph pages, clean 3x3 index, and 1/9..9/9 species cards */
 .fungarium [hidden] { display: none !important; }
 .fungarium {
-  position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
+  position: fixed; inset: 0; z-index: 7; display: grid; place-items: center;
   padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-  background: rgba(10, 8, 5, 0.35); opacity: 0; pointer-events: none; transition: opacity 0.3s;
+  background: rgba(10, 8, 5, 0.46); opacity: 0; pointer-events: none; transition: opacity 0.26s ease;
   user-select: none; -webkit-user-select: none;
+  color: #1c1814; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
 .fungarium.open { opacity: 1; pointer-events: auto; }
-.fungarium .sheet {
-  position: relative; width: min(430px, calc(100vw - 32px)); max-height: 100%; display: flex; box-sizing: border-box;
-  padding: 7px 9px 9px 12px; border-radius: 4px 9px 9px 4px;
-  background: linear-gradient(90deg, #41432b 0 12px, #56593a 12px); /* the cover, darker over the spine */
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.25);
-  transform: translate(0, calc(50vh - 80px)) scale(0.12) rotate(-4deg); /* closed: down at the packet */
-  transition: transform 0.4s cubic-bezier(0.3, 1.15, 0.5, 1);
+.fungarium .book {
+  --book-size: min(408px, calc(100vw - 32px), calc(100dvh - 32px));
+  position: relative; width: var(--book-size); height: var(--book-size);
+  display: flex; box-sizing: border-box; overflow: hidden;
+  border-radius: 18px;
+  transform: translateY(12px) scale(0.95);
+  transition: transform 0.34s cubic-bezier(0.2, 0.9, 0.3, 1);
+  /* stacked rounded pocket-book pages on the right & bottom */
+  box-shadow:
+    2px 2px 0 #ebe1c8,
+    3px 3px 0 rgba(70, 56, 34, 0.45),
+    5px 5px 0 #e5d9bc,
+    6px 6px 0 rgba(52, 40, 24, 0.48),
+    0 28px 68px rgba(0, 0, 0, 0.56);
 }
-.fungarium.open .sheet { transform: none; }
-.fungarium .page::-webkit-scrollbar { display: none; }
+.fungarium.open .book { transform: none; }
+/* olive-green woven cloth tape spine: wide on the cover (38px), subtle bound edge (12px) on inside pages */
+.fungarium .spine {
+  flex: none; width: 12px; position: relative;
+  background-color: #555f32;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, rgba(0, 0, 0, 0.09) 1px 2px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 1px, rgba(0, 0, 0, 0.1) 1px 2px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.24), transparent 24%, rgba(255, 255, 255, 0.08) 68%, rgba(0, 0, 0, 0.32));
+  transition: width 0.25s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.fungarium .book[data-view="cover"] .spine { width: 38px; }
 .fungarium .page {
-  position: relative; flex: 1; min-width: 0; overflow: auto; box-sizing: border-box;
-  scrollbar-width: none; /* it scrolls on a short screen, but no bar: the elastic band down the side read as one, and went too */
-  padding: 20px 20px 18px 24px; color: #1c1c1c; border-radius: 2px 4px 4px 2px;
-  /* paper: warm, a faint grid of pale blue lines like a field book, shaded into the binding on the left */
+  position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  overflow: auto; box-sizing: border-box; scrollbar-width: none;
+  padding: 20px 20px 16px;
+  /* warm cream pocket-book paper with ultra-delicate beige graph grid & subtle spine fold shadow */
   background:
-    linear-gradient(90deg, rgba(60, 40, 10, 0.22), transparent 14px),
-    linear-gradient(rgba(70, 110, 150, 0.12) 1px, transparent 1px) 0 0 / 18px 18px,
-    linear-gradient(90deg, rgba(70, 110, 150, 0.12) 1px, transparent 1px) 0 0 / 18px 18px,
-    radial-gradient(120% 90% at 50% 40%, #f1e9d6 60%, #e2d5b8 100%);
-  box-shadow: 2px 2px 0 #e4d9bd, 3px 3px 0 #cfc1a0; /* the pages under it */
+    linear-gradient(90deg, rgba(58, 44, 22, 0.16), transparent 10px),
+    linear-gradient(rgba(124, 108, 78, 0.095) 1px, transparent 1px) 0 0 / 13px 13px,
+    linear-gradient(90deg, rgba(124, 108, 78, 0.095) 1px, transparent 1px) 0 0 / 13px 13px,
+    radial-gradient(120% 95% at 52% 45%, #f8f2e2 56%, #eadec2 100%);
+  box-shadow: inset -1px 0 0 rgba(42, 34, 24, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -1px 0 rgba(42, 34, 24, 0.16);
 }
-.fungarium header b { display: block; font: 700 30px/0.9 "IBM Plex Sans", system-ui, sans-serif; letter-spacing: -0.02em; text-transform: uppercase; }
-.fungarium header i { display: block; margin-top: 6px; padding-right: 24px; font: 400 12px/1.4 Inter, "Helvetica Neue", Arial, sans-serif; font-style: normal; }
+.fungarium .page::-webkit-scrollbar { display: none; }
 .fungarium .close {
-  position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; border: 0; border-radius: 50%;
-  background: transparent; color: #1c1c1c; font: 400 26px/1 Inter, sans-serif; cursor: pointer;
+  position: absolute; top: 10px; right: 10px; z-index: 2;
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: rgba(28, 24, 20, 0.52); cursor: pointer;
+  transition: background 0.16s, color 0.16s;
 }
-.fungarium .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 0; margin-top: 16px; border-top: 1px solid rgba(28, 28, 28, 0.35); border-left: 1px solid rgba(28, 28, 28, 0.35); }
-.fungarium .cell { position: relative; border-right: 1px solid rgba(28, 28, 28, 0.35); border-bottom: 1px solid rgba(28, 28, 28, 0.35); }
+.fungarium .close:hover { background: rgba(28, 24, 20, 0.08); color: #1c1814; }
+
+/* Page 0: Cover — FUNGARIUM, italic subtitle, big centered mushroom, [1] - [9] Flip to a mushroom */
+.fungarium .cover {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 8px 6px 4px; text-align: center;
+}
+.fungarium .cover-head b {
+  display: block; font: 700 30px/0.96 "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase; color: #1c1814;
+}
+.fungarium .cover-head i {
+  display: block; margin-top: 6px;
+  font: italic 400 14.5px/1.28 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(28, 24, 20, 0.78);
+}
+.fungarium .cover-open {
+  flex: 1; min-height: 0; display: grid; place-items: center;
+  width: 100%; max-width: 196px; max-height: 196px; padding: 0; margin: 6px 0;
+  border: 0; background: none; cursor: pointer;
+}
+.fungarium .cover-pic {
+  display: block; width: 100%; height: 100%; background: center / contain no-repeat;
+  filter: drop-shadow(0 12px 18px rgba(38, 26, 10, 0.28));
+  transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.fungarium .cover-open:hover .cover-pic { transform: scale(1.05); }
+.fungarium .cover-foot {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; border: 0; border-radius: 10px;
+  background: transparent; color: #1c1814; cursor: pointer; font: inherit;
+  transition: background 0.16s;
+}
+.fungarium .cover-foot:hover { background: rgba(28, 24, 20, 0.06); }
+.fungarium .cover-foot .caps { display: inline-flex; align-items: center; gap: 4px; }
+.fungarium .cover-foot .dash { font-weight: 600; opacity: 0.7; }
+.fungarium .cover-foot kbd, .fungarium .take kbd {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; box-sizing: border-box; flex: none;
+  border: 1.3px solid rgba(28, 24, 20, 0.75); border-radius: 5px;
+  background: rgba(255, 253, 246, 0.65);
+  font: 600 11.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: #1c1814;
+}
+.fungarium .cover-foot i {
+  font: italic 400 13.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(28, 24, 20, 0.8);
+}
+
+/* Page 1: Ultra-clean 3x3 specimen index (full-bleed mushrooms + bottom-right boxed 1-9 badges) + bottom 9-dot pager */
+.fungarium .overview {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding-top: 18px;
+}
+.fungarium .grid {
+  flex: 1; min-height: 0; width: 100%;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 0;
+  border: 1.1px solid rgba(28, 24, 20, 0.34); border-radius: 10px; overflow: hidden;
+  background: rgba(255, 252, 244, 0.22);
+}
+.fungarium .cell {
+  position: relative; min-height: 0;
+  border-right: 1px solid rgba(28, 24, 20, 0.26);
+  border-bottom: 1px solid rgba(28, 24, 20, 0.26);
+}
+.fungarium .cell:nth-child(3n) { border-right: 0; }
+.fungarium .cell:nth-last-child(-n+3) { border-bottom: 0; }
 .fungarium .take {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: 100%; box-sizing: border-box;
-  padding: 8px 10px 12px; text-align: left; border: 0; background: transparent; color: #1c1c1c; cursor: pointer; font: inherit;
+  position: relative; display: block;
+  width: 100%; height: 100%; box-sizing: border-box;
+  padding: 5px; border: 0; background: transparent; color: #1c1814; cursor: pointer; font: inherit;
+  transition: background 0.16s;
 }
-.fungarium .take:hover { background: rgba(255, 255, 255, 0.35); }
-/* the key that takes it, as on the packet; no keys on a phone */
-.fungarium .take kbd { position: absolute; left: 6px; top: 5px; font: 600 9px/1 Inter, sans-serif; opacity: 0.5; }
-body.touch .fungarium .take kbd { display: none; }
-/* the small mark in the corner: turn the page to watch it grow */
-.fungarium .look {
-  position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
-  border: 0; border-radius: 50%; background: transparent; color: #1c1c1c; opacity: 0.55; cursor: pointer;
+.fungarium .take kbd {
+  position: absolute; right: 5px; bottom: 5px; z-index: 1;
+  width: 20px; height: 20px;
+  font-size: 10.5px;
+  background: rgba(248, 242, 226, 0.88);
 }
-.fungarium .look:hover { opacity: 1; background: rgba(255, 255, 255, 0.5); }
-.fungarium .cell .pic { width: 100%; aspect-ratio: 1; background: center / contain no-repeat; margin-bottom: 6px; }
-/* the names as in day 05's moss: the Swedish in small monospace, the Latin in an italic serif; long ones break */
-.fungarium .cell b, .fungarium .names b { font: 600 10px/1.35 ui-monospace, Menlo, monospace; letter-spacing: 0.02em; }
-.fungarium .cell i, .fungarium .names i { font: italic 500 13px/1.25 Georgia, "Times New Roman", serif; }
-.fungarium .cell b, .fungarium .cell i { display: block; max-width: 100%; overflow-wrap: anywhere; }
-.fungarium .cell.on .take { box-shadow: inset 0 0 0 2px #1c1c1c; }
-.fungarium .detail canvas { display: block; max-width: 100%; margin: 6px auto 10px; }
-.fungarium .names { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.fungarium .names em { font: 10px/1.3 ui-monospace, Menlo, monospace; font-style: normal; opacity: 0.7; }
-.fungarium .detail p { margin: 8px 0 16px; font: 400 13px/1.45 Inter, sans-serif; }
-.fungarium .acts { display: flex; gap: 10px; }
-.fungarium .acts button, .fungarium .back {
-  border: 1px solid #1c1c1c; border-radius: 999px; background: transparent; color: #1c1c1c; cursor: pointer;
-  padding: 8px 14px; font: 600 11px/1 Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+.fungarium .take:hover { background: rgba(255, 255, 255, 0.45); }
+.fungarium .cell.on .take { background: rgba(255, 253, 246, 0.62); }
+.fungarium .cell.on .take kbd { background: #1c1814; color: #f6efe0; border-color: #1c1814; }
+.fungarium .cell .pic {
+  display: block; width: 100%; height: 100%;
+  background: center / contain no-repeat;
+  filter: drop-shadow(0 4px 7px rgba(32, 22, 10, 0.22));
+  transition: transform 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-.fungarium .acts .pick { background: #1c1c1c; color: #f1e9d6; }
-.fungarium .back { border: 0; padding: 0; margin-bottom: 4px; }
+.fungarium .take:hover .pic { transform: scale(1.08); }
+.fungarium .overview-foot {
+  flex: none; width: 100%;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-top: 10px;
+}
+.fungarium .to-cover {
+  justify-self: start; padding: 4px 6px; border: 0; border-radius: 6px;
+  background: transparent; color: rgba(28, 24, 20, 0.52); cursor: pointer;
+  font: 600 9.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
+  transition: color 0.16s, background 0.16s;
+}
+.fungarium .to-cover:hover { color: #1c1814; background: rgba(28, 24, 20, 0.07); }
+
+/* 9-dot pager (under the 3x3 index & top-right of each species card) */
+.fungarium .dots { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.fungarium .dot {
+  width: 7px; height: 7px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1.2px solid rgba(28, 24, 20, 0.58); background: transparent;
+  transition: background 0.16s, transform 0.16s, border-color 0.16s;
+}
+.fungarium .dot:hover { border-color: #1c1814; transform: scale(1.22); }
+.fungarium .dot.on { background: #1c1814; border-color: #1c1814; }
+
+/* Pages 2..10: Species card (N / 9 + dots above hairline; bold Swedish + italic Latin + short rule + note left; live 3D mushroom right) */
+.fungarium .detail {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+}
+.fungarium .card-bar {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 2px 26px 12px 0; border-bottom: 1px solid rgba(28, 24, 20, 0.24);
+}
+.fungarium .index {
+  font: 600 13px/1 Inter, "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums;
+  color: rgba(28, 24, 20, 0.85);
+}
+.fungarium .detail-split {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 0.94fr 1.12fr; gap: 10px; align-items: center;
+  padding: 10px 0;
+}
+.fungarium .info { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+.fungarium .info .sv {
+  margin: 0; font: 700 20px/1.12 "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.02em; color: #1c1814;
+}
+.fungarium .info .latin {
+  margin: 4px 0 0; font: italic 400 13.5px/1.28 Inter, "Helvetica Neue", Arial, sans-serif;
+  color: rgba(28, 24, 20, 0.72);
+}
+.fungarium .info .rule {
+  display: block; width: 32px; height: 1px; margin: 13px 0;
+  background: rgba(28, 24, 20, 0.34);
+}
+.fungarium .info .note {
+  margin: 0; font: 400 12.5px/1.48 Inter, "Helvetica Neue", Arial, sans-serif; color: rgba(28, 24, 20, 0.85);
+}
+.fungarium .stage { display: grid; place-items: center; min-height: 0; height: 100%; }
+.fungarium .stage canvas {
+  display: block; max-width: 100%; max-height: 100%;
+  filter: drop-shadow(0 12px 18px rgba(32, 22, 10, 0.25));
+}
+.fungarium .detail-foot {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 12px; border-top: 1px solid rgba(28, 24, 20, 0.16);
+}
+.fungarium .back {
+  display: inline-flex; align-items: center; gap: 3px; padding: 5px 8px 5px 4px; border: 0; border-radius: 999px;
+  background: transparent; color: rgba(28, 24, 20, 0.72); cursor: pointer;
+  font: 600 10px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
+  transition: background 0.16s, color 0.16s;
+}
+.fungarium .back:hover { background: rgba(28, 24, 20, 0.08); color: #1c1814; }
+.fungarium .acts { display: flex; gap: 7px; }
+.fungarium .acts button {
+  padding: 7px 12px; border-radius: 999px; border: 0; cursor: pointer;
+  font: 600 9.5px/1 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: 0.11em; text-transform: uppercase;
+  transition: background 0.16s, color 0.16s, transform 0.16s;
+}
+.fungarium .acts button:active { transform: scale(0.96); }
+.fungarium .acts .pick { background: #1c1814; color: #f6efe0; }
+.fungarium .acts .pick:hover { background: #312a22; }
+.fungarium .acts .regrow {
+  background: transparent; color: #1c1814;
+  box-shadow: inset 0 0 0 1px rgba(28, 24, 20, 0.45);
+}
+.fungarium .acts .regrow:hover { background: rgba(28, 24, 20, 0.07); }
+@media (max-width: 420px) {
+  .fungarium .page { padding: 14px 14px 12px; }
+  .fungarium .book[data-view="cover"] .spine { width: 30px; }
+  .fungarium .cover-head b { font-size: 25px; }
+  .fungarium .cover-head i { font-size: 13px; }
+  .fungarium .cover-open { max-width: 156px; max-height: 156px; }
+  .fungarium .detail-split { grid-template-columns: 0.96fr 1.04fr; gap: 8px; }
+  .fungarium .info .sv { font-size: 17px; }
+  .fungarium .info .note { font-size: 11.5px; line-height: 1.4; }
+  .fungarium .dots { gap: 4.5px; }
+}
 /* ?clean: the scene alone */
 .clean .plate { display: none; }
-/* the pouch in hand: a kraft-paper packet of spores at the bottom right, held in the right hand, its label the
-   specimen you throw */
+/* active mushroom in hand, bottom right: oversized specimen rising out of the bottom-right corner (foot & right edge tucked under the fold) */
 .pouch {
-  position: fixed; z-index: 3; right: max(24px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); width: 120px; height: 160px;
+  position: fixed; z-index: 3; right: 0; bottom: 0;
   pointer-events: none;
 }
 .pouch .hold {
-  position: absolute; inset: 0; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto;
-  transform-origin: 50% 100%; -webkit-tap-highlight-color: transparent;
-  /* graded with the scene: dimmer, warmer, less clean than paper on a screen, so it is held in the dusk */
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5)) sepia(0.22) saturate(0.85) brightness(0.74) contrast(0.95);
+  position: relative; display: flex; flex-direction: column; align-items: flex-end; padding: 0; border: 0; background: none;
+  cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+  color: #f4f4f2; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
-.pouch .paper { position: absolute; inset: 0; width: 100%; height: 100%; }
-.pouch .hold::after { content: ""; position: absolute; inset: 20px 2px 0 4px; pointer-events: none; border-radius: 2px;
-  background: linear-gradient(160deg, rgba(255, 196, 120, 0.22), transparent 45%, rgba(20, 12, 4, 0.4)); mix-blend-mode: soft-light; }
-.pouch .label {
-  position: absolute; left: 17px; right: 15px; top: 50px; padding: 6px 6px 7px; box-sizing: border-box;
-  display: grid; justify-items: center; gap: 2px; transform: rotate(-1.5deg);
-  background-color: #e8dcc0;
-  background-image: linear-gradient(rgba(70, 110, 160, 0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(70, 110, 160, 0.16) 1px, transparent 1px);
-  background-size: 8px 8px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  color: #1c1c1c; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; text-align: center;
+.pouch .kick { display: block; transform-origin: 80% 100%; }
+.pouch .specimen {
+  display: grid; place-items: center; width: 232px; height: 232px;
+  margin-right: -54px; margin-bottom: -78px;
+  transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-.pouch .pic { width: 58px; height: 58px; background: center / 120% no-repeat; }
-/* the names as in the notebook (day 05's pair): the Swedish in small monospace, the Latin in an italic serif;
-   the capitals ran off the label */
-.pouch .label b { font: 600 8px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 0; max-width: 100%; overflow-wrap: anywhere; }
-.pouch .label i { font: italic 500 8.5px/1.15 Georgia, "Times New Roman", serif; opacity: 0.75; max-width: 100%; overflow-wrap: anywhere; }
-.pouch kbd { position: absolute; left: 5px; top: 4px; font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; opacity: 0.55; }
-body.touch .pouch kbd { display: none; }
-@media (max-width: 640px) { .pouch { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); transform: scale(0.75); transform-origin: 100% 100%; } }
+.pouch .hold:hover .specimen { transform: translate(-5px, -10px) scale(1.04); }
+.pouch .hold:active .specimen { transform: translate(0, 2px) scale(0.96); }
+.pouch .pic {
+  width: 100%; height: 100%; background: center bottom / contain no-repeat;
+  transform: rotate(-11deg); transform-origin: 65% 88%;
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.7));
+  opacity: 0; transition: opacity 0.35s ease;
+}
+.pouch .pic.ready { opacity: 1; }
+.pouch .caption {
+  position: absolute; z-index: 1; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 0; background: none; box-shadow: none;
+}
+.pouch .caption b {
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  white-space: nowrap; color: rgba(244, 244, 242, 0.9);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.72), 0 0 2px rgba(0, 0, 0, 0.5);
+}
+.pouch .caption .range {
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.pouch .caption .dash {
+  font: 600 8.5px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; color: rgba(244, 244, 242, 0.6);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+.pouch .caption kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
+  border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(20, 16, 10, 0.24);
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em; color: #f4f4f2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+body.touch .pouch .caption .range { display: none; }
+@media (max-width: 640px) {
+  .pouch .specimen { width: 178px; height: 178px; margin-right: -42px; margin-bottom: -60px; }
+  .pouch .caption { right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+  .pouch .caption .range { display: none; }
+}
 .clean .pouch { display: none; }
-/* (all of it in view: it was larger and cut off by the bottom edge) */
-@media (min-width: 900px) and (min-height: 600px) { .pouch { right: 32px; bottom: 24px; transform: scale(1.1); transform-origin: 100% 100%; } }
+@media (min-width: 900px) and (min-height: 600px) {
+  .pouch .specimen { width: 284px; height: 284px; margin-right: -68px; margin-bottom: -96px; }
+  .pouch .caption { right: 24px; bottom: 22px; }
+}
 
-/* desktop: the pointer lock, bottom centre, a pill with the crosshair (as day 08's); locked, esc to unlock in its place */
+/* desktop: the pointer lock, bottom centre aligned vertically with the mushroom caption; locked, esc to unlock in its place */
 .lockpill, .unlock {
-  position: fixed; z-index: 3; left: 0; right: 0; margin: 0 auto; width: max-content; bottom: max(24px, env(safe-area-inset-bottom));
-  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
-  font: 700 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: #f4f4f2;
+  position: fixed; z-index: 3; left: 0; right: 0; margin: 0 auto; width: max-content;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  color: rgba(244, 244, 242, 0.62);
 }
 .lockpill {
-  padding: 11px 14px 10px 13px; border: 0; border-radius: 999px; cursor: pointer;
-  background: rgba(20, 16, 10, 0.35); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-  box-shadow: inset 0 0 0 1px rgba(244, 244, 242, 0.35);
-  transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) - 6.5px);
+  padding: 8px 12px 8px 10px; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(20, 16, 10, 0.22); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 0.75px rgba(244, 244, 242, 0.2);
+  transition: color 0.2s, background 0.2s, box-shadow 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
 }
-.lockpill svg { flex: none; margin-top: -1px; }
+.lockpill:hover {
+  color: rgba(244, 244, 242, 0.95);
+  background: rgba(20, 16, 10, 0.38);
+  box-shadow: inset 0 0 0 0.75px rgba(244, 244, 242, 0.42);
+}
+.lockpill svg { width: 12px; height: 12px; flex: none; margin-top: -1px; opacity: 0.85; }
 .lockpill:active { transform: scale(0.96); }
-.unlock { display: none; opacity: 0.8; pointer-events: none; }
+.unlock { display: none; bottom: max(22px, env(safe-area-inset-bottom)); min-height: 15px; opacity: 0.68; pointer-events: none; }
 .unlock kbd {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 7px; box-sizing: border-box;
-  border: 1.2px solid currentColor; border-radius: 5px; font: inherit; font-size: 9px; letter-spacing: 0.06em;
+  display: inline-flex; align-items: center; height: 15px; padding: 0 6px; box-sizing: border-box;
+  border: 0.75px solid currentColor; border-radius: 4px; font: inherit; font-size: 8px; letter-spacing: 0.04em;
 }
 body.locked .lockpill { display: none; }
 body.locked .unlock { display: inline-flex; }
 body.locked canvas, body.locked canvas:active { cursor: none; }
 body.touch .lockpill, body.touch .unlock, .clean .lockpill, .clean .unlock { display: none; }
 
-/* desktop: the keys, bottom left; thin outlined caps, small and dim until hovered. None on a phone */
+/* desktop: the keys, bottom left; packed vertically along the left edge, thin outlined caps, dim until hovered. None on a phone */
 .keymap {
   position: fixed; z-index: 2; left: max(24px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom));
-  display: flex; flex-wrap: wrap; gap: 6px 14px; max-width: calc(50% - 140px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   color: #f4f4f2; opacity: 0.55; transition: opacity 0.25s; user-select: none; -webkit-user-select: none;
   font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
 }
 .keymap:hover { opacity: 0.95; }
-.keymap span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.keymap span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .keymap kbd {
   display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
   border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(20, 16, 10, 0.18);
   font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em;
 }
-.keymap kbd:last-of-type { margin-right: 4px; }
+.keymap kbd:last-of-type { margin-right: 3px; }
 .keymap kbd.wide { padding: 0 6px; }
+.keymap kbd.full { width: 49px; padding: 0; } /* matches 3×15px + 2×2px of A S D so labels align */
 /* W over S, A S D in a row, as on the keyboard */
-.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; margin-right: 4px; font-style: normal; }
+.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; margin-right: 3px; font-style: normal; }
 .keymap .wasd kbd { margin: 0; }
 .keymap .wasd kbd:nth-child(1) { grid-area: w; }
 .keymap .wasd kbd:nth-child(2) { grid-area: a; }
 .keymap .wasd kbd:nth-child(3) { grid-area: s; }
 .keymap .wasd kbd:nth-child(4) { grid-area: d; }
-.keymap { align-items: flex-end; }
-.keymap span:has(.wasd) { align-items: flex-end; }
+.keymap span:has(.wasd) { align-items: flex-end; margin-bottom: 2px; }
 .keymap em { font-style: normal; line-height: 15px; } /* on the A S D row */
 body.touch .keymap, .clean .keymap { display: none; }
 @media (max-width: 899px) { .keymap { display: none; } }
@@ -258,15 +627,32 @@ body.touch .fungarium header .keys { display: none; }
 /* loading (as day 12): the splash, a card in the middle, over the forest drawn as a golden wire mesh; once the
    models are in and the shaders compiled, the card goes and the picture fades in over the mesh */
 .splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; pointer-events: none; transition: opacity 0.9s ease; }
-.splash img { width: min(60vw, 100vh, 860px); height: auto; aspect-ratio: 1080 / 607; display: block; border-radius: 3px;
+.splash img { width: min(60vw, 100vh, 860px); height: auto; aspect-ratio: 16 / 9; display: block; border-radius: 3px;
   box-shadow: 0 0 0 1px rgba(232, 200, 140, 0.25), 0 24px 70px rgba(0, 0, 0, 0.6); pointer-events: auto; cursor: pointer; }
 @media (orientation: portrait) { .splash img { width: 88vw; } }
 .splash.gone { opacity: 0; }
 .splash.gone img { pointer-events: none; }
 .clean .splash { display: none; }
+.spot-toast {
+  position: fixed; z-index: 8; top: max(24px, env(safe-area-inset-top)); left: 50%;
+  transform: translate(-50%, -6px); pointer-events: none;
+  padding: 7px 13px; border-radius: 999px;
+  background: rgba(20, 16, 10, 0.72); color: rgba(244, 244, 242, 0.94);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: inset 0 0 0 0.75px rgba(244, 244, 242, 0.22);
+  font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.spot-toast.show { opacity: 1; transform: translate(-50%, 0); }
 /* the mesh's last frame, kept over the picture and faded out */
 .wiresnap { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 1.6s ease; }
 .wiresnap.gone { opacity: 0; }
+/* phones: skip live backdrop-filter blur on always-on HUD chrome over WebGL to avoid full-screen compositor readbacks every frame */
+body.touch :is(.viewbtn, .help, .mute) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background: rgba(16, 13, 8, 0.74);
+}
+body.touch .help.on, body.touch .viewbtn.on { background: #f4f4f2; color: #14100a; }
 /* the controls wait for the picture */
-.target, .keymap, .pouch, .mute, .gyro, .lockpill { transition: opacity 0.8s ease; }
-body.loading :is(.target, .keymap, .pouch, .mute, .gyro, .lockpill) { opacity: 0; pointer-events: none; }
+.target, .keymap, .pouch, .viewbtn, .viewmenu, .mute, .help, .scan, .minimap, .lockpill { transition: opacity 0.8s ease; }
+body.loading :is(.target, .keymap, .pouch, .viewbtn, .viewmenu, .mute, .help, .scan, .minimap, .lockpill) { opacity: 0; pointer-events: none; }

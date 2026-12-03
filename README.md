@@ -11,7 +11,7 @@ Live: https://ttillberg.github.io/codevember-2026/
 | --- | --- | --- | --- |
 | 01 | Fold | [View](https://ttillberg.github.io/codevember-2026/01/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/01) |
 | 02 | Shatter | [View](https://ttillberg.github.io/codevember-2026/02/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/02) |
-| 03 | Melt | — | — |
+| 03 | Melt | [View](https://ttillberg.github.io/codevember-2026/03/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/03) |
 | 04 | Tangle | [View](https://ttillberg.github.io/codevember-2026/04/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/04) |
 | 05 | Moss | [View](https://ttillberg.github.io/codevember-2026/05/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/05) |
 | 06 | Orrery | [View](https://ttillberg.github.io/codevember-2026/06/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/06) |
@@ -21,7 +21,7 @@ Live: https://ttillberg.github.io/codevember-2026/
 | 10 | Caustic | — | — |
 | 11 | Rust | — | — |
 | 12 | Feather | [View](https://ttillberg.github.io/codevember-2026/12/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/12) |
-| 13 | Labyrinth | — | — |
+| 13 | Labyrinth | [View](https://ttillberg.github.io/codevember-2026/13/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/13) |
 | 14 | Tension | [View](https://ttillberg.github.io/codevember-2026/14/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/14) |
 | 15 | Mirage | — | — |
 | 16 | Spore | [View](https://ttillberg.github.io/codevember-2026/16/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/16) |
@@ -33,11 +33,11 @@ Live: https://ttillberg.github.io/codevember-2026/
 | 22 | Echo | [View](https://ttillberg.github.io/codevember-2026/22/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/22) |
 | 23 | Magma | — | — |
 | 24 | Nest | [View](https://ttillberg.github.io/codevember-2026/24/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/24) |
-| 25 | Veil | — | — |
-| 26 | Anamorph | — | — |
-| 27 | Burrow | — | — |
-| 28 | Hive | — | — |
-| 29 | Portal | — | — |
+| 25 | Veil | [View](https://ttillberg.github.io/codevember-2026/25/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/25) |
+| 26 | Anamorph | [View](https://ttillberg.github.io/codevember-2026/26/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/26) |
+| 27 | Burrow | [View](https://ttillberg.github.io/codevember-2026/27/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/27) |
+| 28 | Hive | [View](https://ttillberg.github.io/codevember-2026/28/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/28) |
+| 29 | Portal | [View](https://ttillberg.github.io/codevember-2026/29/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/29) |
 | 30 | Dissolve | [View](https://ttillberg.github.io/codevember-2026/30/) | [Code](https://github.com/ttillberg/codevember-2026/tree/main/30) |
 <!-- days:end -->
 

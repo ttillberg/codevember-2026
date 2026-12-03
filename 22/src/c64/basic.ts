@@ -56,6 +56,20 @@ interface ArrayEntry {
   data: BasicValue[];
 }
 
+interface OpenFileChannel {
+  lfn: number;
+  device: number;
+  secondary: number;
+  mode: 'r' | 'w' | 'a' | 'cmd';
+  filename: string;
+  overwrite: boolean;
+  buffer: string;
+  pos: number;
+  col: number;
+  notFound?: boolean;
+  writeBlocked?: boolean;
+}
+
 const KEYWORDS = [
   'PRINT', 'INPUT', 'GOTO', 'GOSUB', 'RETURN', 'IF', 'THEN', 'FOR', 'TO', 'STEP', 'NEXT',
   'LET', 'DIM', 'REM', 'END', 'STOP', 'CONT', 'LIST', 'RUN', 'NEW', 'CLR', 'DATA', 'READ',
@@ -116,6 +130,10 @@ export class C64Basic {
   private gosubStack: GosubFrame[] = [];
   private dataItems: string[] = [];
   private dataPointer = 0;
+
+  // Logical file channels (OPEN / CLOSE / PRINT# / GET# / INPUT#) & ST status ($90)
+  private openFiles = new Map<number, OpenFileChannel>();
+  private ioStatus = 0;
 
   // Execution cursor
   running = false;
@@ -349,6 +367,11 @@ export class C64Basic {
     this.screen.resetBlink();
   }
 
+  private setIoStatus(val: number) {
+    this.ioStatus = val & 0xff;
+    this.ram[0x0090] = this.ioStatus;
+  }
+
   private clearRuntime() {
     this.vars.clear();
     this.arrays.clear();
@@ -356,6 +379,8 @@ export class C64Basic {
     this.gosubStack = [];
     this.dataItems = [];
     this.dataPointer = 0;
+    this.openFiles.clear();
+    this.setIoStatus(0);
     this.running = false;
     this.inputState = null;
     this.currentLineNum = null;
@@ -1067,7 +1092,12 @@ export class C64Basic {
 
     if (kw === 'PRINT') {
       const end = findStatementEnd(src, pos + 5);
-      this.execPrint(src.slice(pos + 5, end));
+      const rest = src.slice(pos + 5, end);
+      if (rest.trimStart().startsWith('#')) {
+        this.execPrintFile(rest.trimStart().slice(1));
+      } else {
+        this.execPrint(rest);
+      }
       return { action: 'continue', nextOffset: end < src.length ? end + 1 : src.length };
     }
 
@@ -1093,6 +1123,8 @@ export class C64Basic {
       this.forStack = [];
       this.gosubStack = [];
       this.dataPointer = 0;
+      this.openFiles.clear();
+      this.setIoStatus(0);
       const end = findStatementEnd(src, pos + 3);
       return { action: 'continue', nextOffset: end < src.length ? end + 1 : src.length };
     }
@@ -1104,6 +1136,8 @@ export class C64Basic {
       this.arrays.clear();
       this.forStack = [];
       this.gosubStack = [];
+      this.openFiles.clear();
+      this.setIoStatus(0);
       this.stoppedState = null;
       this.pendingEchoInput = null;
       this.keyBuffer = [];
@@ -1221,6 +1255,10 @@ export class C64Basic {
       const end = findStatementEnd(src, pos + 5);
       const body = src.slice(pos + 5, end).trim();
       const nextOffset = end < src.length ? end + 1 : src.length;
+      if (body.startsWith('#')) {
+        this.execInputFile(body.slice(1));
+        return { action: 'continue', nextOffset };
+      }
       this.execInput(body, nextOffset, isDirect, src);
       return { action: 'input' };
     }
@@ -1228,6 +1266,11 @@ export class C64Basic {
     if (kw === 'GET') {
       const end = findStatementEnd(src, pos + 3);
       const targetStr = src.slice(pos + 3, end).trim();
+      const nextOffset = end < src.length ? end + 1 : src.length;
+      if (targetStr.startsWith('#')) {
+        this.execGetFile(targetStr.slice(1));
+        return { action: 'continue', nextOffset };
+      }
       const target = this.parseTarget(targetStr);
       const ch = this.keyBuffer.shift() ?? '';
       if (target.isString) {
@@ -1237,6 +1280,18 @@ export class C64Basic {
         if (Number.isNaN(n)) throw new BasicError('SYNTAX');
         this.assignTarget(target, n);
       }
+      return { action: 'continue', nextOffset };
+    }
+
+    if (kw === 'OPEN') {
+      const end = findStatementEnd(src, pos + 4);
+      this.execOpen(src.slice(pos + 4, end).trim());
+      return { action: 'continue', nextOffset: end < src.length ? end + 1 : src.length };
+    }
+
+    if (kw === 'CLOSE') {
+      const end = findStatementEnd(src, pos + 5);
+      this.execClose(src.slice(pos + 5, end).trim());
       return { action: 'continue', nextOffset: end < src.length ? end + 1 : src.length };
     }
 
@@ -1441,6 +1496,389 @@ export class C64Basic {
         this.screen.resetBlink();
       },
     };
+  }
+
+  private execOpen(rawArgs: string) {
+    if (!rawArgs) throw new BasicError('SYNTAX');
+    const parts = splitTopLevelCommas(rawArgs);
+    if (parts.length < 1 || parts.length > 4) throw new BasicError('SYNTAX');
+
+    const lfn = Math.trunc(this.evalNum(parts[0].trim()));
+    if (lfn < 1 || lfn > 255) throw new BasicError('ILLEGAL QUANTITY');
+    if (this.openFiles.has(lfn)) throw new BasicError('FILE OPEN');
+
+    const device = parts[1]?.trim() ? Math.trunc(this.evalNum(parts[1].trim())) : 1;
+    const secondary = parts[2]?.trim() ? Math.trunc(this.evalNum(parts[2].trim())) : 0;
+    const rawSpec = parts[3]?.trim() ? this.asStr(this.evalExpr(parts[3].trim())) : '';
+
+    if (device < 0 || device > 255 || secondary < 0 || secondary > 255) {
+      throw new BasicError('ILLEGAL QUANTITY');
+    }
+
+    this.setIoStatus(0);
+
+    // Device 3: C64 screen output
+    if (device === 3) {
+      this.openFiles.set(lfn, {
+        lfn,
+        device,
+        secondary,
+        mode: 'w',
+        filename: '',
+        overwrite: true,
+        buffer: '',
+        pos: 0,
+        col: 0,
+      });
+      return;
+    }
+
+    // Device 8: Commodore 1541 floppy drive
+    if (device !== 8) {
+      throw new BasicError('DEVICE NOT PRESENT');
+    }
+
+    // Secondary address 15: 1541 DOS command / error status channel
+    if (secondary === 15) {
+      if (!this.disk.inserted) {
+        this.disk.setStatus('74, DRIVE NOT READY,00,00');
+        this.options.onDiskActivity?.('error');
+      } else if (rawSpec.trim()) {
+        this.disk.execCommand(rawSpec);
+        this.options.onDiskActivity?.('idle');
+      }
+      this.openFiles.set(lfn, {
+        lfn,
+        device: 8,
+        secondary: 15,
+        mode: 'cmd',
+        filename: '',
+        overwrite: true,
+        buffer: `${this.disk.getStatus()}\r`,
+        pos: 0,
+        col: 0,
+      });
+      return;
+    }
+
+    // Data channel (secondary 0..14): parse "name[,type[,mode]]"
+    const specParts = rawSpec.split(',').map((s) => s.trim());
+    const namePart = specParts[0] ?? '';
+    const overwrite = namePart.startsWith('@');
+    const cleanName = namePart.replace(/^@/, '').replace(/^0:/, '').trim();
+
+    const flags = specParts.slice(1).map((s) => s.toUpperCase());
+    let mode: 'r' | 'w' | 'a' = secondary === 1 ? 'w' : 'r';
+    for (const f of flags) {
+      if (f === 'W' || f === 'WRITE') mode = 'w';
+      else if (f === 'A' || f === 'APPEND') mode = 'a';
+      else if (f === 'R' || f === 'READ') mode = 'r';
+    }
+
+    if (!this.disk.inserted) {
+      this.disk.setStatus('74, DRIVE NOT READY,00,00');
+      this.options.onDiskActivity?.('error');
+      this.openFiles.set(lfn, {
+        lfn,
+        device: 8,
+        secondary,
+        mode,
+        filename: cleanName,
+        overwrite,
+        buffer: '',
+        pos: 0,
+        col: 0,
+        notFound: true,
+        writeBlocked: true,
+      });
+      return;
+    }
+
+    if (mode === 'r') {
+      const content = this.disk.readSeq(cleanName);
+      if (content === null) {
+        this.options.onDiskActivity?.('error');
+        this.openFiles.set(lfn, {
+          lfn,
+          device: 8,
+          secondary,
+          mode: 'r',
+          filename: cleanName,
+          overwrite,
+          buffer: '',
+          pos: 0,
+          col: 0,
+          notFound: true,
+        });
+        return;
+      }
+      this.options.onDiskActivity?.('idle');
+      this.openFiles.set(lfn, {
+        lfn,
+        device: 8,
+        secondary,
+        mode: 'r',
+        filename: cleanName,
+        overwrite,
+        buffer: content,
+        pos: 0,
+        col: 0,
+      });
+      return;
+    }
+
+    if (mode === 'w') {
+      const exists = this.disk.hasSeq(cleanName);
+      if (exists && !overwrite) {
+        this.disk.setStatus('63, FILE EXISTS,00,00');
+        this.options.onDiskActivity?.('error');
+        this.openFiles.set(lfn, {
+          lfn,
+          device: 8,
+          secondary,
+          mode: 'w',
+          filename: cleanName,
+          overwrite: false,
+          buffer: '',
+          pos: 0,
+          col: 0,
+          writeBlocked: true,
+        });
+        return;
+      }
+      this.disk.setStatus('00, OK,00,00');
+      this.openFiles.set(lfn, {
+        lfn,
+        device: 8,
+        secondary,
+        mode: 'w',
+        filename: cleanName,
+        overwrite: true,
+        buffer: '',
+        pos: 0,
+        col: 0,
+      });
+      return;
+    }
+
+    // Append mode ('a')
+    const existing = this.disk.readSeq(cleanName) ?? '';
+    this.disk.setStatus('00, OK,00,00');
+    this.openFiles.set(lfn, {
+      lfn,
+      device: 8,
+      secondary,
+      mode: 'a',
+      filename: cleanName,
+      overwrite: true,
+      buffer: existing,
+      pos: 0,
+      col: 0,
+    });
+  }
+
+  private execClose(rawArg: string) {
+    if (!rawArg) throw new BasicError('SYNTAX');
+    const lfn = Math.trunc(this.evalNum(rawArg));
+    if (lfn < 1 || lfn > 255) throw new BasicError('ILLEGAL QUANTITY');
+
+    const ch = this.openFiles.get(lfn);
+    if (!ch) return; // Authentic C64 BASIC V2 ignores CLOSE on an unopened LFN
+
+    if (ch.device === 8 && (ch.mode === 'w' || ch.mode === 'a') && !ch.writeBlocked) {
+      this.disk.writeSeq(ch.filename, ch.buffer, true);
+      this.options.onDiskActivity?.('idle');
+    }
+    this.openFiles.delete(lfn);
+    this.setIoStatus(0);
+  }
+
+  private execPrintFile(rawAfterHash: string) {
+    const sepIdx = findPrintExprEnd(rawAfterHash, 0);
+    const lfnExpr = rawAfterHash.slice(0, sepIdx).trim();
+    if (!lfnExpr) throw new BasicError('SYNTAX');
+    const lfn = Math.trunc(this.evalNum(lfnExpr));
+    const ch = this.openFiles.get(lfn);
+    if (!ch) throw new BasicError('FILE NOT OPEN');
+    if (ch.mode === 'r') throw new BasicError('NOT OUTPUT FILE');
+
+    const rest = sepIdx < rawAfterHash.length ? rawAfterHash.slice(sepIdx + 1) : '';
+    let out = '';
+    let trailingSep = false;
+
+    if (rest.trim().length > 0) {
+      let pos = 0;
+      while (pos < rest.length) {
+        pos = skipSpaces(rest, pos);
+        if (pos >= rest.length) break;
+
+        const c = rest[pos];
+        if (c === ';') {
+          trailingSep = true;
+          pos++;
+          continue;
+        }
+        if (c === ',') {
+          trailingSep = true;
+          const nextTab = (Math.floor(ch.col / 10) + 1) * 10;
+          const pad = Math.max(1, nextTab - ch.col);
+          out += ' '.repeat(pad);
+          ch.col += pad;
+          pos++;
+          continue;
+        }
+
+        trailingSep = false;
+
+        if (matchKeywordAt(rest, pos, 'TAB(') || matchKeywordAt(rest, pos, 'SPC(')) {
+          const isTab = rest[pos].toUpperCase() === 'T';
+          const close = findMatchingParen(rest, pos + 3);
+          if (close < 0) throw new BasicError('SYNTAX');
+          const n = Math.trunc(this.evalNum(rest.slice(pos + 4, close)));
+          if (n < 0 || n > 255) throw new BasicError('ILLEGAL QUANTITY');
+          const spaces = isTab ? Math.max(0, n - ch.col) : n;
+          out += ' '.repeat(spaces);
+          ch.col += spaces;
+          pos = close + 1;
+          trailingSep = true;
+          continue;
+        }
+
+        const exprEnd = findPrintExprEnd(rest, pos);
+        const exprStr = rest.slice(pos, exprEnd).trim();
+        if (exprStr) {
+          const val = this.evalExpr(exprStr);
+          const s = typeof val === 'string' ? val : formatBasicNumber(val);
+          out += s;
+          const lastCr = Math.max(s.lastIndexOf('\r'), s.lastIndexOf('\n'));
+          ch.col = lastCr >= 0 ? s.length - lastCr - 1 : ch.col + s.length;
+        }
+        pos = exprEnd;
+      }
+    }
+
+    if (!trailingSep) {
+      out += '\r';
+      ch.col = 0;
+    }
+
+    if (ch.device === 3) {
+      for (let i = 0; i < out.length; i++) {
+        if (out[i] === '\r') this.screen.newLine();
+        else this.screen.print(out[i]);
+      }
+      this.setIoStatus(0);
+      return;
+    }
+
+    if (ch.mode === 'cmd') {
+      const cmdText = out.replace(/\r+$/, '');
+      if (cmdText.trim()) {
+        this.disk.execCommand(cmdText);
+        ch.buffer = `${this.disk.getStatus()}\r`;
+        ch.pos = 0;
+      }
+      this.setIoStatus(0);
+      return;
+    }
+
+    if (!ch.writeBlocked) {
+      ch.buffer += out;
+    }
+    this.setIoStatus(0);
+  }
+
+  private execGetFile(rawAfterHash: string) {
+    const comma = findTopLevelChar(rawAfterHash, ',');
+    if (comma < 0) throw new BasicError('SYNTAX');
+    const lfnExpr = rawAfterHash.slice(0, comma).trim();
+    const varsStr = rawAfterHash.slice(comma + 1).trim();
+    if (!lfnExpr || !varsStr) throw new BasicError('SYNTAX');
+
+    const lfn = Math.trunc(this.evalNum(lfnExpr));
+    const ch = this.openFiles.get(lfn);
+    if (!ch) throw new BasicError('FILE NOT OPEN');
+    if (ch.mode !== 'r' && ch.mode !== 'cmd') throw new BasicError('NOT INPUT FILE');
+
+    const targets = splitTopLevelCommas(varsStr).map((s) => this.parseTarget(s.trim()));
+    for (const target of targets) {
+      if (ch.notFound || ch.pos >= ch.buffer.length) {
+        this.setIoStatus(64);
+        this.assignTarget(target, target.isString ? '' : 0);
+        continue;
+      }
+      const byte = ch.buffer[ch.pos++];
+      // Authentic 1541 EOI: ST=64 is signaled on the final byte of the sequential file
+      this.setIoStatus(ch.pos >= ch.buffer.length ? 64 : 0);
+      if (target.isString) {
+        this.assignTarget(target, byte === '\0' ? '' : byte);
+      } else {
+        const cleaned = byte.trim();
+        const n = cleaned === '' ? 0 : Number(cleaned);
+        if (Number.isNaN(n)) throw new BasicError('SYNTAX');
+        this.assignTarget(target, n);
+      }
+    }
+  }
+
+  private execInputFile(rawAfterHash: string) {
+    const comma = findTopLevelChar(rawAfterHash, ',');
+    if (comma < 0) throw new BasicError('SYNTAX');
+    const lfnExpr = rawAfterHash.slice(0, comma).trim();
+    const varsStr = rawAfterHash.slice(comma + 1).trim();
+    if (!lfnExpr || !varsStr) throw new BasicError('SYNTAX');
+
+    const lfn = Math.trunc(this.evalNum(lfnExpr));
+    const ch = this.openFiles.get(lfn);
+    if (!ch) throw new BasicError('FILE NOT OPEN');
+    if (ch.mode !== 'r' && ch.mode !== 'cmd') throw new BasicError('NOT INPUT FILE');
+
+    const targets = splitTopLevelCommas(varsStr).map((s) => this.parseTarget(s.trim()));
+    for (const target of targets) {
+      if (ch.notFound || ch.pos >= ch.buffer.length) {
+        this.setIoStatus(64);
+        this.assignTarget(target, target.isString ? '' : 0);
+        continue;
+      }
+
+      // Skip leading spaces/newlines before field
+      while (ch.pos < ch.buffer.length && (ch.buffer[ch.pos] === ' ' || ch.buffer[ch.pos] === '\n')) {
+        ch.pos++;
+      }
+
+      let field = '';
+      if (ch.pos < ch.buffer.length && ch.buffer[ch.pos] === '"') {
+        ch.pos++;
+        while (ch.pos < ch.buffer.length && ch.buffer[ch.pos] !== '"' && ch.buffer[ch.pos] !== '\r') {
+          field += ch.buffer[ch.pos++];
+        }
+        if (ch.pos < ch.buffer.length && ch.buffer[ch.pos] === '"') ch.pos++;
+        while (ch.pos < ch.buffer.length && ch.buffer[ch.pos] !== ',' && ch.buffer[ch.pos] !== '\r') {
+          ch.pos++;
+        }
+      } else {
+        while (ch.pos < ch.buffer.length && ch.buffer[ch.pos] !== ',' && ch.buffer[ch.pos] !== '\r' && ch.buffer[ch.pos] !== '\n') {
+          field += ch.buffer[ch.pos++];
+        }
+      }
+
+      // Consume field delimiter (comma or CR/LF)
+      if (ch.pos < ch.buffer.length) {
+        const delim = ch.buffer[ch.pos];
+        if (delim === ',' || delim === '\r' || delim === '\n') ch.pos++;
+      }
+
+      this.setIoStatus(ch.pos >= ch.buffer.length ? 64 : 0);
+
+      if (target.isString) {
+        this.assignTarget(target, field);
+      } else {
+        const cleaned = field.trim();
+        const n = cleaned === '' ? 0 : Number(cleaned);
+        if (Number.isNaN(n)) throw new BasicError('SYNTAX');
+        this.assignTarget(target, n);
+      }
+    }
   }
 
   private execList(arg: string) {
@@ -1706,6 +2144,9 @@ export class C64Basic {
     const rhs = stmt.slice(eq + 1).trim();
     if (!lhs || !rhs) throw new BasicError('SYNTAX');
     const target = this.parseTarget(lhs);
+    if (!target.indices && (target.name === 'ST' || target.name === 'TI')) {
+      throw new BasicError('SYNTAX');
+    }
     const val = this.evalExpr(rhs);
     if (target.isString && typeof val !== 'string') throw new BasicError('TYPE MISMATCH');
     if (!target.isString && typeof val !== 'number') throw new BasicError('TYPE MISMATCH');
@@ -2573,7 +3014,10 @@ export class C64Basic {
       return entry.data[flat];
     }
 
-    // Special system variables TI and TI$
+    // Special system variables ST, TI and TI$
+    if (name === 'ST') {
+      return this.ioStatus;
+    }
     if (name === 'TI') {
       return Math.floor(((performance.now() - this.bootTime) * 60) / 1000) % 5184000;
     }

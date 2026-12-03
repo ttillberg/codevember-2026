@@ -4,8 +4,9 @@
 import * as THREE from 'three';
 import { mossLighting } from './shaders';
 import { PUDDLE_CELL, puddleInCell, type Puddle } from './world';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
+const coarse = COARSE;
 const RANGE = coarse ? 9 : 16;
 const MAX = coarse ? 16 : 32;
 const RIPPLES = 4;

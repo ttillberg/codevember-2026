@@ -117,9 +117,13 @@ float canopyAt(vec3 wp) {
   vec3 b = cross(L, a);
   vec2 q = vec2(dot(wp, a), dot(wp, b));
   vec2 sway = vec2(sin(uTime * 0.35), cos(uTime * 0.27)) * 0.04;
-  // big pools of light, broken up by leaves into smaller spots
+  // big pools of light, broken up by leaves into smaller spots (2 octaves on phones, variance-matched to desktop's 3-octave blend)
   float big = cNoise(q * 0.9 + 3.0);
+  #ifdef MOBILE_FAST
+  float n = mix(0.5, cNoise(q * 3.4 + sway) * 0.62 + cNoise(q * 9.5 - sway * 1.5 + 9.0) * 0.38, 0.85);
+  #else
   float n = cNoise(q * 3.2 + sway) * 0.5 + cNoise(q * 7.5 - sway * 1.7 + 9.0) * 0.32 + cNoise(q * 19.0 + sway * 3.0 + 4.0) * 0.18;
+  #endif
   // the crowns' own shade, where they are: under a spruce dark, under a pine's clumps patchy, in the open lit
   // (the noise alone put shade and sun anywhere, not under the trees)
   // (the map is drawn for the floor, its heights squeezed as foliage.ts does: a point up in the air the same)
@@ -162,6 +166,15 @@ float shadowAt(vec3 worldPos, vec3 n) {
   vec4 sc = uShadowMatrix * vec4(worldPos + n * 0.03, 1.0);
   vec3 p = sc.xyz / sc.w * 0.5 + 0.5;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return mix(uShadowFloor, 1.0, canopy);
+  #ifdef MOBILE_FAST
+  // 3 taps on a 1024 shadow map: canopy noise on top already softens the edges (~2.6x fewer shadow fetches per pixel)
+  float texel = 3.5 / 1024.0;
+  float lit = 0.0;
+  lit += smoothstep(-0.005, 0.005, texture2D(uShadowMap, p.xy + vec2(-0.85, 0.35) * texel).r - (p.z - 0.0025));
+  lit += smoothstep(-0.005, 0.005, texture2D(uShadowMap, p.xy + vec2(0.85, -0.25) * texel).r - (p.z - 0.0025));
+  lit += smoothstep(-0.005, 0.005, texture2D(uShadowMap, p.xy + vec2(-0.05, -0.85) * texel).r - (p.z - 0.0025));
+  return mix(uShadowFloor, 1.0, (lit / 3.0) * canopy);
+  #else
   // wide, soft penumbra: taps spread over ~5 texels of the 2048 map
   float texel = 5.0 / 2048.0;
   vec2 taps[16];
@@ -177,6 +190,7 @@ float shadowAt(vec3 worldPos, vec3 n) {
     lit += smoothstep(-0.004, 0.004, d - (p.z - 0.002));
   }
   return mix(uShadowFloor, 1.0, lit / 8.0 * canopy);
+  #endif
 }
 
 // coloured ambient: where the key light does not reach, the moss takes a cool sky fill from above and a
@@ -336,6 +350,10 @@ void main() {
     // lean the sample point as we go up so strands curve instead of standing in straight columns,
     // which at grazing angles would show the shell layers as streaks
     vec3 q = vLocal + vLean * uu * uu * 0.006;
+    #ifdef MOBILE_FAST
+    // Phones: 1 smooth 3D noise + 1 cheap 2D noise (zero blocky floor() squares, ~45% less shell ALU)
+    float dens = noise3(q * 165.0 / uScale) * 0.72 + cNoise(q.xz * 260.0 / uScale + q.y * 40.0) * 0.28 + 0.04;
+    #else
     // cushion moss: more fine grain than the others, so it reads as dense short strands
     float fineW = mix(0.2, 0.45, w.w);
     float midW = mix(0.3, 0.4, w.w);
@@ -348,6 +366,7 @@ void main() {
     vec3 qm = mix(q, rot2 * q + 3.0, w.w);
     vec3 qc = mix(q, rot * rot2 * q + 11.0, w.w);
     float dens = noise3(qc * 140.0 / uScale) * (1.0 - fineW - midW) + noise3(qm * 380.0 / uScale) * midW + grain * fineW;
+    #endif
     // thin out more at grazing angles: the silhouette stays fuzzy but layers cannot line up
     float graze = 1.0 - ndv;
     if (dens < (dot(w, kDensity) + w5 * kDensity5) + 0.6 * uu + 0.35 * uu * graze) discard;
@@ -367,7 +386,11 @@ void main() {
   lime = mix(young, lime, smoothstep(0.2, 0.9, age));
   vec3 deadCol = blend5(vec3(0.50, 0.38, 0.11), vec3(0.40, 0.30, 0.09), vec3(0.30, 0.24, 0.14), vec3(0.50, 0.38, 0.11), vec3(0.30, 0.26, 0.12), w, w5);
   // yellow only as a per-strand sprinkle; the area field makes patches of darker, deeper moss instead
+  #ifdef MOBILE_FAST
+  float deadMix = smoothstep(0.74, 0.88, cNoise(vLocal.xz * 48.0 / uScale + 3.0)) * 0.65 * (1.0 - w.w) * (1.0 - 0.6 * w.y);
+  #else
   float deadMix = step(0.92, hash31(floor(vLocal * 260.0 / uScale) + 3.0)) * 0.8 * (1.0 - w.w) * (1.0 - 0.6 * w.y); // cushion even, star mostly even
+  #endif
   deep = mix(deep, vec3(0.12, 0.08, 0.02), deadMix);
   lime = mix(lime, deadCol, deadMix);
   // bright green towards the top and on upward faces, darker down the sides; the dark patch field only bites low down
@@ -388,6 +411,21 @@ void main() {
     vec3 sN = normalize(vWorldNormal);
     float diff = max(dot(sN, L), 0.0) * shadow;
     vec3 bare;
+    #ifdef MOBILE_FAST
+    // Phones: 2 3D noise taps instead of 8-12 per ground/bark/granite pixel (~4x cheaper base pass)
+    float mN1 = noise3(vLocal * 18.0), mN2 = noise3(vLocal * 90.0 / uScale);
+    if (vSurf.x < 0.5) {
+      bare = mix(vec3(0.014, 0.010, 0.006), vec3(0.055, 0.036, 0.02), mN1 * 0.6 + mN2 * 0.4);
+      bare = mix(bare, vec3(0.11, 0.068, 0.032), smoothstep(0.62, 0.74, mN1 * 0.7 + mN2 * 0.3));
+    } else if (vSurf.x < 1.5) {
+      float crack = smoothstep(0.06, 0.22, abs(mN1 - 0.5));
+      bare = mix(vec3(0.014, 0.010, 0.008), vec3(0.075, 0.058, 0.042), crack) * (0.75 + 0.5 * mN2);
+      bare = mix(bare, vec3(0.03, 0.05, 0.015), smoothstep(0.45, 0.75, mN1) * 0.55);
+    } else {
+      bare = mix(vec3(0.07, 0.072, 0.065), vec3(0.19, 0.19, 0.17), mN1 * 0.6 + mN2 * 0.4);
+      bare = mix(bare, vec3(0.20, 0.21, 0.17), smoothstep(0.62, 0.72, mN1 * 0.65 + mN2 * 0.35) * 0.65);
+    }
+    #else
     if (vSurf.x < 0.5) {
       // soil: dark humus, broken leaf litter and needles on top
       float n1 = noise3(vLocal * 14.0), n2 = noise3(vLocal * 55.0), n3 = noise3(vLocal * 160.0);
@@ -427,22 +465,32 @@ void main() {
       bare = mix(bare, lcol, lich * 0.75);
       bare += vec3(0.025, 0.026, 0.02) * lrim;
     }
+    #endif
     vec3 rock = bare * (0.6 * skyTint(sN, 1.0) * (0.35 + 0.25 * sN.y) * mix(1.0, 0.6, vCavity) + 2.4 * diff);
     rock = tonemap(grade(rock));
     rock *= mix(0.6, 1.0, smoothstep(0.0, 0.15, 1.0 - age)); // contact shadow right under the moss
 
     // the ground takes the moss colour early, so neither white rock nor the mound's slope shows through the fuzz
+    #ifdef MOBILE_FAST
+    float edgeNoise = mN2 * 0.15;
+    float bump = mN2;
+    #else
     float edgeNoise = noise3(vLocal * 90.0) * 0.15;
+    float bump = noise3(vLocal * 70.0 / uScale) * 0.6 + noise3(vLocal * 180.0 / uScale) * 0.4; // micro height, ground only
+    #endif
     float mature = smoothstep(0.08 + edgeNoise, 0.6, age);
     float humus = mature;
-    float bump = noise3(vLocal * 70.0 / uScale) * 0.6 + noise3(vLocal * 180.0 / uScale) * 0.4; // micro height, ground only
     vec3 velvet = mix(deep, lime, (0.1 + 0.75 * bump) * wrap) + lime * sheen;
     velvet *= mix(mix(0.85, 0.96, w.w), 1.0, pillow);
     velvet *= mix(1.0, mix(0.65, 1.0, vDome), w.w); // dark crevice between cushion clumps  // valleys a touch darker, the mounds carry the shape not the colour
     velvet *= skyTint(N, 1.0 - 0.6 * wrap);
     velvet += rimLight(N, V) * lime * 2.2 * rimShade(shadow);
-    // the velvet seen with the sun at your back: the same gold catch as the strands over it
-    velvet += SUN_GLOW * 0.6 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
+    // the velvet seen with the sun at your back: warm gold-green catch pigmented by the moss so sunlit patches stay lush instead of bleaching pale
+    #ifdef MOBILE_FAST
+    velvet += (lime * 0.9 + SUN_GLOW * lime * 0.85) * 0.38 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
+    #else
+    velvet += (lime * 0.9 + SUN_GLOW * lime * 0.85) * 0.5 * withSun(V, L) * sunCatch(vWorldPos, shadow) * (0.3 + 0.7 * bump);
+    #endif
     vec3 ground = mix(vec3(0.03, 0.025, 0.012), velvet, (dot(w, kBase) + w5 * kBase5));
     vec3 lit = mix(rock, tonemap(grade(ground)), max(humus * 0.92, mature * (dot(w, kBase) + w5 * kBase5)));
     lit *= mix(1.0, 0.45, vCavity * mature * uCavityAO); // moss in a hollow sits in the dark
@@ -455,8 +503,8 @@ void main() {
   vec3 col = mix(deep, lime, pow(uu, 1.2) * (0.12 + 0.88 * wrap)) + lime * sheen * uu;
   // the strands stand up, so a low sun lights their sides, not the carpet's top: where it gets through (the
   // canopy's pools, out of the shadows) the tips light up gold-green, most with the sun behind you, where the
-  // lit sides face you. Without it, looking away from the sun the moss was black even in the sunlit pools.
-  col += SUN_GLOW * withSun(V, L) * sunCatch(vWorldPos, shadow) * pow(uu, 1.6) * 0.9 * (1.0 - 0.6 * vCavity);
+  // lit sides face you. Pigmented by moss lime so sunlit pools stay rich green-gold without clipping pale.
+  col += (lime * 1.1 + SUN_GLOW * lime * 1.1) * withSun(V, L) * sunCatch(vWorldPos, shadow) * pow(uu, 1.6) * 0.65 * (1.0 - 0.6 * vCavity);
   // young sparse moss at a patch edge reads as light specks, not dirt
   col = mix(col, lime * 0.8, (1.0 - smoothstep(0.1, 0.5, age)) * 0.7);
   // (darker in the crowns' shade than it was: at 0.6 of the raw shadow, a shaded patch was barely darker than a lit one)

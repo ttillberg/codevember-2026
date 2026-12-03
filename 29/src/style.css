@@ -1,0 +1,144 @@
+/* a dark day: backdrop #0b0b0d, ink #f4f4f2. A light one: a light backdrop, ink #1c1c1c (docs/DESIGN.md) */
+html, body { margin: 0; height: 100%; background: #0b0b0d; overflow: hidden; }
+/* Nothing to select or long-press: a drag on the scene or on its furniture must not start a text selection,
+   a callout or a tap flash. A day with real text to copy turns it back on for that text (user-select: text). */
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); left: max(24px, env(safe-area-inset-left));
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  color: #f4f4f2;
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block; white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase;
+}
+.plate .head > i {
+  display: block; margin-top: 6px; font-style: normal;
+  font-weight: 600; font-size: 14px; line-height: 1.15; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.plate .home { color: inherit; text-decoration: none; pointer-events: auto; }
+.plate .home span[lang="ja"] { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; letter-spacing: 0.06em; }
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: 36px; }
+  .plate .head > i { font-size: 10px; }
+}
+/* the help: the keys bottom left on a desktop, walking over running and looking; a finger's way bottom centre on a phone */
+.keymap, .dock {
+  position: fixed; z-index: 2; color: #f4f4f2; user-select: none; -webkit-user-select: none; pointer-events: none;
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 0 6px rgba(11, 11, 13, 0.5);
+}
+.keymap {
+  left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 9px; opacity: 0.6; transition: opacity 0.4s;
+}
+/* (the label as tall as a key and level with its middle: with W A S D, the row of A S D) */
+.keymap span { display: inline-flex; align-items: flex-end; gap: 6px; white-space: nowrap; line-height: 15px; }
+.keymap .row { display: flex; gap: 14px; }
+.keymap kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box;
+  border: 0.75px solid rgba(244, 244, 242, 0.6); border-radius: 4px; background: rgba(11, 11, 13, 0.18);
+  font: 600 8px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.04em; text-shadow: none;
+}
+.keymap kbd.wide { padding: 0 6px; }
+/* W over A S D, as on the keyboard */
+.keymap .wasd { display: inline-grid; grid-template-columns: repeat(3, 15px); grid-template-areas: ". w ." "a s d"; gap: 2px; font-style: normal; }
+.keymap .wasd kbd:nth-child(1) { grid-area: w; }
+.keymap .wasd kbd:nth-child(2) { grid-area: a; }
+.keymap .wasd kbd:nth-child(3) { grid-area: s; }
+.keymap .wasd kbd:nth-child(4) { grid-area: d; }
+body.walked .keymap { opacity: 0.35; }
+.dock { left: 0; right: 0; margin: 0 auto; width: max-content; bottom: max(24px, env(safe-area-inset-bottom)); font-size: 10px; }
+.touchhint { display: none; opacity: 0.85; transition: opacity 0.6s; }
+body.touch .keymap { display: none; }
+body.touch .touchhint { display: block; }
+body.touch.walked .touchhint { opacity: 0; }
+@media (max-width: 899px) { .keymap { display: none; } }
+
+/* the timeline, across the bottom an eighth of the way up: a tube line, his canvases its stations, you a dot on
+   it (timeline.ts). On a phone it is wider than the screen, scrolls, and fades out at the sides. */
+.tube {
+  --gold: #e2b04a;
+  position: fixed; z-index: 2; left: 50%; bottom: 12.5vh; transform: translateX(-50%); width: min(860px, calc(100vw - 48px));
+  color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
+  text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
+  transition: opacity 0.3s;
+}
+.tube .track { overflow: hidden; }
+.tube ol { position: relative; display: flex; margin: 0; padding: 0; list-style: none; }
+/* the line: a hairline from station to station, broken at each ring (the ring is hollow) */
+.tube li { position: relative; flex: 1 1 0; min-width: 0; opacity: 0.6; transition: opacity 0.4s; }
+.tube li::before, .tube li::after { content: ''; position: absolute; top: 5px; border-top: 1px solid rgba(244, 244, 242, 0.75); }
+.tube li::before { left: 0; right: calc(50% + 6px); }
+.tube li::after { left: calc(50% + 6px); right: 0; }
+.tube li:first-child::before, .tube li:last-of-type::after { display: none; }
+.tube li.past, .tube li.here, .tube li:hover { opacity: 1; }
+.tube button {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 0 4px 4px; cursor: pointer; pointer-events: auto; color: inherit; text-align: center;
+}
+.tube button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
+/* a station: a ring on the line, filled once passed */
+.tube i { display: block; width: 11px; height: 11px; box-sizing: border-box; border: 1px solid #f4f4f2; border-radius: 50%; background: transparent; transition: background 0.4s; }
+.tube li.past i { background: #f4f4f2; }
+.tube b { margin-top: 3px; font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; }
+.tube .title { font: italic 400 12px/1.2 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.tube li.here .title, .tube li.here b { color: var(--gold); }
+/* you */
+.tube .you { position: absolute; top: 2px; left: calc(10% + var(--at, 0) * 20%); width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px rgba(11, 11, 13, 0.6); }
+.tube.before .you { display: none; }
+body.notimeline .tube { opacity: 0; }
+@media (max-width: 640px) {
+  .tube { width: 100vw; }
+  .tube .track {
+    overflow-x: auto; scrollbar-width: none; touch-action: pan-x; pointer-events: auto;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 22%, #000 78%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 22%, #000 78%, transparent);
+  }
+  .tube .track::-webkit-scrollbar { display: none; }
+  /* half a screen of nothing either side, so the first and the last station can come to the middle */
+  .tube ol { width: 720px; margin: 0 50vw; }
+}
+
+/* top right: the canvas of the place you stand in (preview.ts) */
+.preview {
+  position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 200px; margin: 0; color: #f4f4f2; pointer-events: none; user-select: none; -webkit-user-select: none;
+  transition: opacity 0.5s; text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
+}
+.preview img { display: block; width: 100%; height: auto; box-shadow: 0 0 0 1px rgba(244, 244, 242, 0.25), 0 6px 24px rgba(11, 11, 13, 0.45); }
+.preview figcaption { display: grid; gap: 3px; margin-top: 8px; text-align: right; }
+.preview i { font: italic 400 12px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.preview b { font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.1em; }
+.preview span { font: 400 10px/1.25 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; opacity: 0.7; }
+.preview.noimage img { display: none; }
+.preview.none { opacity: 0; }
+@media (max-width: 640px) {
+  .preview { width: 96px; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .preview figcaption span { display: none; }
+  .preview i { font-size: 10px; }
+  .preview b { font-size: 9px; }
+}
+
+/* ?clean: the scene alone */
+.clean .plate, .clean .keymap, .clean .dock, .clean .tube, .clean .preview { display: none !important; }
+
+/* J: the museum's photograph left of the line, the garden painted from his eye right of it (juxtapose.ts) */
+.juxtapose { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+body.juxtaposed .juxtapose { display: block; }
+.juxtapose img { position: absolute; display: block; }
+.juxtapose b { position: absolute; box-shadow: 0 0 0 100vmax rgba(11, 11, 13, 0.72); }
+.juxtapose i { position: absolute; width: 1px; margin-left: -0.5px; background: rgba(244, 244, 242, 0.85); box-shadow: 0 0 0 1px rgba(11, 11, 13, 0.25); }
+.juxtapose span { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); color: #f4f4f2; text-shadow: 0 0 6px rgba(11, 11, 13, 0.6);
+  font: 600 9px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+.juxtapose .l { left: max(24px, env(safe-area-inset-left)); }
+.juxtapose .r { right: max(24px, env(safe-area-inset-right)); }
+body.juxtaposed .plate, body.juxtaposed .keymap, body.juxtaposed .dock, body.juxtaposed .tube, body.juxtaposed .preview { display: none; }

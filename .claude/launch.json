@@ -132,6 +132,56 @@
       ],
       "port": 5120,
       "url": "http://localhost:5120"
+    },
+    {
+      "name": "28",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "28",
+        "dev"
+      ],
+      "port": 5128,
+      "url": "http://localhost:5128"
+    },
+    {
+      "name": "29",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "29",
+        "dev"
+      ],
+      "port": 5129,
+      "url": "http://localhost:5129"
+    },
+    {
+      "name": "25-claude",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "HTTP=1",
+        "pnpm",
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5225"
+      ],
+      "port": 5225,
+      "url": "http://localhost:5225"
+    },
+    {
+      "name": "25-claude-https",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5325"
+      ],
+      "port": 5325,
+      "url": "https://localhost:5325"
     }
   ]
 }

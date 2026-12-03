@@ -1,0 +1,108 @@
+/* a light day: paper backdrop #e8e3d6, ink #1c1c1c (docs/DESIGN.md) */
+html, body { margin: 0; height: 100%; background: #e8e3d6; overflow: hidden; }
+/* Nothing to select or long-press: a drag on the scene or on its furniture must not start a text selection,
+   a callout or a tap flash. A day with real text to copy turns it back on for that text (user-select: text). */
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); left: max(24px, env(safe-area-inset-left));
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  color: #1c1c1c;
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block; white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase;
+}
+.plate .head > i {
+  display: block; margin-top: 6px; font-style: normal;
+  font-weight: 600; font-size: 14px; line-height: 1.15; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.plate .home { color: inherit; text-decoration: none; pointer-events: auto; }
+.plate .home span[lang="ja"] { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; letter-spacing: 0.06em; }
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: 36px; }
+  .plate .head > i { font-size: 10px; }
+}
+
+/* the bench (dev or ?settings): poses, then a slider per morph target */
+.bench {
+  position: fixed; z-index: 2; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+  width: 290px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-x: hidden; box-sizing: border-box; padding: 12px;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.5); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  color: #1c1c1c; font: 600 10px/1.2 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.bench .poses { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.bench button {
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer;
+  padding: 6px 9px; border: 1px solid #1c1c1c; border-radius: 99px; background: none;
+}
+.bench button.on { background: #1c1c1c; color: #e8e3d6; }
+.bench summary { cursor: pointer; padding: 8px 0 6px; font-size: 11px; }
+.bench label { display: grid; grid-template-columns: 100px 1fr; align-items: center; gap: 8px; height: 20px; white-space: nowrap; }
+.bench input[type="range"] { width: 100%; margin: 0; accent-color: #1c1c1c; }
+@media (max-width: 640px) { .bench { max-height: 45vh; width: 270px; } }
+
+.bench .refs button { border-style: dashed; }
+/* folded away: only the button that opens it again */
+.bench .fold { display: block; margin: 0 0 8px auto; border: 0; padding: 4px 8px; }
+.bench.shut { width: auto; padding: 6px; }
+.bench.shut .fold { margin: 0; }
+.bench.shut .fold + .fold { margin-top: 4px; }
+.bench.shut > :not(.fold, .lod, .size, .quality) { display: none; }
+.bench .quality { margin-bottom: 6px; }
+.bench details.post { margin-bottom: 6px; }
+.bench details.post summary { padding: 2px 0 6px; }
+.bench .quality button { padding: 4px 8px; }
+.bench label.size { grid-template-columns: 54px 1fr 46px; margin-bottom: 4px; }
+.bench label.lens { grid-template-columns: 54px 1fr 84px; }
+.bench .lod { font-size: 10px; line-height: 1.5; opacity: 0.6; margin-bottom: 8px; max-width: 240px; }
+.bench.shut .lod { margin: 4px 2px 0; }
+
+/* a reference photograph beside the bee (dev): the photograph in the left half, the scene in the right */
+.refpane { position: fixed; z-index: 1; left: 0; top: 0; width: 50vw; height: 100vh; display: none; background: #fff; overflow: hidden; }
+.refpane img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ref .refpane { display: block; }
+.ref canvas { width: 50vw; margin-left: 50vw; }
+
+/* ?clean: the scene alone */
+.clean .plate, .clean .bench, .clean .sound { display: none; }
+
+/* the anatomy: what the pointer is over, seen large */
+.anatomy {
+  position: fixed; z-index: 3; width: 240px; box-sizing: border-box; padding: 12px 14px; pointer-events: none;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  color: #1c1c1c; font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.anatomy[hidden] { display: none; }
+.anatomy b {
+  display: block; margin-bottom: 4px;
+  font: 700 18px/1 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -0.01em; text-transform: uppercase;
+}
+
+/* the hum's switch, bottom left */
+.sound {
+  position: fixed; z-index: 2; left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
+  border: 0; background: none; padding: 6px 0; cursor: pointer;
+  color: #e8e3d6; opacity: 0.6; font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.sound:hover { opacity: 1; }
+
+/* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */
+.fps {
+  position: fixed; z-index: 3; left: max(24px, env(safe-area-inset-left)); top: max(24px, env(safe-area-inset-top)); pointer-events: none;
+  color: #e8e3d6; opacity: 0.8; font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em;
+}
+
+/* a white room: the page's own words go dark */
+.white .sound, .white .fps { color: #1c1a16; }
+
+
+/* the cold open comes up from white */
+.fade { position: fixed; inset: 0; z-index: 1; background: #fff; pointer-events: none; opacity: 0; }
+.clean .fade { display: none; }
