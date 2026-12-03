@@ -77,6 +77,7 @@ function plantMeadow(radii: number) {
 // (its clock and the camera's place kept, so coming back is to where it was left)
 let field: ReturnType<typeof makeField> | undefined, fieldFocus = 10;
 const FIELD_BLUR = Number(query.get('blur') ?? 0.05); // (the field's motion blur: s the shutter is open, a twentieth; ?blur=0 none)
+const FIELD_SKY = new THREE.Color(query.has('sky') ? `#${query.get('sky')}` : FIELD.sky); // (the field's sky, ?sky=ffffff another)
 const fieldWas = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 30, far: 200 };
 function setField(on: boolean) {
   if (!hive || demo) return;
@@ -2160,7 +2161,7 @@ function frame(t: number) {
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
   const fielding = !!field?.on.value;
-  if (fielding) (sceneT += paused ? 0 : dt), lighting(dt), buzz?.update(0, lightOn.value, paused); // (the hive held, its hum far off; the paper as the room has it)
+  if (fielding) (sceneT += paused ? 0 : dt), lighting(dt), paper.value.copy(FIELD_SKY), renderer.setClearColor(paper.value), buzz?.update(0, lightOn.value, paused); // (the hive held, its hum far off; the paper the sky)
   else if (hive) {
     // what each bee wears is by where the camera is, which has moved even if they have not
     hive.view.camera = camera;

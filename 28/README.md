@@ -233,9 +233,14 @@ pnpm -C 28 dev                                                             # htt
   plants do: `FIELD_LAWN`), so the greens are deep,
   not pale: a tile of it 6 m square, drawn again and again round the camera (the vertex shader moves
   each plant into the copy of the tile nearest the camera, the `FIELD` define in `flowers.ts`; the CPU's sort does the same sum
-  for its culling), so it never ends; from a fifth of the tile away it fades into the paper. The ground is not flat:
-  three low waves cross it, 2.5 to 6 cm high, 1.1 to 2.6 m long (`GROUND`, `fieldGround` in `flowers.ts`, the same sum
-  in JS and GLSL: the plants' roots, the lawn, which is a 160 by 160 grid for it, and the camera all ride them). A scene of its own, under
+  for its culling), so it never ends; from a fifth of the tile away it fades into the paper, here a pale blue sky
+  (`FIELD.sky`, `?sky=` another hex), so far off is a haze. It is not as even as the meadow: it lies in 14 drifts to
+  the tile, a couple of metres across (a second or two of the flight), each its own, mostly grass, thin, as thick as
+  the meadow or thick, two thirds of its patches led by one species and fewer strays in a patch; the grass thicker where
+  the flowers are thin; a place is shaken 70 cm before its drift is found, so the edges are ragged, not a map of cells
+  (`FIELD_DRIFTS`). The ground rolls: five waves cross it, 2.5 to 16 cm high, 1.1 to 5.6 m long (`GROUND`,
+  `fieldGround` in `flowers.ts`, the same sum in JS and GLSL: the plants' roots, the lawn, which is a 160 by 160 grid
+  for it, and the camera all ride them). A scene of its own, under
   a daylight sun; the hive holds still meanwhile, and `g` again goes back to where it was left. The camera flies on by
   itself, fast and low: 110 cm/s, 22 cm off the ground, at the flowers' heads (the tallest are some 40), weaving left and
   right, banking into its turns, looking ahead through a wide lens (62 degrees), shaking a touch. It moves up and down

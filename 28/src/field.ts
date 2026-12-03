@@ -14,8 +14,9 @@ import { makeFlowers, seeded, flowerCam, flowerCamWay, complete, fieldGround, LA
  * height), and how much of the ground's waves there it looks up and down with (a bee's nod, the rest it holds level);
  * radians of bank to a radian a second of turn; cm of shake, slow and quick (the speed in it); the hops, the whole body
  * up over a flower and down, still looking ahead (cm, how often); the swoops, long and slow, up and down as a ride's
- * curves, looking where it goes (cm, how often); the lens (degrees: wide, for the speed) */
-export const FIELD = { tile: 600, low: 2, start: 22, most: 120, speed: 110, wander: 0.4, rate: 0.21, breathe: 0.25, ahead: 60, down: 0.4, nod: 0.45, bank: 0.45, shake: [0.25, 0.06], hop: [3.5, 2.4], swoop: [11, 0.42], fov: 62 };
+ * curves, looking where it goes (cm, how often); the lens (degrees: wide, for the speed); the sky, a pale blue (the
+ * paper in the field: what is far off fades into it, a haze) */
+export const FIELD = { tile: 600, low: 2, start: 22, most: 120, speed: 110, wander: 0.4, rate: 0.21, breathe: 0.25, ahead: 60, down: 0.4, nod: 0.45, bank: 0.45, shake: [0.25, 0.06], hop: [3.5, 2.4], swoop: [11, 0.42], fov: 62, sky: '#b8d8f4' };
 
 /** a hand's shake, -1 to 1, at time t, rate f and phase k: sums of sines at frequencies that do not meet, never twice the same */
 /** the grass the field is sown in, all over it between the patches: a tuft of blades (a few cm across, a hand tall),

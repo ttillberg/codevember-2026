@@ -451,7 +451,7 @@ const PUSH = { most: 0.7, from: 7, full: 2, tall: 40 };
  * the shader: no bee goes to a flower in the field, so swayed() need not know */
 const PART = { wide: 5, ahead: 24, full: 7, behind: 12, low: 0.4, over: 2 };
 /** the field's ground: not flat, low waves in it, a few long ones crossing (cm high, cm long, which way, radians in) */
-const GROUND = [[6, 260, 0.3, 1.1], [4.5, 190, 2.1, 2.3], [2.5, 110, 4.0, 0.7]];
+const GROUND = [[16, 560, 1.2, 0.4], [9, 330, 5.1, 2.9], [6, 260, 0.3, 1.1], [4.5, 190, 2.1, 2.3], [2.5, 110, 4.0, 0.7]];
 /** how high the field's ground is at x, z (cm): the same sum as the shaders' fieldGround */
 export function fieldGround(x: number, z: number) {
   let h = 0;
@@ -731,6 +731,14 @@ float lawnNoise(vec3 p) {
  * triangles; sorted again every `every` s (0 px: all whole; those hidden behind the camera are not drawn either way) */
 export const FLOWER_LOD = { px: 300, every: 0.2 };
 
+/** the field is not as even as the meadow: it lies in drifts, a couple of metres across (a second or two of the
+ * flight), each its own: mostly grass, thin, as thick as the meadow, or thick, most of its patches led by one species,
+ * and the rest of a patch more often of that one than round the hive. So many to the tile; how thick (one picked, a
+ * share of the most); the share of a drift's patches its species leads; the share of a patch's plants of any species
+ * (the meadow's is more); how much more grass where there are no flowers (times, at the thinnest); cm a place is
+ * shaken before its drift is found (ragged, soft edges, not a map of cells) */
+const FIELD_DRIFTS = { count: 14, thick: [0.06, 0.45, 1, 1, 1.8], own: 0.65, mix: 0.4, grass: 2.2, ragged: 70 };
+
 /** the meadow round a ball: `species` (the known ones, unless given), in patches on a sphere of `radius`, where `rand`
  * puts them. Or (`tile`, cm) the field: the same patches as wide (a patch's spread in radians of that sphere) on flat
  * ground, y up, in a tile so wide the shader lays again and again round the camera */
@@ -773,16 +781,46 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
   });
   const places: { kind: number; m: THREE.Matrix4; tint: THREE.Color }[] = [];
   const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  // the field's drifts (see FIELD_DRIFTS), and the one a place is in: the nearest, in the tile (over its edge is the
+  // other side), from the place shaken a little
+  const drifts = tile ? Array.from({ length: FIELD_DRIFTS.count }, () => ({ x: (rand() - 0.5) * tile, z: (rand() - 0.5) * tile, thick: FIELD_DRIFTS.thick[Math.floor(rand() * FIELD_DRIFTS.thick.length)], lead: anyLead() })) : [];
+  const thickest = Math.max(...FIELD_DRIFTS.thick);
+  const driftAt = (x: number, z: number) => {
+    const wrap = (v: number) => THREE.MathUtils.euclideanModulo(v + tile / 2, tile) - tile / 2;
+    x += (rand() - 0.5) * 2 * FIELD_DRIFTS.ragged;
+    z += (rand() - 0.5) * 2 * FIELD_DRIFTS.ragged;
+    let best = drifts[0], near = Infinity;
+    for (const dr of drifts) {
+      const dd = Math.hypot(wrap(dr.x - x), wrap(dr.z - z));
+      if (dd < near) (near = dd), (best = dr);
+    }
+    return best;
+  };
+  /** a place on the tile: any, or (`keep`) one its drift keeps (tried again till one does, or so many times) */
+  const somewhere = (keep: (dr: (typeof drifts)[number]) => boolean) => {
+    const c = new THREE.Vector3();
+    for (let tries = 0; tries < 40; tries++) if (keep(driftAt(c.set((rand() - 0.5) * tile, 0, (rand() - 0.5) * tile).x, c.z))) break;
+    return c;
+  };
   for (let p = 0; p < layout.patches; p++) {
-    const centre = tile ? new THREE.Vector3((rand() - 0.5) * tile, 0, (rand() - 0.5) * tile) : new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
-    if (tile) a.set(1, 0, 0), b.set(0, 0, 1);
-    else a.set(centre.y, -centre.x, 0.37).cross(centre).normalize(), b.crossVectors(centre, a);
-    const lead = anyLead(), many = layout.few + Math.floor(rand() * (layout.many - layout.few + 1));
-    for (let i = 0; i < many; i++) plant(rand() < (layout.mix ?? LAYOUT.mix) ? anyKind() : lead, centre);
+    let lead = anyLead(), mix = layout.mix ?? LAYOUT.mix, centre: THREE.Vector3;
+    if (tile) {
+      // a drift keeps a patch by how thick it is; and its species leads most of them
+      let drift = drifts[0];
+      centre = somewhere((dr) => ((drift = dr), rand() * thickest < dr.thick));
+      if (rand() < FIELD_DRIFTS.own) lead = drift.lead;
+      mix = FIELD_DRIFTS.mix;
+      a.set(1, 0, 0), b.set(0, 0, 1);
+    } else {
+      centre = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+      a.set(centre.y, -centre.x, 0.37).cross(centre).normalize(), b.crossVectors(centre, a);
+    }
+    const many = layout.few + Math.floor(rand() * (layout.many - layout.few + 1));
+    for (let i = 0; i < many; i++) plant(rand() < mix ? anyKind() : lead, centre);
   }
-  // and (`scatter`) so many of one kind all over, in no patches: the field's grass
+  // and (`scatter`) so many of one kind all over, in no patches: the field's grass, thicker where the flowers are thin
   for (let i = 0; i < scatter.count; i++) {
-    const centre = tile ? new THREE.Vector3((rand() - 0.5) * tile, 0, (rand() - 0.5) * tile) : new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+    const centre = tile ? somewhere((dr) => rand() * FIELD_DRIFTS.grass < 1 + (FIELD_DRIFTS.grass - 1) * (1 - dr.thick / thickest)) : new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
     if (tile) a.set(1, 0, 0), b.set(0, 0, 1);
     else a.set(centre.y, -centre.x, 0.37).cross(centre).normalize(), b.crossVectors(centre, a);
     const tint = scatter.tints?.length ? scatter.tints[Math.floor(rand() * scatter.tints.length)] : undefined;
