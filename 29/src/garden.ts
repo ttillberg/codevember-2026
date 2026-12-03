@@ -577,12 +577,23 @@ function raft(u: number, v: number) {
   return (island - 0.5) * 1.3 + band * 0.52 - 0.28 - gap * 0.5;
 }
 
+/**
+ * The canvas, and as much again round it for when you are in (wide: the water spreads toward him, and at
+ * his feet it reaches far out of the picture on either side): where water() lays the water from it.
+ */
+const LAID = { U0: -2.2, U1: 2.6, V0: 0.37, V1: 1.3 };
+/** Where a point of the water is on his canvas (u right, v down; 0…1 on it): onWater the other way. */
+function onCanvas(x: number, z: number): [number, number] {
+  const dx = x - VANTAGE.eye[0], dy = -VANTAGE.eye[1], dz = z - VANTAGE.eye[2];
+  const depth = dy * Math.sin(PITCH) - dz * Math.cos(PITCH);
+  const a = dx / depth, c = (dy * Math.cos(PITCH) + dz * Math.sin(PITCH)) / depth;
+  return [(a / TAN_H + 1) / 2, (1 - c / TAN_V) / 2];
+}
+
 function water(b: Brush) {
   const r = b.rand;
   b.vary = 1;
-  // the canvas, and as much again round it for when you are in (wide: the water spreads toward him, and at
-  // his feet it reaches far out of the picture on either side)
-  const U0 = -2.2, U1 = 2.6, V0 = 0.37, V1 = 1.3;
+  const { U0, U1, V0, V1 } = LAID;
   const area = (U1 - U0) * (V1 - V0);
 
   // what the water holds: the trees behind, upside down, dragged toward the eye. A reflection is a thing
@@ -944,14 +955,19 @@ function foliage(b: Brush) {
   }
   // sky: not on the canvas, but it is there when you look up. Big slow dabs, enough of them to close it,
   // and none so low that it lies behind the trees of the picture, to be drawn there for nothing.
+  // (now left out: the sky is sky.ts, smudged, no marks. Drawn from the same numbers all the same, so that
+  // nothing after it moves)
   b.year = () => SKY_YEAR;
   b.kind = KIND.sky;
+  const hole = b.hole;
+  b.hole = () => true;
   for (let i = 0; i < 2200; i++) {
     const a = r() * 6.283, e = 0.42 + r() * 1.14, rad = 60;
     const p: V3 = [Math.cos(a) * Math.cos(e) * rad, Math.sin(e) * rad, 4 + Math.sin(a) * Math.cos(e) * rad];
     const k = fbm(a * 3, e * 6);
     b.dab(p, [-Math.sin(a), 0.15 * (r() - 0.5), Math.cos(a)], mix(P.sky, P.cloud, k), P.cloud, 10.3, 4.5, GROUND); // the ground layer: drawn last, so the trees hide it for nothing
   }
+  b.hole = hole;
   b.kind = -1;
   b.year = (p) => pondYear(p[2]);
 }
@@ -1011,15 +1027,23 @@ function opened(p: V3) {
   return h > keep || p[1] > 6 + 12 * keep;
 }
 
-/** The two weeping willows over the way out of the pond: where they stand on the axis (t, l), and how far their ropes reach. */
-const WILLOWS: [number, number, number][] = [[4.6, -2.3, 6], [6.2, 3.6, 5]];
-/** The gap the path leaves in the trees and on the bank, and the room the willows stand in. */
+/**
+ * The weeping willows: not by the way up to the road but out along the north shore of today's water, between
+ * the path and the water, over both (the plan of the garden has the big one some 15 m east of the north foot
+ * of the bridge). Where they stand (x, z), how far their ropes reach, how high. The first is his canvas's.
+ */
+const WILLOWS: { x: number; z: number; rad: number; high: number }[] = [{ x: -0.3, z: -13.0, rad: 6, high: 17 }, { x: 3.5, z: -27.5, rad: 5, high: 15 }];
+/** Where he painted the first from (Weeping Willow, 1918–19): on the path, under its ropes, looking back at its trunk toward the water. */
+const WILLOW_EYE: V3 = [-3.7, 1.5, -14.5];
+export const WILLOW_STAND = {
+  x: WILLOW_EYE[0], z: WILLOW_EYE[2],
+  yaw: Math.atan2(-(WILLOWS[0].x - WILLOW_EYE[0]), -(WILLOWS[0].z - WILLOW_EYE[2])),
+  pitch: Math.atan2(1.5, Math.hypot(WILLOWS[0].x - WILLOW_EYE[0], WILLOWS[0].z - WILLOW_EYE[2])),
+};
+/** The gap the path leaves in the trees and on the bank. */
 function gap(p: V3) {
-  const t = along(p[0], p[2]), sl = aside(p[0], p[2]), l = Math.abs(sl);
+  const t = along(p[0], p[2]), l = Math.abs(aside(p[0], p[2]));
   if (p[1] < 2 && Math.hypot(p[0] + 4.5, p[2] + 1.0) < 1.35) return true; // the bank at the foot of the bridge
-  // the wall of leaves round the pond ran through the willows: under their ropes there is only the willow
-  // (and the grass at its foot), so it is a willow, seen whole, from the pond and from under it
-  if (p[1] > 0.6 && WILLOWS.some(([wt, wl, rad]) => Math.hypot(t - wt, sl - wl) < rad * 0.95)) return true;
   return p[1] < 4.8 && t > -0.3 && t < 9 && l < (t < 2 ? 1.0 : 1.9);
 }
 
@@ -1214,7 +1238,7 @@ function axis(b: Brush) {
 
   b.curl = curling;
 
-  // ---- the willows over the path
+  // ---- the willows on the north shore, over the path
   /** `sun` is the bearing the light comes from: the ropes on that side are yellow, the others blue-green. */
   const willow = (foot: V3, high: number, rad: number, sun: number) => {
     const fork = high * 0.42;
@@ -1254,7 +1278,7 @@ function axis(b: Brush) {
       for (let s = 0; s < steps; s++) {
         const u = (s + r()) / steps, bow = 1 + 0.12 * Math.sin(u * 3.14), sway = Math.sin(u * 7 + phase) * wave * u;
         const p: V3 = [foot[0] + Math.cos(a) * rho * bow + Math.sin(a) * sway, top + (end - top) * u, foot[2] + Math.sin(a) * rho * bow - Math.cos(a) * sway];
-        if (p[1] < 2.7 && Math.abs(aside(p[0], p[2])) < 1.3) break; // the way through, under it
+        if (p[1] < 2.7 && toLoop(p[0], p[2]) < 1.3) break; // the path through, under it
         b.dab(p, [Math.sin(a) * Math.cos(u * 7 + phase) * 0.6, -1, -Math.cos(a) * Math.cos(u * 7 + phase) * 0.6], c, lit > 0.5 ? (r() < 0.25 ? W.lemon : W.green) : W.shade, 0.14, 0.022, u > 0.6 && r() < 0.3 ? DETAIL : COLOUR, 0, 0.02 * u);
       }
     }
@@ -1264,7 +1288,7 @@ function axis(b: Brush) {
   // the light is from the south-west, behind you and to the left as you go up
   const SUN = Math.atan2(-DZ - DX * 0.6, -DX + DZ * 0.6);
   b.group = GROUP.willow;
-  for (const [[t, l, rad], high] of WILLOWS.map((w, i) => [w, [17, 15][i]] as const)) willow(at(t, l, 0.12), high, rad, SUN);
+  for (const w of WILLOWS) willow([w.x, 0.12, w.z], w.high, w.rad, SUN);
   b.group = GROUP.way;
 
   // ---- a mass round a point: the head of a tree, a yew, a rose bush
@@ -1487,8 +1511,10 @@ function axis(b: Brush) {
 
   b.gain = 1.3;
 
-  // ---- the sky over all of it: low enough to stand at the ends of the road
+  // ---- the sky over all of it: low enough to stand at the ends of the road. (Left out now, as the one
+  // over the pond: sky.ts. The same numbers drawn, so nothing after it moves.)
   b.group = GROUP.sky;
+  b.hole = () => true;
   b.dabbing = null;
   b.fromCanvas = null;
   b.year = () => SKY_YEAR;
@@ -1506,6 +1532,7 @@ function axis(b: Brush) {
     }
   }
   b.gain = 1;
+  b.hole = null;
 }
 
 // ---- the east of the pond: the water garden beyond the bridge, as it is today
@@ -1539,7 +1566,7 @@ export const EAST_POND = turned([
  * picture, as the wall of leaves stands right behind the bridge.
  */
 const LOOP = turned([
-  [4.2, 0.0], [6.5, 0.9], [7.0, 3.6], [5.9, 7.4], [4.4, 10.6], [1.2, 13.7], [-1.3, 22.9], [-3.5, 32.4], [-6.8, 39.7],
+  [4.2, 0.0], [6.5, 0.9], [7.0, 3.6], [5.9, 7.4], [4.4, 10.6], [3.7, 14.5], [1.2, 17.0], [-1.3, 22.9], [-3.5, 32.4], [-6.8, 39.7],
   [-8.9, 46.8], [-9.4, 49.4], [-11.8, 52.3], [-14.5, 55.0], [-17.6, 57.9], [-19.7, 61.9], [-20.6, 67.1], [-24.0, 73.7],
   [-29.1, 77.2], [-35.3, 79.3], [-43.6, 78.1], [-46.4, 73.4], [-46.8, 68.4], [-47.0, 61.9], [-44.4, 55.3], [-42.1, 49.4],
   [-40.1, 45.6], [-38.1, 39.2], [-36.2, 35.5], [-33.4, 31.7], [-30.4, 22.5], [-28.1, 19.2], [-25.7, 16.3], [-23.1, 14.4],
@@ -1626,6 +1653,32 @@ function east(b: Brush) {
   let counted = b.n;
   const tally = (name: string) => { parts[name] = (parts[name] ?? 0) + b.n - counted; counted = b.n; };
   const lit = (x: number, z: number, y = 0) => fbm(x * 0.21 + 40, z * 0.21 + y * 0.3);
+
+  // ---- his water out past where it is laid from the canvas (water): on the right at his feet it opens out
+  // wide toward him, below the reeds, and ended there in the bare ground. Laid as his is, in the canvas's
+  // colours from the nearest of it, in the year of his bank. (Here, and not in water(): what is laid there
+  // keeps its place in the run of random numbers, and so the canvas stroke for stroke what it was.)
+  b.year = (p) => pondYear(p[2]);
+  b.group = GROUP.water;
+  b.kind = KIND.water;
+  for (let i = 0; i < 90000; i++) {
+    const z = 3.5 + r() * (WATER.z1 + 0.15 - 3.5), x0 = bankX(-1, z), x1 = bankX(1, z);
+    const x = x0 + r() * (x1 - x0);
+    const [u, v] = onCanvas(x, z);
+    if (u > LAID.U0 && u < LAID.U1 && v > LAID.V0 && v < LAID.V1) continue; // (laid already)
+    const p: V3 = [x, 0, z];
+    const f = dist(p) / VANTAGE.eye[1];
+    const seen = painted(Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v)));
+    const column = fbm(x * 0.9 + 3, z * 0.3) * 0.7 + fbm(x * 0.3, z * 0.8 + 11) * 0.3;
+    let c = column < 0.42 ? mix(P.waterDark, P.waterMid, column / 0.42) : mix(P.waterMid, P.waterLight, Math.min(1, (column - 0.42) / 0.45));
+    if (seen) c = mix(c, seen[0], 0.55);
+    // (under the reeds of the bank, the dark of them)
+    const under = Math.exp(-Math.min(x1 - x, x - x0, WATER.z1 + 0.15 - z) / 0.6);
+    c = mix(c, P.deepGreen, 0.6 * under);
+    if (r() < 0.14) { b.dab(p, toEye(p), pick(r(), [P.deepGreen, 0.45], [P.waterDark, 0.75], [P.darkViolet, 1]), P.waterDark, 0.22 * f, 0.15, GROUND, REFLECTION, 0.01); continue; }
+    b.dab(p, toEye(p), c, r() < 0.5 ? mix(c, P.waterYellow, 0.2) : mix(c, P.waterTeal, 0.3), (0.06 + r() * 0.05) * f, 0.05, COLOUR, REFLECTION, 0.012);
+  }
+  b.year = () => EAST_YEAR;
 
   // ---- the ground, cell by cell: water, the path, grass
   for (let cx = X0; cx < X1; cx += CELL) for (let cz = Z0; cz < Z1; cz += CELL) {
@@ -1890,9 +1943,9 @@ const aimed = (from: V3, to: V3, fov: number, aspect: number) => {
 /** The yaw that looks up the axis, toward the house. */
 export const AXIS_YAW = Math.PI / 2 - TURN;
 const CAMS: Record<string, Cam> = {
-  // Weeping Willow, 1918–19: just past the fence, under the ropes of the first willow, looking back at its
-  // trunk toward the pond (the timeline's station)
-  willow: aimed(at(8.4, -2.3, 1.5), at(4.6, -2.3, 3.0), 50, 3600 / 2991),
+  // Weeping Willow, 1918–19: on the north shore, under the ropes of the first willow, looking back at its trunk
+  // toward the water (the timeline's station)
+  willow: aimed(WILLOW_EYE, [WILLOWS[0].x, 3.0, WILLOWS[0].z], 50, 3600 / 2991),
   // Path under the Rose Arches, 1920–22: from in the allée, down it
   arches: canvasCam(at(30, 0, 1.5), AXIS_YAW, 0.05, 50, 2839 / 2998),
   // The Artist's House Seen from the Rose Garden: from HOUSE_STAND (main.ts)

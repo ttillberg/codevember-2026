@@ -25,14 +25,24 @@ void main() {
   float h = d.y;
   // the dark under the grass, as the clear colour was (0x4b5236)
   vec3 ground = vec3(0.294, 0.322, 0.212);
-  // white low down, light blue overhead, and soft clouds dragged across it
-  vec2 q = d.xz / (h + 0.35);
-  float cloud = texture(uNoise, q * 0.06).r * 0.6 + texture(uNoise, q * 0.17 + 0.3).g * 0.4;
-  vec3 white = vec3(0.93, 0.93, 0.89), blue = vec3(0.67, 0.79, 0.9);
-  vec3 sky = mix(white, blue, smoothstep(0.05, 0.75, h));
-  sky = mix(sky, white, smoothstep(0.5, 0.8, cloud) * 0.7);
-  // round the eye's level it is still the dark under the trees: no light holes in a hedge
-  vec3 col = mix(ground, sky, smoothstep(0.02, 0.3, h));
+  // the sky: no marks, smudged. A pale turquoise worked wet into cream, the cream in long smears dragged one
+  // way, a deeper blue where it is thin, whiter and warmer down toward the trees (the skies of the late
+  // canvases, laid in flat and rubbed)
+  vec2 q = d.xz / (h + 0.3);
+  // dragged: the noise drawn out along one way, and pushed about by a slower noise, as a rag would
+  vec2 warp = texture(uNoise, q * 0.021 + 0.7).rg - 0.5;
+  vec2 s = vec2(q.x * 0.32, q.y) + warp * 2.2;
+  float smear = texture(uNoise, s * 0.05).r * 0.55 + texture(uNoise, s * 0.13 + 0.4).g * 0.3 + texture(uNoise, s * 0.31 + 0.1).r * 0.15;
+  float thin = texture(uNoise, s * 0.034 + 0.25).g;
+  vec3 cream = vec3(0.94, 0.91, 0.79), aqua = vec3(0.71, 0.85, 0.85), blue = vec3(0.55, 0.76, 0.84);
+  vec3 sky = mix(aqua, blue, smoothstep(0.45, 0.75, thin) * smoothstep(0.1, 0.6, h));
+  sky = mix(sky, cream, smoothstep(0.42, 0.72, smear) * 0.85);
+  sky = mix(sky, cream, (1.0 - smoothstep(0.0, 0.4, h)) * 0.55);
+  // and rubbed: a fine mottle in it, lighter and darker, as the canvas's weave catches the paint
+  float rub = texture(uNoise, s * 0.9 + 0.33).r * 0.6 + texture(uNoise, q * 2.3).g * 0.4;
+  sky *= 0.95 + 0.1 * rub;
+  // below the eye's level the dark of the ground, the sky down to the line between trees
+  vec3 col = mix(ground, sky, smoothstep(-0.03, 0.05, h));
   outColor = vec4(col, 1.0);
   outGroup = vec4(0.0);
 }`;

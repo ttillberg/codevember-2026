@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, EAST_BOUNDS, GROUP, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, EAST_BOUNDS, GROUP, WILLOW_STAND, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -444,7 +444,7 @@ const clouded = () => fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) **
 const STANDS: { at: [number, number]; yaw: number; pitch: number }[] = [
   { at: [0, 7.8], yaw: 0, pitch: -0.12 }, // his bank, just through the canvas: the bridge
   { at: [-3.0, 2.3], yaw: Math.atan2(-4.8, 0.6), pitch: -0.36 }, // the left bank near the bridge, out over the water of 1904
-  { at: onAxis(8.4, -2.3), yaw: AXIS_YAW + Math.PI, pitch: Math.atan2(1.5, 3.8) }, // under the willow, back at its trunk, as the canvas has it (garden.ts, CAMS)
+  { at: [WILLOW_STAND.x, WILLOW_STAND.z], yaw: WILLOW_STAND.yaw, pitch: WILLOW_STAND.pitch }, // under the willow on the north shore, back at its trunk, as the canvas has it (garden.ts, CAMS)
   { at: onAxis(30), yaw: AXIS_YAW, pitch: 0 }, // in the allée
   { at: onAxis(78.6, 0.3), yaw: AXIS_YAW - 0.48, pitch: 0.3 }, // HOUSE_STAND: between the yews at the top of the way, looking up at the house as on the canvas
 ];
