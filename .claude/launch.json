@@ -154,6 +154,21 @@
       ],
       "port": 5129,
       "url": "http://localhost:5129"
+    },
+    {
+      "name": "25-claude",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "HTTP=1",
+        "pnpm",
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5225"
+      ],
+      "port": 5225,
+      "url": "http://localhost:5225"
     }
   ]
 }
