@@ -12,6 +12,13 @@ const SNX: u32 = 256u;
 const SNZ: u32 = 128u;
 const SURF_TOTAL: u32 = 32768u; // 256 * 128
 
+// Pre-baked 512 x 256 world-space chromatic water caustics + foam shadow map
+// Domain extends +SUN_DIR.xz so slanted sunlight onto the deep bottom-right steel bowl never edge-clamps!
+const CAUSTIC_W: u32 = 512u;
+const CAUSTIC_H: u32 = 256u;
+const CAUSTIC_MIN: vec2f = vec2f(-1.14, -0.60);
+const CAUSTIC_SIZE: vec2f = vec2f(2.68, 1.44);
+
 // 2D floor puddle simulation grid (128 x 128) surrounding the bathtub for overflow spills!
 const PNX: u32 = 128u;
 const PNZ: u32 = 128u;

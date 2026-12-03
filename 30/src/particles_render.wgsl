@@ -113,7 +113,6 @@ fn fs_particle(in: PVsOut) -> @location(0) vec4f {
     a *= smoothstep(1.0, 0.55, r);
   }
 
-  let ac = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
-  col = pow(ac, vec3f(1.0 / 2.2));
-  return vec4f(col, clamp(a, 0.0, 1.0));
+  // Output linear HDR into hdrTex so bright splash droplets & fizz share bloom + ACES tonemapping!
+  return vec4f(max(col, vec3f(0.0)), clamp(a, 0.0, 1.0));
 }

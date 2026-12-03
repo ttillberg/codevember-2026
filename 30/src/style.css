@@ -554,6 +554,40 @@ canvas.orbiting { cursor: grabbing; }
   flex-shrink: 0;
 }
 
+/* Tiny bare 3D-tracked liters counter on the left of the tap valve (visible only while filling) */
+.water-meter {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+  pointer-events: none;
+  font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: rgba(28, 28, 28, 0.72);
+  opacity: 0;
+  transform: translate(calc(var(--x, -999px) - 100%), calc(var(--y, -999px) - 50%));
+  transition: opacity 260ms ease;
+  will-change: transform, opacity;
+}
+.water-meter.flowing {
+  opacity: 1;
+}
+.water-meter.offscreen {
+  opacity: 0;
+}
+.water-meter svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
 .fallback {
   position: fixed;
   inset: 0;
@@ -572,6 +606,8 @@ canvas.orbiting { cursor: grabbing; }
   .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
   .plate b { font-size: 36px; }
   .plate .head > i { font-size: 10px; }
+  .water-meter { font-size: 9px; padding-right: 9px; }
+  .water-meter svg { width: 10px; height: 10px; }
   .top-actions { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); gap: 6px; }
   .icon-btn { width: 32px; height: 32px; }
   .settings-pop { top: calc(100% + 24px); }

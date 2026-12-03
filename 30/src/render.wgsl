@@ -11,7 +11,7 @@ struct RenderUniforms {
   res: vec4f,         // width, height, 1/width, 1/height
   overflowMeta: vec4f,// x = spillIntensity (0..1), y = spillDirX, z = spillDirZ, w = sloshEnergy
   duckPos: vec4f,     // xyz = duck world pos, w = yaw radians
-  duckTilt: vec4f,    // x = pitch, y = roll, z = squish/bob, w = active
+  duckTilt: vec4f,    // x = pitch, y = roll, z = squish/bob, w = sceneFlags bitmask (1=hasFoam, 2=hasFloorBomb, 4=hasOverflowFoam)
 };
 
 struct TubeGeo {
@@ -26,6 +26,13 @@ struct TubeGeo {
 @group(0) @binding(5) var<storage, read> puddleBuf: array<vec4f>;
 @group(0) @binding(6) var<storage, read> tubeFluidBuf: array<vec4f>;
 @group(0) @binding(7) var<uniform> tubeGeo: TubeGeo;
+
+// Pre-baked world-space caustics + half-resolution volumetric water & steam textures (used by fs_main)
+@group(1) @binding(0) var linearSamp: sampler;
+@group(1) @binding(1) var causticTex: texture_2d<f32>;
+@group(1) @binding(2) var volScatterTex: texture_2d<f32>;
+@group(1) @binding(3) var volTransTex: texture_2d<f32>;
+@group(1) @binding(4) var volSteamTex: texture_2d<f32>;
 
 struct VsOut {
   @builtin(position) pos: vec4f,
@@ -131,9 +138,11 @@ fn calcWaveNormal(xz: vec2f, time: f32) -> vec3f {
   let hR = sampleWaveH(xz + vec2f(e, 0.0));
   let hB = sampleWaveH(xz - vec2f(0.0, e));
   let hF = sampleWaveH(xz + vec2f(0.0, e));
-  let microX = sin(xz.x * 16.0 + time * 1.6) * cos(xz.y * 14.0 - time * 1.2) * 0.011;
-  let microZ = cos(xz.x * 15.0 - time * 1.3) * sin(xz.y * 17.0 + time * 1.5) * 0.011;
-  return normalize(vec3f((hL - hR) * (0.78 / e) + microX, 1.0, (hB - hF) * (0.78 / e) + microZ));
+  let microX = sin(xz.x * 16.0 + time * 1.55) * cos(xz.y * 14.0 - time * 1.2) * 0.015
+             + sin(xz.x * 29.0 - xz.y * 19.0 + time * 2.1) * 0.006;
+  let microZ = cos(xz.x * 15.0 - time * 1.3) * sin(xz.y * 17.0 + time * 1.5) * 0.015
+             + cos(xz.x * 23.0 + xz.y * 27.0 - time * 1.9) * 0.006;
+  return normalize(vec3f((hL - hR) * (0.82 / e) + microX, 1.0, (hB - hF) * (0.82 / e) + microZ));
 }
 
 // 3D Sculpted Bath Foam Heightfield above waterY (driven by surfDyeBuf.a > 1.0 from Cloud Foam bombs!)
@@ -178,6 +187,28 @@ fn voronoiSphereMeters(xz: vec2f, cellSize: f32, seedZ: i32, density: f32) -> ve
   return vec2f(bestH, bestNorm);
 }
 
+// Fast micro-foam surface height for raymarch traversal (skips 1mm micro-grain until final normal/shading!)
+fn evalFoamHeightFast(xz: vec2f, waterY: f32, time: f32) -> vec2f {
+  let sd = sampleSurfDye2D(xz);
+  let rawThick = max(0.0, sd.a - 1.0);
+  if (rawThick <= 0.008) {
+    return vec2f(waterY - 0.05, 0.0);
+  }
+  let wallClip = smoothstep(0.006, -0.075, sdPillXZ(xz, TUB_HALF_SEG, TUB_INNER_R));
+  let pile = rawThick * wallClip;
+  if (pile <= 0.008) {
+    return vec2f(waterY - 0.05, 0.0);
+  }
+  let dDuck = length(xz - u.duckPos.xz);
+  let duckCradle = mix(0.25, 1.0, smoothstep(0.045, 0.145, dDuck));
+  let drift = vec2f(time * 0.018, -time * 0.014);
+  let m1 = 0.52 + 0.48 * valueNoise3(vec3f((xz.x + drift.x) * 4.6, 1.3, (xz.y + drift.y) * 4.6));
+  let m2 = 0.68 + 0.32 * valueNoise3(vec3f((xz.x - drift.y) * 11.5 + 3.1, 2.7, (xz.y + drift.x) * 11.5 - 2.4));
+  let edgeEase = smoothstep(0.01, 0.32, pile);
+  let basePillow = pile * 0.032 * m1 * m2 * duckCradle + 0.007 * edgeEase * duckCradle;
+  return vec2f(waterY + sampleWaveH(xz) + basePillow, pile);
+}
+
 fn evalFoamSurface(xz: vec2f, waterY: f32, time: f32) -> FoamSample {
   let sd = sampleSurfDye2D(xz);
   let rawThick = max(0.0, sd.a - 1.0);
@@ -219,26 +250,42 @@ fn foamCloud3D(p: vec3f) -> f32 {
 // Zero hard branches -> smooth scalloped cloud edges and rounded draping puffs (just white, no bubbles!).
 fn sdOverflowFoam(p: vec3f, waterY: f32, time: f32) -> f32 {
   let dOut = sdPillXZ(p.xz, TUB_HALF_SEG, TUB_OUTER_R);
+  let inFloorZone = p.y < 0.28;
+  let inRimZone = dOut > -0.10 && dOut < 0.24 && p.y > 0.02 && p.y < TUB_TOP_Y + 0.22;
+  if (!inFloorZone && !inRimZone) {
+    // Fast exact empty-space skip straight toward the floor layer or rim band (zero noise evaluations!)
+    let dToFloor = max(p.y - 0.26, 0.0);
+    let dToRim = max(max(dOut - 0.22, -0.10 - dOut), max(p.y - (TUB_TOP_Y + 0.20), 0.0));
+    return max(0.05, min(dToFloor, dToRim));
+  }
+
   let padFade = smoothstep(-0.14, 0.02, dOut);
-  let cloud = foamCloud3D(p + vec3f(0.0, time * 0.03, 0.0));
-  let microPuff = valueNoise3(p * 42.0) * 0.011;
+  var hasCloud = false;
+  var cloud = 0.0;
+  var microPuff = 0.0;
 
   // 1. Plush scalloped pure-white foam drifts resting on the studio floor (encoded in puddleBuf.a > 1.0)
   var dBest = 1e5;
-  if (p.y < 0.28) {
+  if (inFloorZone) {
     let pud = samplePuddle2D(p.xz);
     let flPile = max(0.0, pud.a - 1.0) * padFade;
-    let mask = smoothstep(0.015, 0.22, flPile);
-    // Soft dome profile that tapers smoothly to 0 at edges -> zero blocky grid cliffs!
-    let flH = (flPile * 0.064 + 0.022) * mask * (0.42 + 0.85 * cloud) + microPuff * mask;
-    // Distance is well-behaved everywhere (always >= p.y - flH, and pushed away cleanly where flH == 0)
-    let dFl = select(max(p.y + 0.025, 0.03), p.y - flH, flH > 0.0025);
-    dBest = min(dBest, dFl);
+    if (flPile > 0.015) {
+      cloud = foamCloud3D(p + vec3f(0.0, time * 0.03, 0.0));
+      microPuff = valueNoise3(p * 42.0) * 0.011;
+      hasCloud = true;
+      let mask = smoothstep(0.015, 0.22, flPile);
+      // Soft dome profile that tapers smoothly to 0 at edges -> zero blocky grid cliffs!
+      let flH = (flPile * 0.064 + 0.022) * mask * (0.42 + 0.85 * cloud) + microPuff * mask;
+      let dFl = select(max(p.y + 0.025, 0.03), p.y - flH, flH > 0.0025);
+      dBest = min(dBest, dFl);
+    } else {
+      dBest = min(dBest, max(p.y + 0.025, 0.045));
+    }
   }
 
   // 2. Organic billowing pure-white foam pillows cresting over & tumbling softly down the rounded rim!
   // Uses true 3D world-space cloud noise (NEVER constant along straight walls!) -> zero towel/curtain look!
-  if (dOut > -0.10 && dOut < 0.24 && p.y > 0.02 && p.y < TUB_TOP_Y + 0.22) {
+  if (inRimZone) {
     let spineX = clamp(p.x, -TUB_HALF_SEG, TUB_HALF_SEG);
     let outVec = vec2f(p.x - spineX, p.z);
     let outDir = outVec / max(length(outVec), 0.001);
@@ -247,6 +294,10 @@ fn sdOverflowFoam(p: vec3f, waterY: f32, time: f32) -> f32 {
     let rimTop = waterY + rimPile * 0.044;
     let overAmt = clamp((rimTop - (TUB_TOP_Y - 0.028)) * 8.0, 0.0, 1.0);
     if (overAmt > 0.015) {
+      if (!hasCloud) {
+        cloud = foamCloud3D(p + vec3f(0.0, time * 0.03, 0.0));
+        microPuff = valueNoise3(p * 42.0) * 0.011;
+      }
       // Independent organic spill tongues along the true 3D perimeter (varies smoothly along X & Z!)
       let rimP = vec3f(spineX + outDir.x * TUB_OUTER_R, TUB_TOP_Y, outDir.y * TUB_OUTER_R);
       let tongue = valueNoise3(rimP * 3.8 + vec3f(2.1, 0.0, -1.4)) * 0.65
@@ -368,41 +419,45 @@ fn compositeBubbleLayer(
     let span0 = max(0.0, cellSize - 2.0 * margin0);
     let cx0 = f32(cell.x) * cellSize + margin0 + h.x * span0;
     let cz0 = f32(cell.y) * cellSize + margin0 + h.y * span0;
-    // Organic patchy cluster mask so transparent bubbles gather naturally with calm smooth foam breathing between them
-    let cluster = smoothstep(0.28, 0.72, valueNoise3(vec3f(cx0 * 3.4, f32(seedZ) * 0.13, cz0 * 3.4)));
-    let localDensity = density * (0.28 + 0.72 * cluster);
-    if (h.z < localDensity) {
-      let sz = h.z / max(localDensity, 0.01);
-      var rad = mix(minR, maxR, sz);
-      let margin = min(rad + 0.002, cellSize * 0.46);
-      let span = max(0.0, cellSize - 2.0 * margin);
-      let cx = f32(cell.x) * cellSize + margin + h.x * span;
-      let cz = f32(cell.y) * cellSize + margin + h.y * span;
+    // Fast skip before 3D cluster noise when cell is outside tub or has no foam layer!
+    let sd0 = sampleSurfDye2D(vec2f(cx0, cz0));
+    if (sd0.a > 1.06 && sdPillXZ(vec2f(cx0, cz0), TUB_HALF_SEG, TUB_INNER_R) < 0.02) {
+      // Organic patchy cluster mask so transparent bubbles gather naturally with calm smooth foam breathing between them
+      let cluster = smoothstep(0.28, 0.72, valueNoise3(vec3f(cx0 * 3.4, f32(seedZ) * 0.13, cz0 * 3.4)));
+      let localDensity = density * (0.28 + 0.72 * cluster);
+      if (h.z < localDensity) {
+        let sz = h.z / max(localDensity, 0.01);
+        var rad = mix(minR, maxR, sz);
+        let margin = min(rad + 0.002, cellSize * 0.46);
+        let span = max(0.0, cellSize - 2.0 * margin);
+        let cx = f32(cell.x) * cellSize + margin + h.x * span;
+        let cz = f32(cell.y) * cellSize + margin + h.y * span;
 
-      let dPill = sdPillXZ(vec2f(cx, cz), TUB_HALF_SEG, TUB_INNER_R - rad * 0.82);
-      let dDuck = length(vec2f(cx, cz) - u.duckPos.xz);
-      if (dPill < 0.0 && dDuck > 0.082) {
-        let sd = sampleSurfDye2D(vec2f(cx, cz));
-        let thick = max(0.0, sd.a - 1.0);
-        if (thick > 0.08) {
-          rad *= smoothstep(0.06, 0.42, thick);
-          if (rad > 0.012) {
-            // Sit snugly right on the exact top crest of the soft white foam layer (never buried or floating!)
-            let foamTop = evalFoamSurface(vec2f(cx, cz), waterY, time).topY;
-            let bob = sin(time * 1.35 + h.x * 6.283 + h.y * 3.14) * 0.0022;
-            let center = vec3f(cx, foamTop + rad * 0.58 + yLift + bob, cz);
+        let dPill = sdPillXZ(vec2f(cx, cz), TUB_HALF_SEG, TUB_INNER_R - rad * 0.82);
+        let dDuck = length(vec2f(cx, cz) - u.duckPos.xz);
+        if (dPill < 0.0 && dDuck > 0.082) {
+          let sd = sampleSurfDye2D(vec2f(cx, cz));
+          let thick = max(0.0, sd.a - 1.0);
+          if (thick > 0.08) {
+            rad *= smoothstep(0.06, 0.42, thick);
+            if (rad > 0.012) {
+              // Sit snugly right on the exact top crest of the soft white foam layer (never buried or floating!)
+              let foamTop = evalFoamSurface(vec2f(cx, cz), waterY, time).topY;
+              let bob = sin(time * 1.35 + h.x * 6.283 + h.y * 3.14) * 0.0022;
+              let center = vec3f(cx, foamTop + rad * 0.58 + yLift + bob, cz);
 
-            let oc = ro - center;
-            let b = dot(oc, rd);
-            let c = dot(oc, oc) - rad * rad;
-            let disc = b * b - c;
-            if (disc > 0.0) {
-              let sq = sqrt(disc);
-              let tNear = -b - sq;
-              let tFar = -b + sq;
-              if (tNear > 0.005 && tNear < tOpaque) {
-                let tint = sd.rgb / max(sd.a, 0.001);
-                col = shadeSoapBubble(ro, rd, center, rad, tNear, tFar, tOpaque, col, tint, time);
+              let oc = ro - center;
+              let b = dot(oc, rd);
+              let c = dot(oc, oc) - rad * rad;
+              let disc = b * b - c;
+              if (disc > 0.0) {
+                let sq = sqrt(disc);
+                let tNear = -b - sq;
+                let tFar = -b + sq;
+                if (tNear > 0.005 && tNear < tOpaque) {
+                  let tint = sd.rgb / max(sd.a, 0.001);
+                  col = shadeSoapBubble(ro, rd, center, rad, tNear, tFar, tOpaque, col, tint, time);
+                }
               }
             }
           }
@@ -438,71 +493,6 @@ fn voronoiPore2D(p: vec2f) -> f32 {
     }
   }
   return sqrt(md);
-}
-
-// Physically-inspired animated cellular Voronoi ridge caustic layer!
-// Bright luminous web filaments form along cell boundaries & triple-junction nodes where refracted rays focus.
-fn voronoiCausticCell(p: vec2f, time: f32) -> f32 {
-  let n = floor(p);
-  let f = fract(p);
-  var d1 = 8.0;
-  var d2 = 8.0;
-  for (var j = -1; j <= 1; j = j + 1) {
-    for (var i = -1; i <= 1; i = i + 1) {
-      let g = vec2f(f32(i), f32(j));
-      let h = hash33(vec3u(vec3i(i32(n.x) + i + 4096, i32(n.y) + j + 4096, 19)));
-      let anim = vec2f(
-        sin(time * (0.95 + h.z * 0.45) + h.x * 6.28318),
-        cos(time * (0.85 + h.x * 0.45) + h.y * 6.28318)
-      ) * 0.36;
-      let o = vec2f(0.5) + anim;
-      let r = g + o - f;
-      let d = length(r);
-      if (d < d1) {
-        d2 = d1;
-        d1 = d;
-      } else if (d < d2) {
-        d2 = d;
-      }
-    }
-  }
-  // Sharp optical focusing filament along ridge (d2 - d1 -> 0) + bright triple-junction shimmer via d1!
-  let edge = d2 - d1;
-  let filament = exp(-edge * 7.8);
-  let vertexBoost = pow(clamp(d1 * 1.15, 0.0, 1.0), 3.0);
-  return filament * (0.65 + 0.75 * vertexBoost);
-}
-
-// Fast multi-layer chromatic water caustics driven by live 2D wave refraction!
-// Evaluates 2 Voronoi layers once + 1 dispersed sample for crisp prismatic R/G/B fringing at 2x speed!
-fn calcWaterCausticsRGB(xz: vec2f, waterY: f32, time: f32) -> vec3f {
-  let e = 0.026;
-  let hC = sampleWaveH(xz);
-  let hL = sampleWaveH(xz - vec2f(e, 0.0));
-  let hR = sampleWaveH(xz + vec2f(e, 0.0));
-  let hB = sampleWaveH(xz - vec2f(0.0, e));
-  let hF = sampleWaveH(xz + vec2f(0.0, e));
-  let wGrad = vec2f(hR - hL, hF - hB) * (0.5 / e);
-  let lapFocus = max(0.0, (4.0 * hC - hL - hR - hB - hF) * 24.0);
-
-  let depthScale = clamp(waterY * 1.1, 0.25, 0.85);
-  let base = xz + wGrad * (0.14 * depthScale);
-  let rot = mat2x2f(0.7986, -0.6018, 0.6018, 0.7986);
-  let disp = normalize(SUN_DIR.xz) * (0.013 * depthScale);
-
-  let pG1 = base * 6.4 + vec2f(time * 0.16, -time * 0.12);
-  let pG2 = (rot * base) * 9.8 + vec2f(-time * 0.19, time * 0.14);
-  let c1 = voronoiCausticCell(pG1, time);
-  let c2 = voronoiCausticCell(pG2, time * 1.15);
-  let c1Shift = voronoiCausticCell(pG1 + disp * 6.4, time);
-
-  let cG = c1 * 0.72 + c2 * 0.52;
-  let cR = c1Shift * 0.72 + c2 * 0.52;
-  let cB = max(0.0, (2.0 * c1 - c1Shift)) * 0.72 + c2 * 0.52;
-
-  var rgb = vec3f(cR, cG, cB);
-  rgb = pow(clamp(rgb, vec3f(0.0), vec3f(1.6)), vec3f(2.05)) * 1.12 + vec3f(lapFocus * 0.60);
-  return rgb;
 }
 
 // Multi-octave 3D fBm for cozy sunlit volumetric steam rising off the warm water
@@ -1250,33 +1240,36 @@ fn shadeDarkTub(p: vec3f, gN: vec3f, V: vec3f, waterY: f32, time: f32) -> vec3f 
 
   col += (SUN_COL * (aniso1 * 0.42 + specTight * 0.48) + vec3f(0.92, 0.97, 1.0) * specFill) * steelF0 * bowlAO;
 
-  // Crisp luminous Voronoi water caustics gleaming across sunlit open areas of the submerged steel basin!
-  // Bubbles & foam covering the water surface block direct sunlight -> no caustics + soft diffused shade below!
+  // Subtle, natural pre-baked Voronoi water caustics + soft foam floor shadow (1 hardware bilinear fetch!)
   if (submerge > 0.01) {
     let depth = max(0.0, waterY - p.y);
     let cPos = p.xz + SUN_DIR.xz * (depth / max(SUN_DIR.y, 0.25));
-    // 5-tap penumbra lookup of surface foam/bubble coverage right where the sun enters the water
-    let s0 = sampleSurfDye2D(cPos).a;
-    let s1 = sampleSurfDye2D(cPos + vec2f(0.045, 0.0)).a;
-    let s2 = sampleSurfDye2D(cPos - vec2f(0.045, 0.0)).a;
-    let s3 = sampleSurfDye2D(cPos + vec2f(0.0, 0.045)).a;
-    let s4 = sampleSurfDye2D(cPos - vec2f(0.0, 0.045)).a;
-    let foamCover = s0 * 0.40 + (s1 + s2 + s3 + s4) * 0.15;
+    let cUV = clamp((cPos - CAUSTIC_MIN) / CAUSTIC_SIZE, vec2f(0.001), vec2f(0.999));
+    let bakedC = textureSampleLevel(causticTex, linearSamp, cUV, 0.0);
 
     // Foam & bubble blanket completely blocks direct refracted caustics and casts a soft cozy floor shadow
-    let causticLight = 1.0 - smoothstep(0.24, 0.88, foamCover);
-    let foamFloorShade = mix(1.0, 0.62, smoothstep(0.62, 1.35, foamCover) * submerge);
-    col *= foamFloorShade;
+    col *= mix(1.0, bakedC.a, submerge);
 
-    if (causticLight > 0.005) {
-      let cRGB = calcWaterCausticsRGB(cPos, waterY, time);
+    let cRGB = bakedC.rgb * 4.0;
+    if (max(cRGB.r, max(cRGB.g, cRGB.b)) > 0.004) {
       let dyeSample = sampleDye3D(vec3f(p.x, min(waterY - 0.02, p.y + 0.06), p.z));
       let dyeNorm = dyeSample.rgb / max(dyeSample.a, 0.001);
       let dyeTint = pow(clamp(dyeNorm, vec3f(0.0), vec3f(1.0)), vec3f(1.6));
       let clarity = exp(-dyeSample.a * 0.48);
       let causticTint = mix(vec3f(0.72, 0.94, 1.0), dyeTint * 1.45, clamp(dyeSample.a * 0.80, 0.0, 0.92));
-      let upMask = 0.28 + 0.72 * clamp(N0.y * 0.8 + 0.2, 0.0, 1.0);
-      col += cRGB * causticTint * (submerge * upMask * causticLight * (0.16 + 0.30 * clarity));
+
+      // Fade caustics cleanly out toward the top waterline & vertical upper edges (sunlight hasn't focused yet!)
+      let maxDepth = max(0.06, waterY - TUB_FLOOR_THICK);
+      let topFade = smoothstep(0.025, min(0.24, maxDepth * 0.60), depth);
+      let wallFade = smoothstep(-0.04, 0.56, N0.y);
+      // Clip caustics gently where slanted sun ray enters outside the inner water perimeter
+      let sunInTub = smoothstep(0.04, -0.14, sdPillXZ(cPos, TUB_HALF_SEG, TUB_INNER_R));
+      // Subtle softening across the very bottom floor & outer perimeter so the shimmer feels delicate, not harsh
+      let botFade = mix(0.46, 0.92, smoothstep(TUB_FLOOR_THICK, TUB_FLOOR_THICK + 0.16, p.y));
+      let edgeSoft = mix(0.45, 1.0, smoothstep(0.0, -0.14, sdPillXZ(p.xz, TUB_HALF_SEG, TUB_INNER_R)));
+      let causticMask = submerge * topFade * wallFade * sunInTub * botFade * edgeSoft;
+
+      col += cRGB * causticTint * (causticMask * (0.11 + 0.21 * clarity));
     }
   }
 
@@ -1577,7 +1570,7 @@ fn shadeFloor(fp: vec3f, rd: vec3f, bgCol: vec3f, waterY: f32, time: f32, nBombs
   }
 
   // Soft spiral drain tube shadow & subtle colored liquid light transmission on the studio floor!
-  if (fp.x < -0.82 && fp.x > -7.2 && fp.z > -0.55 && fp.z < 1.35) {
+  if (fp.x < -0.84 && fp.x > -4.82 && fp.z > -0.36 && fp.z < 0.76) {
     let evGround = evalDrainTube(vec3f(fp.x, TUBE_OUTER_R, fp.z));
     let contactAO = mix(0.74, 1.0, smoothstep(-0.01, 0.075, evGround.d));
     // Cast soft shadow from raised spiral arches along SUN_DIR
@@ -1611,6 +1604,256 @@ fn acesTone(x: vec3f) -> vec3f {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
 }
 
+struct WaterVol {
+  scatter: vec3f,
+  trans: vec3f,
+};
+
+fn marchWaterVolume(
+  ro: vec3f,
+  rd: vec3f,
+  tStart: f32,
+  tEnd: f32,
+  waterY: f32,
+  tapOn: f32,
+  time: f32,
+  jitter: f32,
+  steps: i32
+) -> WaterVol {
+  let dt = (tEnd - tStart) / f32(steps);
+  var transmittance = vec3f(1.0);
+  var scatter = vec3f(0.0);
+  let tapImpactXZ = TAP_SPOUT_POS.xz;
+
+  for (var s = 0; s < steps; s = s + 1) {
+    let t = tStart + (f32(s) + jitter) * dt;
+    let p = ro + rd * t;
+    let dCav = sdInnerCavity(p);
+
+    if (dCav < 0.0) {
+      let wH = waterY + sampleWaveH(p.xz);
+      if (p.y <= wH) {
+        let dye = sampleDye3D(p);
+        let dens = dye.a;
+
+        // Realistic straight-down volumetric aerated whitewater plunge cone directly beneath spout!
+        var aeration = 0.0;
+        if (tapOn > 0.05) {
+          let depthBelowTap = wH - p.y;
+          if (depthBelowTap >= 0.0 && depthBelowTap < 0.28) {
+            let dHoriz = length(p.xz - tapImpactXZ);
+            let coneR = 0.020 + depthBelowTap * 0.30;
+            if (dHoriz < coneR) {
+              let radial = pow(1.0 - dHoriz / coneR, 1.55);
+              let vertFade = smoothstep(0.28, 0.02, depthBelowTap);
+              let churn = 0.45 + 0.55 * valueNoise3(p * 26.0 + vec3f(0.0, time * 8.5, 0.0));
+              aeration = radial * vertFade * churn * tapOn * 6.2;
+            }
+          }
+        }
+
+        let baseExt = vec3f(0.20, 0.08, 0.05);
+        let dyeAlbedo = pow(clamp(dye.rgb / max(dens, 0.001), vec3f(0.0), vec3f(1.0)), vec3f(2.0));
+        let colorAbsorb = (vec3f(1.06) - dyeAlbedo * 0.92) * (dens * 7.6);
+        let cloudScatter = dens * 3.1;
+
+        let depthBelow = clamp(wH - p.y, 0.0, 0.65);
+        let foamAbove = sampleSurfDye2D(p.xz + SUN_DIR.xz * (depthBelow / max(SUN_DIR.y, 0.25))).a;
+        let foamSunBlock = mix(1.0, 0.42, smoothstep(0.65, 1.40, foamAbove));
+        let sunDepth = exp(-depthBelow * (0.75 + dens * 1.05)) * foamSunBlock;
+
+        let stepTrans = exp(-(baseExt + colorAbsorb + vec3f(aeration * 0.72)) * dt);
+        let inLight = vec3f(0.38, 0.40, 0.44) + SUN_COL * (0.64 * sunDepth);
+        let dyeEmit = (dyeAlbedo * cloudScatter * 0.95 + vec3f(0.06, 0.11, 0.14) * 0.20) * inLight;
+        let aerEmit = vec3f(0.95, 0.98, 1.0) * aeration * (0.55 + 0.45 * sunDepth);
+
+        scatter += transmittance * (dyeEmit + aerEmit) * dt;
+        transmittance *= stepTrans;
+        if (max(transmittance.r, max(transmittance.g, transmittance.b)) < 0.015) {
+          break;
+        }
+      }
+    }
+  }
+
+  return WaterVol(scatter, transmittance);
+}
+
+struct VolOut {
+  @location(0) scatterDepth: vec4f, // rgb = water scatter, a = min(tOpaque, 100.0)
+  @location(1) trans: vec4f,        // rgb = water transmittance, a = hasWater (0/1)
+  @location(2) steam: vec4f,        // rgb = steam scatter, a = steamTrans
+};
+
+// Half-resolution (0.5x width x 0.5x height = 0.25x pixels) volumetric bathwater dye + warm rising steam pass!
+@fragment
+fn vol_fs(in: VsOut) -> VolOut {
+  let fovTan = u.camPos.w;
+  let aspect = u.camRight.w;
+  let time = u.camUp.w;
+  let waterY = u.camFwd.w;
+  let tapOn = u.fxMeta.x;
+  let drainOn = u.fxMeta.y;
+  let nBombs = u32(u.fxMeta.z + 0.5);
+
+  let ro = u.camPos.xyz;
+  let rd = normalize(
+    u.camFwd.xyz
+    + u.camRight.xyz * (in.ndc.x * aspect * fovTan)
+    + u.camUp.xyz * (in.ndc.y * fovTan)
+  );
+  let invRd = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
+
+  let tubBox = intersectBox(ro, invRd, BMIN - vec3f(0.02), BMAX + vec3f(0.06));
+  let hitTubBox = (tubBox.y > max(tubBox.x, 0.0)) && (waterY > 0.075);
+  let steamMin = vec3f(-1.28, waterY - 0.02, -0.72);
+  let steamMax = vec3f( 1.28, waterY + 0.68,  0.72);
+  let stHit = intersectBox(ro, invRd, steamMin, steamMax);
+  let hitSteamBox = (waterY > 0.14) && (stHit.y > max(stHit.x, 0.0));
+
+  var out: VolOut;
+  out.scatterDepth = vec4f(0.0, 0.0, 0.0, 100.0);
+  out.trans = vec4f(1.0, 1.0, 1.0, 0.0);
+  out.steam = vec4f(0.0, 0.0, 0.0, 1.0);
+  if (!hitTubBox && !hitSteamBox) {
+    return out;
+  }
+
+  // Smooth static Interleaved Gradient Noise -> zero temporal shimmer + clean bilinear upsampling
+  let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715))));
+
+  var tFloor = 1e6;
+  if (rd.y < -0.0005 && ro.y > 0.0) {
+    let tf = -ro.y / rd.y;
+    if (tf > 0.0 && tf < 24.0) {
+      tFloor = tf;
+    }
+  }
+
+  let glassBox = intersectBox(ro, invRd, vec3f(-1.16, 0.0, -0.60), vec3f(1.16, 0.76, 0.60));
+  var hitBackTub = false;
+  var tBackTub = 1e6;
+  var backDarkMask = 0.0;
+  if (glassBox.y > max(glassBox.x, 0.0)) {
+    var tb = max(glassBox.x, 0.005);
+    let tbMax = min(glassBox.y, tFloor);
+    for (var i = 0; i < 84; i = i + 1) {
+      if (tb >= tbMax) { break; }
+      let pb = ro + rd * tb;
+      let db = sdGlassTub(pb);
+      if (db < 0.0016) {
+        let outN = calcTubOutwardNormal(pb);
+        let facing = dot(outN, -rd);
+        let dMask = smoothstep(0.14, -0.08, facing);
+        if (dMask > 0.03) {
+          hitBackTub = true;
+          tBackTub = tb;
+          backDarkMask = dMask;
+          break;
+        }
+        tb += max(-db * 1.05, 0.011);
+      } else {
+        tb += max(db * 0.90, 0.005);
+      }
+    }
+  }
+
+  var tOpaque = select(tFloor, min(tFloor, tBackTub + 0.003), hitBackTub && backDarkMask > 0.80);
+  var hitOpaqueObj = false;
+
+  let sceneFlags = u32(u.duckTilt.w + 0.5);
+  let hasFloorBomb = (sceneFlags & 2u) != 0u;
+  let sceneMin = select(vec3f(-1.22, 0.0, -0.64), vec3f(-2.45, 0.0, -1.75), hasFloorBomb);
+  let sceneMax = select(vec3f( 1.22, 1.28, 0.64), vec3f( 2.45, 1.28, 1.75), hasFloorBomb);
+  let sceneBox = intersectBox(ro, invRd, sceneMin, sceneMax);
+  if (sceneBox.y > max(sceneBox.x, 0.0)) {
+    var t = max(sceneBox.x, 0.005);
+    let tMax = min(sceneBox.y, tOpaque);
+    for (var i = 0; i < 80; i = i + 1) {
+      if (t >= tMax) { break; }
+      let p = ro + rd * t;
+      let m = mapOpaque(p, time, waterY, drainOn, tapOn, nBombs);
+      if (m.d < 0.0014) {
+        tOpaque = t;
+        hitOpaqueObj = true;
+        break;
+      }
+      t += max(m.d * 0.66, 0.0024);
+    }
+  }
+
+  if (!hitOpaqueObj && hitBackTub && tBackTub < tFloor && backDarkMask > 0.5) {
+    tOpaque = min(tOpaque, tBackTub);
+  }
+
+  let refDepth = min(tOpaque, 100.0);
+  out.scatterDepth.a = refDepth;
+
+  // 1. Half-res 24-step volumetric 3D bathwater + vertical aerated tap plunge
+  if (hitTubBox) {
+    let tStart = max(tubBox.x, 0.005);
+    let tEnd = min(tubBox.y, tOpaque);
+    if (tEnd > tStart) {
+      let wv = marchWaterVolume(ro, rd, tStart, tEnd, waterY, tapOn, time, jitter, 24);
+      out.scatterDepth = vec4f(wv.scatter, refDepth);
+      out.trans = vec4f(wv.trans, 1.0);
+    }
+  }
+
+  // 2. Half-res 14-step warm volumetric steam rising off the bathwater
+  if (hitSteamBox) {
+    let sStart = max(stHit.x, 0.01);
+    let sEnd = min(stHit.y, tOpaque);
+    if (sEnd > sStart) {
+      let sSteps = 14;
+      let sdt = (sEnd - sStart) / f32(sSteps);
+      var steamTrans = 1.0;
+      var steamAccum = vec3f(0.0);
+      let warmth = smoothstep(0.14, 0.36, waterY) * (0.76 + 0.40 * tapOn);
+
+      for (var k = 0; k < sSteps; k = k + 1) {
+        let t = sStart + (f32(k) + jitter) * sdt;
+        let p = ro + rd * t;
+        let hAbove = p.y - waterY;
+        if (hAbove < 0.0 || hAbove > 0.68) { continue; }
+
+        let expand = hAbove * 0.32;
+        let dPill = sdPillXZ(p.xz - vec2f(hAbove * 0.12, -hAbove * 0.05), TUB_HALF_SEG, TUB_OUTER_R - 0.04 + expand);
+        let horizMask = smoothstep(0.08, -0.26, dPill);
+        if (horizMask <= 0.001) { continue; }
+
+        let vertMask = smoothstep(0.04, 0.22, hAbove) * pow(1.0 - clamp(hAbove / 0.68, 0.0, 1.0), 1.40);
+
+        let q = p * vec3f(2.1, 1.7, 2.1) + vec3f(-time * 0.08, -time * 0.25, time * 0.05);
+        let warp = vec3f(
+          valueNoise3(q * 0.9 + vec3f(1.3, 4.1, 2.7)) - 0.5,
+          0.0,
+          valueNoise3(q * 0.9 + vec3f(8.2, 1.9, 6.4)) - 0.5
+        );
+        let n = fbmSteam(q + warp * 1.35);
+        let wisp = smoothstep(0.32, 0.65, n);
+
+        let dens = wisp * horizMask * vertMask * warmth * 1.32;
+        if (dens > 0.002) {
+          let sunSample = valueNoise3((q + warp * 1.35 + SUN_DIR * 0.38));
+          let litFactor = clamp(0.68 + (n - sunSample) * 1.6, 0.32, 1.28);
+          let phaseHG = 0.95 + 0.35 * pow(max(dot(rd, SUN_DIR), 0.0), 3.0);
+          let steamCol = mix(vec3f(0.95, 0.96, 0.98), vec3f(1.48, 1.46, 1.42), litFactor) * phaseHG;
+
+          let alpha = 1.0 - exp(-dens * sdt * 2.25);
+          steamAccum += steamTrans * steamCol * alpha;
+          steamTrans *= (1.0 - alpha);
+          if (steamTrans < 0.25) { break; }
+        }
+      }
+
+      out.steam = vec4f(steamAccum, steamTrans);
+    }
+  }
+
+  return out;
+}
+
 struct FragOut {
   @location(0) color: vec4f,
   @builtin(frag_depth) depth: f32,
@@ -1625,7 +1868,6 @@ fn fs_main(in: VsOut) -> FragOut {
   let tapOn = u.fxMeta.x;
   let drainOn = u.fxMeta.y;
   let nBombs = u32(u.fxMeta.z + 0.5);
-  let frame = u32(u.fxMeta.w);
   let spillAmt = u.overflowMeta.x;
   let spillDir = u.overflowMeta.yz;
 
@@ -1637,8 +1879,8 @@ fn fs_main(in: VsOut) -> FragOut {
   );
   let invRd = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
 
-  let pix = vec2u(in.pos.xy);
-  let jitter = hash13(vec3u(pix.x, pix.y, frame & 31u));
+  let screenUV = in.pos.xy * u.res.zw;
+  let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715))));
 
   let bgCol = sampleBackdrop(in.ndc, rd);
   var baseCol = bgCol;
@@ -1654,9 +1896,12 @@ fn fs_main(in: VsOut) -> FragOut {
     }
   }
 
-  // 1b. Raymarch the DARK BACK SIDE of the two-material view-dependent bathtub!
-  //     (Facing toward camera = transparent jelly -> march smoothly through; facing away = dark back bowl!)
+  // 1b. Raymarch BOTH the transparent front wall & dark back side of the two-material view-dependent bathtub in ONE pass!
+  //     (Facing toward camera = transparent jelly -> record hitFrontTub & march through; facing away = dark back bowl!)
   let glassBox = intersectBox(ro, invRd, vec3f(-1.16, 0.0, -0.60), vec3f(1.16, 0.76, 0.60));
+  var hitFrontTub = false;
+  var tFrontTub = 1e6;
+  var frontClearMask = 0.0;
   var hitBackTub = false;
   var tBackTub = 1e6;
   var backDarkMask = 0.0;
@@ -1679,10 +1924,18 @@ fn fs_main(in: VsOut) -> FragOut {
           backHitPos = pb;
           break;
         }
+        if (!hitFrontTub) {
+          let cMask = smoothstep(-0.08, 0.14, facing);
+          if (cMask >= 0.02) {
+            hitFrontTub = true;
+            tFrontTub = tb;
+            frontClearMask = cMask;
+          }
+        }
         // Smoothly step through the transparent front wall (zero quantized grazing halo rings!)
         tb += max(-db * 1.05, 0.011);
       } else {
-        tb += max(db * 0.90, 0.005);
+        tb += select(max(db * 0.90, 0.005), max(db * 0.85, 0.004), !hitFrontTub);
       }
     }
   }
@@ -1691,7 +1944,11 @@ fn fs_main(in: VsOut) -> FragOut {
   var opaqueId = select(0, -1, hitFloor);
 
   // 2. Raymarch opaque objects (inline tap valve, white plastic drain fittings, duckie & carved bath bombs!)
-  let sceneBox = intersectBox(ro, invRd, vec3f(-2.45, 0.0, -1.75), vec3f(2.45, 1.28, 1.75));
+  let sceneFlags = u32(u.duckTilt.w + 0.5);
+  let hasFloorBomb = (sceneFlags & 2u) != 0u;
+  let sceneMin = select(vec3f(-1.22, 0.0, -0.64), vec3f(-2.45, 0.0, -1.75), hasFloorBomb);
+  let sceneMax = select(vec3f( 1.22, 1.28, 0.64), vec3f( 2.45, 1.28, 1.75), hasFloorBomb);
+  let sceneBox = intersectBox(ro, invRd, sceneMin, sceneMax);
   if (sceneBox.y > max(sceneBox.x, 0.0)) {
     var t = max(sceneBox.x, 0.005);
     let tMax = min(sceneBox.y, tOpaque);
@@ -1728,13 +1985,15 @@ fn fs_main(in: VsOut) -> FragOut {
   }
 
   var finalCol = baseCol;
+  // Snapshot opaque depth matching vol_fs before external spiral tube tweaks tOpaque
+  let volRefDepth = min(tOpaque, 100.0);
 
   // Pre-test Spiral Drain Tube hits (strictly OUTSIDE & underneath the tub -> never pokes into the basin!)
   var hitTube = false;
   var tTube = 1e6;
   var hitTube2 = false;
   var tTube2 = 1e6;
-  let tubeBox = intersectBox(ro, invRd, vec3f(-7.75, -0.02, -0.34), vec3f(-0.92, 0.48, 1.12));
+  let tubeBox = intersectBox(ro, invRd, vec3f(-4.66, -0.01, -0.23), vec3f(-0.92, 0.44, 0.59));
   if (tubeBox.y > max(tubeBox.x, 0.0)) {
     var tt = max(tubeBox.x, 0.005);
     let ttMax = min(tubeBox.y, tOpaque);
@@ -1799,62 +2058,46 @@ fn fs_main(in: VsOut) -> FragOut {
     }
 
     if (tEnd > tStart) {
-      let steps = 32;
-      let dt = (tEnd - tStart) / f32(steps);
+      // Depth-aware 4-tap bilateral upsample from half-resolution volumetric bathwater pass
+      let vDimU = textureDimensions(volScatterTex);
+      let vDim = vec2f(vDimU);
+      let vMax = vec2i(vDimU) - vec2i(1);
+      let vCoord = screenUV * vDim - vec2f(0.5);
+      let i0 = vec2i(floor(vCoord));
+      let f = fract(vCoord);
+
+      let c00 = clamp(i0, vec2i(0), vMax);
+      let c10 = clamp(i0 + vec2i(1, 0), vec2i(0), vMax);
+      let c01 = clamp(i0 + vec2i(0, 1), vec2i(0), vMax);
+      let c11 = clamp(i0 + vec2i(1, 1), vec2i(0), vMax);
+
+      let s00 = textureLoad(volScatterTex, c00, 0);
+      let s10 = textureLoad(volScatterTex, c10, 0);
+      let s01 = textureLoad(volScatterTex, c01, 0);
+      let s11 = textureLoad(volScatterTex, c11, 0);
+
+      let t00 = textureLoad(volTransTex, c00, 0);
+      let t10 = textureLoad(volTransTex, c10, 0);
+      let t01 = textureLoad(volTransTex, c01, 0);
+      let t11 = textureLoad(volTransTex, c11, 0);
+
+      let w00 = (1.0 - f.x) * (1.0 - f.y) * exp(-abs(volRefDepth - s00.a) * 18.0) * t00.a;
+      let w10 = f.x         * (1.0 - f.y) * exp(-abs(volRefDepth - s10.a) * 18.0) * t10.a;
+      let w01 = (1.0 - f.x) * f.y         * exp(-abs(volRefDepth - s01.a) * 18.0) * t01.a;
+      let w11 = f.x         * f.y         * exp(-abs(volRefDepth - s11.a) * 18.0) * t11.a;
+      let wSum = w00 + w10 + w01 + w11;
+
       var transmittance = vec3f(1.0);
       var scatter = vec3f(0.0);
-
-      let tapImpactXZ = TAP_SPOUT_POS.xz;
-
-      for (var s = 0; s < steps; s = s + 1) {
-        let t = tStart + (f32(s) + jitter) * dt;
-        let p = ro + rd * t;
-        let dCav = sdInnerCavity(p);
-
-        if (dCav < 0.0) {
-          let wH = waterY + sampleWaveH(p.xz);
-          if (p.y <= wH) {
-            let dye = sampleDye3D(p);
-            let dens = dye.a;
-
-            // Realistic straight-down volumetric aerated whitewater plunge cone directly beneath spout!
-            var aeration = 0.0;
-            if (tapOn > 0.05) {
-              let depthBelowTap = wH - p.y;
-              if (depthBelowTap >= 0.0 && depthBelowTap < 0.28) {
-                let dHoriz = length(p.xz - tapImpactXZ);
-                let coneR = 0.020 + depthBelowTap * 0.30;
-                if (dHoriz < coneR) {
-                  let radial = pow(1.0 - dHoriz / coneR, 1.55);
-                  let vertFade = smoothstep(0.28, 0.02, depthBelowTap);
-                  let churn = 0.45 + 0.55 * valueNoise3(p * 26.0 + vec3f(0.0, time * 8.5, 0.0));
-                  aeration = radial * vertFade * churn * tapOn * 6.2;
-                }
-              }
-            }
-
-            let baseExt = vec3f(0.20, 0.08, 0.05);
-            let dyeAlbedo = pow(clamp(dye.rgb / max(dens, 0.001), vec3f(0.0), vec3f(1.0)), vec3f(2.0));
-            let colorAbsorb = (vec3f(1.06) - dyeAlbedo * 0.92) * (dens * 7.6);
-            let cloudScatter = dens * 3.1;
-
-            let depthBelow = clamp(wH - p.y, 0.0, 0.65);
-            let foamAbove = sampleSurfDye2D(p.xz + SUN_DIR.xz * (depthBelow / max(SUN_DIR.y, 0.25))).a;
-            let foamSunBlock = mix(1.0, 0.42, smoothstep(0.65, 1.40, foamAbove));
-            let sunDepth = exp(-depthBelow * (0.75 + dens * 1.05)) * foamSunBlock;
-
-            let stepTrans = exp(-(baseExt + colorAbsorb + vec3f(aeration * 0.72)) * dt);
-            let inLight = vec3f(0.38, 0.40, 0.44) + SUN_COL * (0.64 * sunDepth);
-            let dyeEmit = (dyeAlbedo * cloudScatter * 0.95 + vec3f(0.06, 0.11, 0.14) * 0.20) * inLight;
-            let aerEmit = vec3f(0.95, 0.98, 1.0) * aeration * (0.55 + 0.45 * sunDepth);
-
-            scatter += transmittance * (dyeEmit + aerEmit) * dt;
-            transmittance *= stepTrans;
-            if (max(transmittance.r, max(transmittance.g, transmittance.b)) < 0.015) {
-              break;
-            }
-          }
-        }
+      if (wSum > 0.08) {
+        let invW = 1.0 / wSum;
+        scatter = (s00.rgb * w00 + s10.rgb * w10 + s01.rgb * w01 + s11.rgb * w11) * invW;
+        transmittance = (t00.rgb * w00 + t10.rgb * w10 + t01.rgb * w01 + t11.rgb * w11) * invW;
+      } else {
+        // Crisp 1-px silhouette fallback (duckie, bombs, plug, beaded chain) -> zero bilateral halos!
+        let wv = marchWaterVolume(ro, rd, tStart, tEnd, waterY, tapOn, time, jitter, 12);
+        scatter = wv.scatter;
+        transmittance = wv.trans;
       }
 
       // Keep the white drain plug & stainless-steel pull chain subtly readable even in deeply colored bathwater!
@@ -1866,14 +2109,29 @@ fn fs_main(in: VsOut) -> FragOut {
 
       finalCol = finalCol * transmittance + scatter;
 
-      // --- TOP WATER SURFACE: HIGH-RES MARBLED FOAM ART + LACY MICRO-PORES + GLOSSY REFLECTIONS ---
+      // --- TOP WATER SURFACE: HIGH-RES MARBLED FOAM ART + LACY MICRO-PORES + CRISP STUDIO WATER REFLECTIONS ---
       if (hitTopSurf) {
         let wN = calcWaveNormal(topSurfPos.xz, time);
         let ndv = max(dot(-rd, wN), 0.0);
-        let fres = 0.022 + 0.40 * pow(1.0 - ndv, 4.5);
-        let envR = sampleJellyEnv(reflect(rd, wN));
-        let H = normalize(SUN_DIR - rd);
-        let spark = pow(max(dot(wN, H), 0.0), 210.0) * 1.75;
+        let fres = 0.026 + 0.36 * pow(1.0 - ndv, 4.2);
+        let reflDir = reflect(rd, wN);
+        var envR = sampleJellyEnv(reflDir);
+
+        // Subtle crisp architectural skylight & gallery window reflections rippling naturally across clear water
+        let skyWinDir = normalize(vec3f(-0.32, 0.66, -0.68));
+        let skyPatchDir = normalize(vec3f(-0.46, 0.48, -0.75));
+        let wallRecess = smoothstep(0.0, -0.09, sdPillXZ(topSurfPos.xz, TUB_HALF_SEG, TUB_INNER_R));
+        let softPatch = smoothstep(0.945, 0.992, dot(reflDir, skyPatchDir)) * wallRecess;
+        let skyWindow = smoothstep(0.90, 0.985, dot(reflDir, skyWinDir)) * wallRecess;
+        envR += vec3f(0.95, 1.00, 1.06) * (softPatch * 0.85 + skyWindow * 0.65);
+
+        // Crisp sparkling specular glints on tilted wave crests & ripples (triggers subtle optical bloom!)
+        let HSun = normalize(SUN_DIR - rd);
+        let HSky = normalize(skyWinDir - rd);
+        let sparkSun = pow(max(dot(wN, HSun), 0.0), 210.0) * 1.9;
+        let sparkRipple = pow(max(dot(wN, HSky), 0.0), 380.0) * 1.45 * wallRecess;
+        let sparkSheen  = pow(max(dot(wN, HSky), 0.0), 64.0) * 0.045 * wallRecess;
+        let waterSpec = SUN_COL * sparkSun + vec3f(1.05, 1.08, 1.12) * (sparkRipple + sparkSheen);
 
         let sd = sampleSurfDye2D(topSurfPos.xz);
         let rawFoam = clamp(sd.a, 0.0, 1.0);
@@ -1891,17 +2149,20 @@ fn fs_main(in: VsOut) -> FragOut {
           let foamLit = foamLin * (vec3f(0.45, 0.46, 0.48) + SUN_COL * (0.58 * foamNdl + 0.16));
           let cover = smoothstep(0.015, 0.58, rawFoam) * mix(0.38, 1.0, lacyMask) * select(0.92, 0.48, isDrainHw);
           finalCol = mix(finalCol, foamLit, cover);
-          finalCol = mix(finalCol, envR, fres * (1.0 - cover * 0.68)) + SUN_COL * spark * (1.0 - cover * 0.72);
+          finalCol = mix(finalCol, envR, fres * (1.0 - cover * 0.72)) + waterSpec * (1.0 - cover * 0.76);
         } else {
-          finalCol = mix(finalCol, envR, fres) + SUN_COL * spark;
+          finalCol = mix(finalCol, envR, fres) + waterSpec;
         }
       }
     }
   }
 
+  let hasFoam = (sceneFlags & 1u) != 0u;
+  let hasOverflowFoam = (sceneFlags & 4u) != 0u;
+
   // 3b. 3D SCULPTED BILLOWING BATH FOAM CLOUDS WITH BIG PLUMP SOAP BUBBLES!
-  if (waterY > 0.09) {
-    let fTopMax = max(waterY + 0.36, TUB_TOP_Y + 0.22);
+  if (hasFoam && waterY > 0.09) {
+    let fTopMax = waterY + 0.16;
     let fBox = intersectBox(ro, invRd, vec3f(-1.12, waterY - 0.004, -0.58), vec3f(1.12, fTopMax, 0.58));
     if (fBox.y > max(fBox.x, 0.0)) {
       var tf = max(fBox.x, 0.005);
@@ -1910,19 +2171,19 @@ fn fs_main(in: VsOut) -> FragOut {
       var hitFoam = false;
       var hitFoamT = tf;
 
-      for (var i = 0; i < 52; i = i + 1) {
+      for (var i = 0; i < 44; i = i + 1) {
         if (tf >= tfEnd) { break; }
         let pf = ro + rd * tf;
-        let fs = evalFoamSurface(pf.xz, waterY, time);
-        if (fs.pile > 0.015 && pf.y <= fs.topY && pf.y >= waterY - 0.004) {
-          // 4 binary refinement steps for razor-crisp big spherical bubble silhouettes!
+        let fh = evalFoamHeightFast(pf.xz, waterY, time);
+        if (fh.y > 0.015 && pf.y <= fh.x && pf.y >= waterY - 0.004) {
+          // 4 binary refinement steps for silky-crisp foam silhouettes
           var lo = prevTf;
           var hi = tf;
           for (var b = 0; b < 4; b = b + 1) {
             let mid = 0.5 * (lo + hi);
             let pm = ro + rd * mid;
-            let fsm = evalFoamSurface(pm.xz, waterY, time);
-            if (fsm.pile > 0.015 && pm.y <= fsm.topY) {
+            let fhm = evalFoamHeightFast(pm.xz, waterY, time);
+            if (fhm.y > 0.015 && pm.y <= fhm.x) {
               hi = mid;
             } else {
               lo = mid;
@@ -1933,7 +2194,7 @@ fn fs_main(in: VsOut) -> FragOut {
           break;
         }
         prevTf = tf;
-        let stepLen = select(max((pf.y - fs.topY) * 0.42, 0.0045), 0.042, fs.pile <= 0.012);
+        let stepLen = select(max((pf.y - fh.x) * 0.48, 0.0055), 0.048, fh.y <= 0.012);
         tf += stepLen;
       }
 
@@ -1971,7 +2232,7 @@ fn fs_main(in: VsOut) -> FragOut {
     }
 
     // 3c. AIRY, DELICATE CRYSTAL-TRANSPARENT 3D SOAP BUBBLES PERCHED LIGHTLY ON THE SOFT FOAM LAYER!
-    let bubBox = intersectBox(ro, invRd, vec3f(-1.12, waterY, -0.58), vec3f(1.12, max(waterY + 0.32, TUB_TOP_Y + 0.20), 0.58));
+    let bubBox = intersectBox(ro, invRd, vec3f(-1.12, waterY, -0.58), vec3f(1.12, waterY + 0.24, 0.58));
     if (bubBox.y > max(bubBox.x, 0.0)) {
       let bStart = max(bubBox.x, 0.005);
       let bEnd = min(bubBox.y, tOpaque);
@@ -1985,50 +2246,57 @@ fn fs_main(in: VsOut) -> FragOut {
   }
 
   // 3d. PURE-WHITE WHIPPED FOAM OVERFLOWING OVER THE RIM & PILING ON THE STUDIO FLOOR (JUST WHITE, NO BUBBLES!)
-  let ovBox = intersectBox(ro, invRd, vec3f(-2.25, -0.005, -1.60), vec3f(2.25, TUB_TOP_Y + 0.22, 1.60));
-  if (ovBox.y > max(ovBox.x, 0.0)) {
-    var tov = max(ovBox.x, 0.005);
-    let tovEnd = min(ovBox.y, tOpaque);
-    var prevTov = tov;
-    var hitOv = false;
-    var hitOvT = tov;
-    for (var i = 0; i < 64; i = i + 1) {
-      if (tov >= tovEnd) { break; }
-      let po = ro + rd * tov;
-      let dov = sdOverflowFoam(po, waterY, time);
-      if (dov < 0.0022) {
-        // 4 binary refinement steps -> silky-smooth organic cloud silhouettes with zero grid stepping!
-        var lo = prevTov;
-        var hi = tov;
-        for (var b = 0; b < 4; b = b + 1) {
-          let mid = 0.5 * (lo + hi);
-          if (sdOverflowFoam(ro + rd * mid, waterY, time) < 0.001) {
-            hi = mid;
-          } else {
-            lo = mid;
+  if (hasOverflowFoam) {
+    let ovRimBox = intersectBox(ro, invRd, vec3f(-1.38, 0.02, -0.82), vec3f(1.38, TUB_TOP_Y + 0.22, 0.82));
+    let ovFloorBox = intersectBox(ro, invRd, vec3f(-2.25, -0.005, -1.60), vec3f(2.25, 0.25, 1.60));
+    let hitOvRim = ovRimBox.y > max(ovRimBox.x, 0.0);
+    let hitOvFloor = ovFloorBox.y > max(ovFloorBox.x, 0.0);
+    if (hitOvRim || hitOvFloor) {
+      let ovStart = select(ovFloorBox.x, select(ovRimBox.x, min(ovRimBox.x, ovFloorBox.x), hitOvFloor), hitOvRim);
+      let ovEndRaw = select(ovFloorBox.y, select(ovRimBox.y, max(ovRimBox.y, ovFloorBox.y), hitOvFloor), hitOvRim);
+      var tov = max(ovStart, 0.005);
+      let tovEnd = min(ovEndRaw, tOpaque);
+      var prevTov = tov;
+      var hitOv = false;
+      var hitOvT = tov;
+      for (var i = 0; i < 48; i = i + 1) {
+        if (tov >= tovEnd) { break; }
+        let po = ro + rd * tov;
+        let dov = sdOverflowFoam(po, waterY, time);
+        if (dov < 0.0022) {
+          // 4 binary refinement steps -> silky-smooth organic cloud silhouettes with zero grid stepping!
+          var lo = prevTov;
+          var hi = tov;
+          for (var b = 0; b < 4; b = b + 1) {
+            let mid = 0.5 * (lo + hi);
+            if (sdOverflowFoam(ro + rd * mid, waterY, time) < 0.001) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
           }
+          hitOv = true;
+          hitOvT = hi;
+          break;
         }
-        hitOv = true;
-        hitOvT = hi;
-        break;
+        prevTov = tov;
+        tov += clamp(dov * 0.55, 0.007, 0.14);
       }
-      prevTov = tov;
-      tov += clamp(dov * 0.48, 0.007, 0.055);
-    }
-    if (hitOv) {
-      let po = ro + rd * hitOvT;
-      let e = 0.005;
-      let k0 = vec3f( 1.0, -1.0, -1.0);
-      let k1 = vec3f(-1.0, -1.0,  1.0);
-      let k2 = vec3f(-1.0,  1.0, -1.0);
-      let k3 = vec3f( 1.0,  1.0,  1.0);
-      let gOv = k0 * sdOverflowFoam(po + k0 * e, waterY, time)
-              + k1 * sdOverflowFoam(po + k1 * e, waterY, time)
-              + k2 * sdOverflowFoam(po + k2 * e, waterY, time)
-              + k3 * sdOverflowFoam(po + k3 * e, waterY, time);
-      let ovN = normalize(gOv + vec3f(0.0, 0.001, 0.0));
-      finalCol = shadePureWhiteFoam(po, ovN, rd);
-      tOpaque = min(tOpaque, hitOvT);
+      if (hitOv) {
+        let po = ro + rd * hitOvT;
+        let e = 0.005;
+        let k0 = vec3f( 1.0, -1.0, -1.0);
+        let k1 = vec3f(-1.0, -1.0,  1.0);
+        let k2 = vec3f(-1.0,  1.0, -1.0);
+        let k3 = vec3f( 1.0,  1.0,  1.0);
+        let gOv = k0 * sdOverflowFoam(po + k0 * e, waterY, time)
+                + k1 * sdOverflowFoam(po + k1 * e, waterY, time)
+                + k2 * sdOverflowFoam(po + k2 * e, waterY, time)
+                + k3 * sdOverflowFoam(po + k3 * e, waterY, time);
+        let ovN = normalize(gOv + vec3f(0.0, 0.001, 0.0));
+        finalCol = shadePureWhiteFoam(po, ovN, rd);
+        tOpaque = min(tOpaque, hitOvT);
+      }
     }
   }
 
@@ -2088,67 +2356,51 @@ fn fs_main(in: VsOut) -> FragOut {
   }
 
   // 5. TRANSPARENT GLOSSY JELLY-PLASTIC FRONT SIDE OF THE BATHTUB SHELL!
-  //    (Back side facing away from camera was already shaded as dark resin behind the water!)
-  if (glassBox.y > max(glassBox.x, 0.0)) {
-    var tg = max(glassBox.x, 0.005);
-    let tgMax = min(glassBox.y, min(tOpaque, tBackTub - 0.004));
+  //    (Reuses hitFrontTub captured during Step 1b -> zero duplicate raymarch loop!)
+  if (hitFrontTub && tFrontTub < min(tOpaque, tBackTub - 0.004)) {
+    let pg = ro + rd * tFrontTub;
+    let clearMask = frontClearMask;
+    let gN = calcGlassNormal(pg);
+    let frontFacing = dot(gN, -rd) >= 0.0;
+    let N = select(-gN, gN, frontFacing);
+    let ndv = max(dot(N, -rd), 0.0);
 
-    for (var i = 0; i < 68; i = i + 1) {
-      if (tg >= tgMax) { break; }
-      let pg = ro + rd * tg;
-      let dg = sdGlassTub(pg);
-      if (dg < 0.0016) {
-        let outN = calcTubOutwardNormal(pg);
-        let facing = dot(outN, -rd);
-        let clearMask = smoothstep(-0.08, 0.14, facing);
-        if (clearMask < 0.02) { break; }
+    // Dielectric glossy acrylic / jelly-resin Fresnel (IOR ~ 1.49 -> F0 = 0.04)
+    let fres = 0.04 + 0.86 * pow(1.0 - ndv, 4.0);
+    let graze = pow(1.0 - ndv, 2.4);
+    let rolledLip = smoothstep(0.068, 0.0, abs(pg.y - TUB_RIM_CY));
+    let lowerBelly = smoothstep(0.32, 0.04, pg.y);
 
-        let gN = calcGlassNormal(pg);
-        let frontFacing = dot(gN, -rd) >= 0.0;
-        let N = select(-gN, gN, frontFacing);
-        let ndv = max(dot(N, -rd), 0.0);
+    let jellyMilky = vec3f(0.95, 0.975, 0.985);
+    let envR = sampleJellyEnv(reflect(rd, N));
 
-        // Dielectric glossy acrylic / jelly-resin Fresnel (IOR ~ 1.49 -> F0 = 0.04)
-        let fres = 0.04 + 0.86 * pow(1.0 - ndv, 4.0);
-        let graze = pow(1.0 - ndv, 2.4);
-        let rolledLip = smoothstep(0.068, 0.0, abs(pg.y - TUB_RIM_CY));
-        let lowerBelly = smoothstep(0.32, 0.04, pg.y);
+    let H1 = normalize(SUN_DIR - rd);
+    let H2 = normalize(normalize(vec3f(-0.68, 0.56, 0.48)) - rd);
+    let H3 = normalize(normalize(vec3f(0.18, 0.94, 0.28)) - rd);
+    let specSharp = pow(max(dot(N, H1), 0.0), 340.0) * select(0.55, 2.85, frontFacing);
+    let specPlush = pow(max(dot(N, H1), 0.0), 42.0) * select(0.12, 0.34, frontFacing);
+    let specFill  = pow(max(dot(N, H2), 0.0), 130.0) * select(0.24, 1.10, frontFacing);
+    let specTop   = pow(max(dot(N, H3), 0.0), 160.0) * select(0.18, 0.95, frontFacing) * (0.35 + 0.65 * rolledLip);
 
-        let jellyMilky = vec3f(0.95, 0.975, 0.985);
-        let envR = sampleJellyEnv(reflect(rd, N));
+    let jellyEdge = vec3f(0.74, 0.84, 0.89);
+    let bodyMask = clamp(graze * 0.62 + rolledLip * 0.45 + lowerBelly * 0.16, 0.0, 0.82);
+    var jellyCol = finalCol * mix(vec3f(0.96, 0.98, 0.99), jellyEdge, bodyMask * 0.52);
 
-        let H1 = normalize(SUN_DIR - rd);
-        let H2 = normalize(normalize(vec3f(-0.68, 0.56, 0.48)) - rd);
-        let H3 = normalize(normalize(vec3f(0.18, 0.94, 0.28)) - rd);
-        let specSharp = pow(max(dot(N, H1), 0.0), 340.0) * select(0.55, 2.85, frontFacing);
-        let specPlush = pow(max(dot(N, H1), 0.0), 42.0) * select(0.12, 0.34, frontFacing);
-        let specFill  = pow(max(dot(N, H2), 0.0), 130.0) * select(0.24, 1.10, frontFacing);
-        let specTop   = pow(max(dot(N, H3), 0.0), 160.0) * select(0.18, 0.95, frontFacing) * (0.35 + 0.65 * rolledLip);
+    let sssGlow = (graze * 0.48 + rolledLip * 0.52) * (0.45 + 0.55 * max(dot(N, SUN_DIR) * 0.5 + 0.5, 0.0));
+    jellyCol = mix(jellyCol, jellyMilky * (0.90 + 0.22 * max(N.y, 0.0)), sssGlow * select(0.10, 0.24, frontFacing));
 
-        let jellyEdge = vec3f(0.74, 0.84, 0.89);
-        let bodyMask = clamp(graze * 0.62 + rolledLip * 0.45 + lowerBelly * 0.16, 0.0, 0.82);
-        var jellyCol = finalCol * mix(vec3f(0.96, 0.98, 0.99), jellyEdge, bodyMask * 0.52);
+    jellyCol = mix(jellyCol, envR, fres * select(0.22, 0.62, frontFacing));
+    jellyCol += SUN_COL * (specSharp * 1.15 + specPlush * 1.25) + vec3f(0.97, 0.99, 1.0) * (specFill * 1.15 + specTop * 1.20);
 
-        let sssGlow = (graze * 0.48 + rolledLip * 0.52) * (0.45 + 0.55 * max(dot(N, SUN_DIR) * 0.5 + 0.5, 0.0));
-        jellyCol = mix(jellyCol, jellyMilky * (0.90 + 0.22 * max(N.y, 0.0)), sssGlow * select(0.10, 0.24, frontFacing));
-
-        jellyCol = mix(jellyCol, envR, fres * select(0.22, 0.62, frontFacing));
-        jellyCol += SUN_COL * (specSharp * 1.15 + specPlush * 1.25) + vec3f(0.97, 0.99, 1.0) * (specFill * 1.15 + specTop * 1.20);
-
-        if (frontFacing && spillAmt > 0.02 && pg.y < TUB_TOP_Y) {
-          let outDir = normalize(vec2f(pg.x - clamp(pg.x, -TUB_HALF_SEG, TUB_HALF_SEG), pg.z) + vec2f(1e-4));
-          let dirAlign = clamp(0.42 + 0.58 * dot(outDir, spillDir), 0.15, 1.0);
-          let rivNoise = valueNoise3(vec3f(pg.x * 16.0, pg.y * 5.0 + time * 4.5, pg.z * 16.0));
-          let riv = smoothstep(0.56, 0.80, rivNoise) * spillAmt * dirAlign;
-          jellyCol += vec3f(0.45, 0.52, 0.56) * riv * (0.4 + 0.8 * pow(max(dot(N, H1), 0.0), 48.0));
-        }
-
-        finalCol = mix(finalCol, jellyCol, clearMask);
-        break;
-      } else {
-        tg += max(dg * 0.85, 0.004);
-      }
+    if (frontFacing && spillAmt > 0.02 && pg.y < TUB_TOP_Y) {
+      let outDir = normalize(vec2f(pg.x - clamp(pg.x, -TUB_HALF_SEG, TUB_HALF_SEG), pg.z) + vec2f(1e-4));
+      let dirAlign = clamp(0.42 + 0.58 * dot(outDir, spillDir), 0.15, 1.0);
+      let rivNoise = valueNoise3(vec3f(pg.x * 16.0, pg.y * 5.0 + time * 4.5, pg.z * 16.0));
+      let riv = smoothstep(0.56, 0.80, rivNoise) * spillAmt * dirAlign;
+      jellyCol += vec3f(0.45, 0.52, 0.56) * riv * (0.4 + 0.8 * pow(max(dot(N, H1), 0.0), 48.0));
     }
+
+    finalCol = mix(finalCol, jellyCol, clearMask);
   }
 
   // 5b. CLEAR GLOSSY SPIRAL DRAIN TUBE (back-to-front compositing when beside or in front of bathtub!)
@@ -2160,66 +2412,14 @@ fn fs_main(in: VsOut) -> FragOut {
     tOpaque = min(tOpaque, tTube);
   }
 
-  // 6. COZY VOLUMETRIC WARM STEAM RISING GENTLY OFF THE BATHWATER!
+  // 6. COZY VOLUMETRIC WARM STEAM RISING GENTLY OFF THE BATHWATER (1-tap hardware bilinear lookup!)
   if (waterY > 0.14) {
-    let steamMin = vec3f(-1.28, waterY - 0.02, -0.72);
-    let steamMax = vec3f( 1.28, waterY + 0.68,  0.72);
-    let stHit = intersectBox(ro, invRd, steamMin, steamMax);
-    if (stHit.y > max(stHit.x, 0.0)) {
-      let sStart = max(stHit.x, 0.01);
-      let sEnd = min(stHit.y, tOpaque);
-      if (sEnd > sStart) {
-        let sSteps = 14;
-        let sdt = (sEnd - sStart) / f32(sSteps);
-        var steamTrans = 1.0;
-        var steamAccum = vec3f(0.0);
-
-        let warmth = smoothstep(0.14, 0.36, waterY) * (0.76 + 0.40 * tapOn);
-
-        for (var k = 0; k < sSteps; k = k + 1) {
-          let t = sStart + (f32(k) + jitter) * sdt;
-          let p = ro + rd * t;
-          let hAbove = p.y - waterY;
-          if (hAbove < 0.0 || hAbove > 0.68) { continue; }
-
-          let expand = hAbove * 0.32;
-          let dPill = sdPillXZ(p.xz - vec2f(hAbove * 0.12, -hAbove * 0.05), TUB_HALF_SEG, TUB_OUTER_R - 0.04 + expand);
-          let horizMask = smoothstep(0.08, -0.26, dPill);
-          if (horizMask <= 0.001) { continue; }
-
-          // Keep steam whisper-clear right at bomb-top height (0..0.15) and form gently rising wisps above!
-          let vertMask = smoothstep(0.04, 0.22, hAbove) * pow(1.0 - clamp(hAbove / 0.68, 0.0, 1.0), 1.40);
-
-          let q = p * vec3f(2.1, 1.7, 2.1) + vec3f(-time * 0.08, -time * 0.25, time * 0.05);
-          let warp = vec3f(
-            valueNoise3(q * 0.9 + vec3f(1.3, 4.1, 2.7)) - 0.5,
-            0.0,
-            valueNoise3(q * 0.9 + vec3f(8.2, 1.9, 6.4)) - 0.5
-          );
-          let n = fbmSteam(q + warp * 1.35);
-          let wisp = smoothstep(0.32, 0.65, n);
-
-          let dens = wisp * horizMask * vertMask * warmth * 1.32;
-          if (dens > 0.002) {
-            let sunSample = valueNoise3((q + warp * 1.35 + SUN_DIR * 0.38));
-            let litFactor = clamp(0.68 + (n - sunSample) * 1.6, 0.32, 1.28);
-            let phaseHG = 0.95 + 0.35 * pow(max(dot(rd, SUN_DIR), 0.0), 3.0);
-            let steamCol = mix(vec3f(0.95, 0.96, 0.98), vec3f(1.48, 1.46, 1.42), litFactor) * phaseHG;
-
-            let alpha = 1.0 - exp(-dens * sdt * 2.25);
-            steamAccum += steamTrans * steamCol * alpha;
-            steamTrans *= (1.0 - alpha);
-            if (steamTrans < 0.25) { break; }
-          }
-        }
-
-        finalCol = finalCol * steamTrans + steamAccum;
-      }
-    }
+    let st = textureSampleLevel(volSteamTex, linearSamp, screenUV, 0.0);
+    finalCol = finalCol * st.a + st.rgb;
   }
 
-  finalCol = acesTone(finalCol * 1.08);
-  finalCol = pow(finalCol, vec3f(1.0 / 2.2));
+  // Output linear HDR directly -> multi-pass bloom & ACES tonemap run in post.wgsl!
+  finalCol = max(finalCol, vec3f(0.0));
 
   var outDepth = 0.99999;
   if (tOpaque < 1e5) {

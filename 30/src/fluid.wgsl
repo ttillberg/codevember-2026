@@ -36,6 +36,7 @@ struct Counters {
 @group(0) @binding(16) var<storage, read_write> puddleDst: array<vec4f>;
 @group(0) @binding(17) var<storage, read> tubeFluidSrc: array<vec4f>;
 @group(0) @binding(18) var<storage, read_write> tubeFluidDst: array<vec4f>;
+@group(0) @binding(19) var causticTexOut: texture_storage_2d<rgba8unorm, write>;
 
 const EMPTY_FLUSH_Y: f32 = TUB_FLOOR_THICK + 0.022;
 
@@ -1218,4 +1219,99 @@ fn update_particles(@builtin(global_invocation_id) gid: vec3u) {
 
   pt.packed = packMeta(kind, life, col);
   particles[idx] = pt;
+}
+
+// -----------------------------------------------------------------------------
+// 9. Pre-baked 512 x 256 World-Space Chromatic Caustics + Foam Shadow Map
+//    Runs once per frame (~131K compute threads) instead of millions of 2x-DPR fragment pixels!
+// -----------------------------------------------------------------------------
+fn voronoiCausticCellFluid(p: vec2f, time: f32) -> f32 {
+  let n = floor(p);
+  let f = fract(p);
+  var d1 = 8.0;
+  var d2 = 8.0;
+  for (var j = -1; j <= 1; j = j + 1) {
+    for (var i = -1; i <= 1; i = i + 1) {
+      let g = vec2f(f32(i), f32(j));
+      let h = hash33(vec3u(vec3i(i32(n.x) + i + 4096, i32(n.y) + j + 4096, 19)));
+      let anim = vec2f(
+        sin(time * (0.95 + h.z * 0.45) + h.x * 6.28318),
+        cos(time * (0.85 + h.x * 0.45) + h.y * 6.28318)
+      ) * 0.36;
+      let o = vec2f(0.5) + anim;
+      let r = g + o - f;
+      let d = length(r);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  let edge = d2 - d1;
+  let filament = exp(-edge * 7.8);
+  let vertexBoost = pow(clamp(d1 * 1.15, 0.0, 1.0), 3.0);
+  return filament * (0.65 + 0.75 * vertexBoost);
+}
+
+@compute @workgroup_size(8, 8)
+fn bake_caustics(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= CAUSTIC_W || gid.y >= CAUSTIC_H) { return; }
+
+  let waterY = sim.waterMeta.x;
+  let time = sim.timeMeta.x;
+  if (waterY <= 0.09) {
+    textureStore(causticTexOut, vec2i(gid.xy), vec4f(0.0, 0.0, 0.0, 1.0));
+    return;
+  }
+
+  let xz = vec2f(
+    CAUSTIC_MIN.x + ((f32(gid.x) + 0.5) / f32(CAUSTIC_W)) * CAUSTIC_SIZE.x,
+    CAUSTIC_MIN.y + ((f32(gid.y) + 0.5) / f32(CAUSTIC_H)) * CAUSTIC_SIZE.y
+  );
+
+  // 5-tap penumbra lookup of surface foam/bubble coverage right where sunlight enters the water
+  let s0 = sampleSurfDye(worldToSurf(xz)).a;
+  let s1 = sampleSurfDye(worldToSurf(xz + vec2f(0.045, 0.0))).a;
+  let s2 = sampleSurfDye(worldToSurf(xz - vec2f(0.045, 0.0))).a;
+  let s3 = sampleSurfDye(worldToSurf(xz + vec2f(0.0, 0.045))).a;
+  let s4 = sampleSurfDye(worldToSurf(xz - vec2f(0.0, 0.045))).a;
+  let foamCover = s0 * 0.40 + (s1 + s2 + s3 + s4) * 0.15;
+
+  let causticLight = 1.0 - smoothstep(0.24, 0.88, foamCover);
+  let foamFloorShade = mix(1.0, 0.62, smoothstep(0.62, 1.35, foamCover));
+
+  var cRGB = vec3f(0.0);
+  if (causticLight > 0.005) {
+    let e = 0.026;
+    let hC = sampleWaveSrc(xz);
+    let hL = sampleWaveSrc(xz - vec2f(e, 0.0));
+    let hR = sampleWaveSrc(xz + vec2f(e, 0.0));
+    let hB = sampleWaveSrc(xz - vec2f(0.0, e));
+    let hF = sampleWaveSrc(xz + vec2f(0.0, e));
+    let wGrad = vec2f(hR - hL, hF - hB) * (0.5 / e);
+    let lapFocus = max(0.0, (4.0 * hC - hL - hR - hB - hF) * 24.0);
+
+    let depthScale = clamp(waterY * 1.1, 0.25, 0.85);
+    let base = xz + wGrad * (0.14 * depthScale);
+    let rot = mat2x2f(0.7986, -0.6018, 0.6018, 0.7986);
+    let disp = normalize(vec2f(0.56, 0.35)) * (0.013 * depthScale);
+
+    let pG1 = base * 6.4 + vec2f(time * 0.16, -time * 0.12);
+    let pG2 = (rot * base) * 9.8 + vec2f(-time * 0.19, time * 0.14);
+    let c1 = voronoiCausticCellFluid(pG1, time);
+    let c2 = voronoiCausticCellFluid(pG2, time * 1.15);
+    let c1Shift = voronoiCausticCellFluid(pG1 + disp * 6.4, time);
+
+    let cG = c1 * 0.72 + c2 * 0.52;
+    let cR = c1Shift * 0.72 + c2 * 0.52;
+    let cB = max(0.0, (2.0 * c1 - c1Shift)) * 0.72 + c2 * 0.52;
+
+    cRGB = pow(clamp(vec3f(cR, cG, cB), vec3f(0.0), vec3f(1.6)), vec3f(2.05)) * 1.12 + vec3f(lapFocus * 0.60);
+    cRGB *= causticLight;
+  }
+
+  // Pack HDR caustics * 0.25 into rgb (range 0..4.0) and soft foam floor shade into alpha!
+  textureStore(causticTexOut, vec2i(gid.xy), vec4f(clamp(cRGB * 0.25, vec3f(0.0), vec3f(1.0)), foamFloorShade));
 }

@@ -2,6 +2,7 @@ import commonWgsl from './common.wgsl?raw';
 import fluidWgsl from './fluid.wgsl?raw';
 import renderWgsl from './render.wgsl?raw';
 import particlesRenderWgsl from './particles_render.wgsl?raw';
+import postWgsl from './post.wgsl?raw';
 import { BathSound } from './sound';
 
 const NX = 128;
@@ -11,6 +12,8 @@ const GRID_TOTAL = NX * NY * NZ; // 393,216
 const SNX = 256;
 const SNZ = 128;
 const SURF_TOTAL = SNX * SNZ; // 32,768
+const CAUSTIC_W = 512;
+const CAUSTIC_H = 256;
 const PNX = 128;
 const PNZ = 128;
 const PUDDLE_TOTAL = PNX * PNZ; // 16,384
@@ -31,6 +34,9 @@ const RIM_OVERFLOW_Y = 0.678;
 const FULL_WATER_Y = 0.585;
 const START_WATER_Y = 0.22; // Shallow start -> clearly needs water from the tap!
 const EMPTY_WATER_Y = TUB_FLOOR_Y + 0.014;
+const FILL_RATE = 0.062;       // Gentle, unhurried tap fill speed (m/s)
+const LITERS_PER_METER = 420;  // ~215 L for a full deep soaking bath
+const LITERS_STORAGE_KEY = 'codevember-30-liters';
 const DRAIN_POS: Vec3 = [-0.62, TUB_FLOOR_Y + 0.012, 0.0];
 const TAP_VALVE_POS: Vec3 = [0.84, 1.08, 0.0];
 
@@ -188,6 +194,8 @@ const settingsBtn = document.getElementById('btn-settings') as HTMLButtonElement
 const settingsPop = document.getElementById('settings-pop') as HTMLDivElement;
 const dropBtn = document.getElementById('btn-drop') as HTMLButtonElement;
 const viewBtn = document.getElementById('btn-view') as HTMLButtonElement;
+const waterMeterEl = document.getElementById('water-meter') as HTMLDivElement;
+const waterLitersEl = document.getElementById('water-liters') as HTMLSpanElement;
 
 const sound = new BathSound();
 
@@ -327,18 +335,78 @@ async function init() {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const DPR_OPTIONS = [1, 1.5, 2] as const;
   type DprOption = (typeof DPR_OPTIONS)[number];
-  let dprMode: DprOption = 1.5;
+  const nativeDpr = window.devicePixelRatio || 1;
+  let dprMode: DprOption = nativeDpr >= 1.75 ? 2 : nativeDpr >= 1.25 ? 1.5 : 1;
   let dpr = Math.min(2, dprMode);
   let dprToastTimer: number | null = null;
   let depthTex: GPUTexture | null = null;
   let depthView: GPUTextureView | null = null;
+
+  // Pre-baked world-space caustics texture + half-res volumetric water/steam MRT targets
+  const causticTex = device.createTexture({
+    size: [CAUSTIC_W, CAUSTIC_H],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const causticView = causticTex.createView();
+  const linearSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  const renderTexBGL = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    ],
+  });
+
+  const postSrcBGL = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    ],
+  });
+
+  const postBloomBGL = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    ],
+  });
+
+  let volScatterTex: GPUTexture | null = null;
+  let volScatterView: GPUTextureView | null = null;
+  let volTransTex: GPUTexture | null = null;
+  let volTransView: GPUTextureView | null = null;
+  let volSteamTex: GPUTexture | null = null;
+  let volSteamView: GPUTextureView | null = null;
+  let renderTexBG: GPUBindGroup | null = null;
+
+  let hdrTex: GPUTexture | null = null;
+  let hdrView: GPUTextureView | null = null;
+  let bloomATex: GPUTexture | null = null;
+  let bloomAView: GPUTextureView | null = null;
+  let bloomBTex: GPUTexture | null = null;
+  let bloomBView: GPUTextureView | null = null;
+  let bloomCTex: GPUTexture | null = null;
+  let bloomCView: GPUTextureView | null = null;
+  let bloomDTex: GPUTexture | null = null;
+  let bloomDView: GPUTextureView | null = null;
+  let hdrSrcBG: GPUBindGroup | null = null;
+  let bloomASrcBG: GPUBindGroup | null = null;
+  let bloomBSrcBG: GPUBindGroup | null = null;
+  let bloomCSrcBG: GPUBindGroup | null = null;
+  let bloomDSrcBG: GPUBindGroup | null = null;
+  let compositeBloomBG: GPUBindGroup | null = null;
+
   const dprBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.dpr-btn[data-dpr]'));
 
   function resize() {
     dpr = Math.min(2, dprMode);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
-    if (canvas.width === w && canvas.height === h && depthTex) return;
+    if (canvas.width === w && canvas.height === h && depthTex && renderTexBG && hdrTex) return;
     canvas.width = w;
     canvas.height = h;
     ctx!.configure({ device, format, alphaMode: 'opaque' });
@@ -349,6 +417,70 @@ async function init() {
       usage: GPUTextureUsage.RENDER_ATTACHMENT,
     });
     depthView = depthTex.createView();
+
+    const rtUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const volW = Math.max(1, Math.ceil(w * 0.5));
+    const volH = Math.max(1, Math.ceil(h * 0.5));
+    volScatterTex?.destroy();
+    volTransTex?.destroy();
+    volSteamTex?.destroy();
+    volScatterTex = device.createTexture({ size: [volW, volH], format: 'rgba16float', usage: rtUsage });
+    volTransTex = device.createTexture({ size: [volW, volH], format: 'rgba16float', usage: rtUsage });
+    volSteamTex = device.createTexture({ size: [volW, volH], format: 'rgba16float', usage: rtUsage });
+    volScatterView = volScatterTex.createView();
+    volTransView = volTransTex.createView();
+    volSteamView = volSteamTex.createView();
+    renderTexBG = device.createBindGroup({
+      layout: renderTexBGL,
+      entries: [
+        { binding: 0, resource: linearSamp },
+        { binding: 1, resource: causticView },
+        { binding: 2, resource: volScatterView },
+        { binding: 3, resource: volTransView },
+        { binding: 4, resource: volSteamView },
+      ],
+    });
+
+    // Linear HDR framebuffer + two-tier quarter/eighth-resolution bloom pyramid
+    hdrTex?.destroy();
+    bloomATex?.destroy();
+    bloomBTex?.destroy();
+    bloomCTex?.destroy();
+    bloomDTex?.destroy();
+    hdrTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: rtUsage });
+    hdrView = hdrTex.createView();
+    const b1W = Math.max(1, Math.ceil(w * 0.25));
+    const b1H = Math.max(1, Math.ceil(h * 0.25));
+    const b2W = Math.max(1, Math.ceil(b1W * 0.5));
+    const b2H = Math.max(1, Math.ceil(b1H * 0.5));
+    bloomATex = device.createTexture({ size: [b1W, b1H], format: 'rgba16float', usage: rtUsage });
+    bloomBTex = device.createTexture({ size: [b1W, b1H], format: 'rgba16float', usage: rtUsage });
+    bloomCTex = device.createTexture({ size: [b2W, b2H], format: 'rgba16float', usage: rtUsage });
+    bloomDTex = device.createTexture({ size: [b2W, b2H], format: 'rgba16float', usage: rtUsage });
+    bloomAView = bloomATex.createView();
+    bloomBView = bloomBTex.createView();
+    bloomCView = bloomCTex.createView();
+    bloomDView = bloomDTex.createView();
+
+    const makeSrcBG = (view: GPUTextureView) => device.createBindGroup({
+      layout: postSrcBGL,
+      entries: [
+        { binding: 0, resource: linearSamp },
+        { binding: 1, resource: view },
+      ],
+    });
+    hdrSrcBG = makeSrcBG(hdrView);
+    bloomASrcBG = makeSrcBG(bloomAView);
+    bloomBSrcBG = makeSrcBG(bloomBView);
+    bloomCSrcBG = makeSrcBG(bloomCView);
+    bloomDSrcBG = makeSrcBG(bloomDView);
+    compositeBloomBG = device.createBindGroup({
+      layout: postBloomBGL,
+      entries: [
+        { binding: 0, resource: bloomAView },
+        { binding: 1, resource: bloomCView },
+      ],
+    });
   }
   resize();
   window.addEventListener('resize', resize);
@@ -435,6 +567,7 @@ async function init() {
   const fluidMod = device.createShaderModule({ code: `${commonWgsl}\n${fluidWgsl}` });
   const renderMod = device.createShaderModule({ code: `${commonWgsl}\n${renderWgsl}` });
   const partRenderMod = device.createShaderModule({ code: `${commonWgsl}\n${particlesRenderWgsl}` });
+  const postMod = device.createShaderModule({ code: postWgsl });
 
   // --- Explicit Render Bind Group Layouts (6 storage + 2 uniform buffers) ---
   const renderBGL = device.createBindGroupLayout({
@@ -465,15 +598,31 @@ async function init() {
   const dyePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_dye' } });
   const surfDyePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'advect_surf_dye' } });
   const wavePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_waves' } });
+  const causticPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'bake_caustics' } });
   const puddlePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_puddle' } });
   const drainTubePipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'step_drain_tube' } });
   const spawnPartPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'spawn_particles' } });
   const updPartPipe = device.createComputePipeline({ layout: 'auto', compute: { module: fluidMod, entryPoint: 'update_particles' } });
 
-  const renderPipe = device.createRenderPipeline({
+  const volPipe = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL] }),
     vertex: { module: renderMod, entryPoint: 'vs_main' },
-    fragment: { module: renderMod, entryPoint: 'fs_main', targets: [{ format }] },
+    fragment: {
+      module: renderMod,
+      entryPoint: 'vol_fs',
+      targets: [
+        { format: 'rgba16float' },
+        { format: 'rgba16float' },
+        { format: 'rgba16float' },
+      ],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+
+  const renderPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [renderBGL, renderTexBGL] }),
+    vertex: { module: renderMod, entryPoint: 'vs_main' },
+    fragment: { module: renderMod, entryPoint: 'fs_main', targets: [{ format: 'rgba16float' }] },
     primitive: { topology: 'triangle-list' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
   });
@@ -485,7 +634,7 @@ async function init() {
       module: partRenderMod,
       entryPoint: 'fs_particle',
       targets: [{
-        format,
+        format: 'rgba16float',
         blend: {
           color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
           alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
@@ -494,6 +643,25 @@ async function init() {
     },
     primitive: { topology: 'triangle-list' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+  });
+
+  // --- Multi-pass HDR Bloom & ACES Tonemap Pipelines ---
+  const postSingleLayout = device.createPipelineLayout({ bindGroupLayouts: [postSrcBGL] });
+  const makeBloomPipe = (entryPoint: string) => device.createRenderPipeline({
+    layout: postSingleLayout,
+    vertex: { module: postMod, entryPoint: 'vs_post' },
+    fragment: { module: postMod, entryPoint, targets: [{ format: 'rgba16float' }] },
+    primitive: { topology: 'triangle-list' },
+  });
+  const bloomExtractPipe = makeBloomPipe('fs_bloom_extract');
+  const bloomDownPipe = makeBloomPipe('fs_downsample');
+  const bloomBlurHPipe = makeBloomPipe('fs_blur_h');
+  const bloomBlurVPipe = makeBloomPipe('fs_blur_v');
+  const compositePipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [postSrcBGL, postBloomBGL] }),
+    vertex: { module: postMod, entryPoint: 'vs_post' },
+    fragment: { module: postMod, entryPoint: 'fs_composite', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
   });
 
   // Prebuild compact per-kernel ping-pong bind groups
@@ -583,6 +751,20 @@ async function init() {
       { binding: 10, resource: { buffer: bombsBuf } },
     ],
   }));
+
+  const causticBGs = [0, 1, 2, 3].map((k) => {
+    const wp = k & 1;
+    const sp = (k >> 1) & 1;
+    return device.createBindGroup({
+      layout: causticPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: simUniformBuf } },
+        { binding: 8, resource: { buffer: wp ? waveB : waveA } },
+        { binding: 13, resource: { buffer: sp ? surfDyeB : surfDyeA } },
+        { binding: 19, resource: causticView },
+      ],
+    });
+  });
 
   const puddleBGs = Array.from({ length: 16 }, (_, k) => {
     const pp = k & 1;
@@ -677,7 +859,38 @@ async function init() {
   let drainOn = false;
   let drainSmooth = 0.0;
   let selectedBombIdx = 0;
+  let foamActive = false;
+  let overflowFoamActive = false;
   const bombs: ActiveBomb[] = [];
+
+  // Persistent lifetime water usage counter (liters saved in localStorage)
+  let totalLiters = 0;
+  try {
+    const saved = Number(localStorage.getItem(LITERS_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved > 0) totalLiters = saved;
+  } catch { /* ignore restricted storage */ }
+  let shownLiters = -1;
+  let lastSavedLiters = totalLiters;
+
+  function renderWaterMeter() {
+    const whole = Math.floor(totalLiters);
+    if (whole !== shownLiters) {
+      shownLiters = whole;
+      waterLitersEl.textContent = `${whole.toLocaleString('en-US')} L used`;
+    }
+  }
+  function persistLiters() {
+    if (Math.abs(totalLiters - lastSavedLiters) < 0.05) return;
+    lastSavedLiters = totalLiters;
+    try {
+      localStorage.setItem(LITERS_STORAGE_KEY, totalLiters.toFixed(1));
+    } catch { /* ignore restricted storage */ }
+  }
+  renderWaterMeter();
+  window.addEventListener('beforeunload', persistLiters);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistLiters();
+  });
 
   // Onboarding tooltips: show on normal initial load, dismiss individually once tried!
   const hasDemoParam = params.has('clean') || params.has('party') || params.has('demo')
@@ -1073,6 +1286,7 @@ async function init() {
 
   function tossBomb(recipeIdx: number, x?: number, z?: number, startY?: number, startQuat?: Quat) {
     const recipe = RECIPES[recipeIdx % RECIPES.length];
+    if (recipe.fizzRate < 0) foamActive = true;
     const rx = x !== undefined ? x : (Math.random() - 0.5) * 1.15;
     const rz = z !== undefined ? z : (Math.random() - 0.5) * 0.54;
     const [cx, cz] = clampToPillXZ(rx, rz, recipe.radius + 0.04);
@@ -1102,6 +1316,7 @@ async function init() {
   }
 
   function flushEmptyFluidBuffers() {
+    foamActive = false;
     const enc = device.createCommandEncoder();
     enc.clearBuffer(velA);
     enc.clearBuffer(velB);
@@ -1119,6 +1334,8 @@ async function init() {
 
   function clearBath() {
     bombs.length = 0;
+    foamActive = false;
+    overflowFoamActive = false;
     baseWaterLevel = 0.56;
     effectiveWaterY = 0.56;
     setDrain(false);
@@ -1735,8 +1952,15 @@ async function init() {
     tapSmooth += ((fillOn ? 1 : 0) - tapSmooth) * Math.min(1, 7.0 * dt);
 
     if (tapSmooth > 0.005) {
-      baseWaterLevel += tapSmooth * 0.105 * dt;
+      const addH = tapSmooth * FILL_RATE * dt;
+      baseWaterLevel += addH;
+      totalLiters += addH * LITERS_PER_METER;
+      renderWaterMeter();
+      if (totalLiters - lastSavedLiters >= 2) persistLiters();
+    } else if (totalLiters !== lastSavedLiters) {
+      persistLiters();
     }
+    waterMeterEl.classList.toggle('flowing', tapSmooth > 0.05);
     if (drainOn) {
       baseWaterLevel -= drainSmooth * 0.145 * dt;
       if (baseWaterLevel <= EMPTY_WATER_Y) {
@@ -2206,9 +2430,24 @@ async function init() {
     const aspect = canvas.width / Math.max(1, canvas.height);
     buildViewProj(camPos, camRight, camUp, camFwd, aspect, fovTan, 0.08, 30.0, viewProj);
 
-    // Track 3D-projected onboarding tooltips cleanly onto the tap valve & drain plug!
-    if (!tipFillDismissed || !tipDrainDismissed) {
+    // Track 3D-projected onboarding tooltips & filling liters counter cleanly onto the tap valve & drain plug!
+    const needTapMeter = tapSmooth > 0.02;
+    if (!tipFillDismissed || !tipDrainDismissed || needTapMeter) {
       const rect = canvas.getBoundingClientRect();
+      if (needTapMeter) {
+        const tapMeterAnchor: Vec3 = [TAP_VALVE_POS[0] - 0.075, TAP_VALVE_POS[1] + 0.005, TAP_VALVE_POS[2] + 0.02];
+        const ptMeter = projectWorldToClient(tapMeterAnchor, camPos, camFwd, camRight, camUp, fovTan, aspect, rect);
+        if (ptMeter) {
+          waterMeterEl.classList.remove('offscreen');
+          const minX = Math.min(rect.width - 14, 118);
+          const cx = Math.max(minX, Math.min(rect.width - 14, ptMeter[0]));
+          const cy = Math.max(58, Math.min(rect.height - 116, ptMeter[1]));
+          waterMeterEl.style.setProperty('--x', `${cx.toFixed(1)}px`);
+          waterMeterEl.style.setProperty('--y', `${cy.toFixed(1)}px`);
+        } else {
+          waterMeterEl.classList.add('offscreen');
+        }
+      }
       if (!tipFillDismissed) {
         const tapRightAnchor: Vec3 = [TAP_VALVE_POS[0] + 0.13, TAP_VALVE_POS[1], TAP_VALVE_POS[2] + 0.09];
         const ptRight = projectWorldToClient(tapRightAnchor, camPos, camFwd, camRight, camUp, fovTan, aspect, rect);
@@ -2269,6 +2508,18 @@ async function init() {
     pendingSplash = null;
     device.queue.writeBuffer(simUniformBuf, 0, simF32);
 
+    // Track whether any bomb is outside the tub bounds or foam can overflow over the rim
+    if (foamActive && effectiveWaterY > 0.44) overflowFoamActive = true;
+    let hasFloorBomb = false;
+    for (let i = 0; i < bombs.length; i++) {
+      const b = bombs[i];
+      if (b.onFloor || Math.abs(b.pos[0]) > 1.12 || Math.abs(b.pos[2]) > 0.56) {
+        hasFloorBomb = true;
+        break;
+      }
+    }
+    const sceneFlags = (foamActive ? 1 : 0) | (hasFloorBomb ? 2 : 0) | (overflowFoamActive ? 4 : 0);
+
     // Fill RenderUniforms (208B)
     renderF32.set(viewProj, 0);
     renderF32[16] = camPos[0]; renderF32[17] = camPos[1]; renderF32[18] = camPos[2]; renderF32[19] = fovTan;
@@ -2279,7 +2530,7 @@ async function init() {
     renderF32[36] = canvas.width; renderF32[37] = canvas.height; renderF32[38] = 1 / canvas.width; renderF32[39] = 1 / canvas.height;
     renderF32[40] = Math.max(globalOverflow, sloshSpill); renderF32[41] = sloshDirX; renderF32[42] = sloshDirZ; renderF32[43] = sloshEnergy;
     renderF32[44] = duckPos[0]; renderF32[45] = duckPos[1]; renderF32[46] = duckPos[2]; renderF32[47] = duckYaw;
-    renderF32[48] = duckPitch; renderF32[49] = duckRoll; renderF32[50] = duckSquish; renderF32[51] = 1.0;
+    renderF32[48] = duckPitch; renderF32[49] = duckRoll; renderF32[50] = duckSquish; renderF32[51] = sceneFlags;
     device.queue.writeBuffer(renderUniformBuf, 0, renderF32);
 
     // Fill PartRenderUniforms (112B)
@@ -2337,6 +2588,11 @@ async function init() {
       wavePing ^= 1;
     }
 
+    // 6a. Pre-bake 512x256 World-Space Chromatic Water Caustics + Foam Floor Shadow Map
+    cp.setPipeline(causticPipe);
+    cp.setBindGroup(0, causticBGs[(wavePing & 1) | ((surfPing & 1) << 1)]);
+    cp.dispatchWorkgroups(CAUSTIC_W / 8, CAUSTIC_H / 8);
+
     // 6b. 2D Studio Floor Puddle Overflow Simulation (2 crisp spreading substeps)
     cp.setPipeline(puddlePipe);
     for (let p = 0; p < 2; p++) {
@@ -2363,14 +2619,28 @@ async function init() {
 
     cp.end();
 
-    // --- Render Pass ---
-    const colorView = ctx!.getCurrentTexture().createView();
+    const renderBG = renderBGs[(dyePing & 1) | ((wavePing & 1) << 1) | ((surfPing & 1) << 2) | ((puddlePing & 1) << 3) | ((tubePing & 1) << 4)];
+
+    // --- Half-Resolution Volumetric Water Dye & Warm Steam Pass (0.5x width x 0.5x height) ---
+    const vp = enc.beginRenderPass({
+      colorAttachments: [
+        { view: volScatterView!, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 100 } },
+        { view: volTransView!, loadOp: 'clear', storeOp: 'store', clearValue: { r: 1, g: 1, b: 1, a: 0 } },
+        { view: volSteamView!, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } },
+      ],
+    });
+    vp.setPipeline(volPipe);
+    vp.setBindGroup(0, renderBG);
+    vp.draw(3);
+    vp.end();
+
+    // --- Full-Resolution Linear HDR Scene + Particles Pass ---
     const rp = enc.beginRenderPass({
       colorAttachments: [{
-        view: colorView,
+        view: hdrView!,
         loadOp: 'clear',
         storeOp: 'store',
-        clearValue: { r: 0.918, g: 0.898, b: 0.863, a: 1 },
+        clearValue: { r: 0.45, g: 0.65, b: 0.72, a: 1 },
       }],
       depthStencilAttachment: {
         view: depthView!,
@@ -2381,7 +2651,8 @@ async function init() {
     });
 
     rp.setPipeline(renderPipe);
-    rp.setBindGroup(0, renderBGs[(dyePing & 1) | ((wavePing & 1) << 1) | ((surfPing & 1) << 2) | ((puddlePing & 1) << 3) | ((tubePing & 1) << 4)]);
+    rp.setBindGroup(0, renderBG);
+    rp.setBindGroup(1, renderTexBG!);
     rp.draw(3);
 
     rp.setPipeline(partRenderPipe);
@@ -2389,6 +2660,45 @@ async function init() {
     rp.draw(6, P_COUNT);
 
     rp.end();
+
+    // --- Two-Tier Quarter/Eighth-Res Optical Bloom Pyramid ---
+    const runBloomPass = (targetView: GPUTextureView, pipe: GPURenderPipeline, srcBG: GPUBindGroup) => {
+      const bp = enc.beginRenderPass({
+        colorAttachments: [{
+          view: targetView,
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        }],
+      });
+      bp.setPipeline(pipe);
+      bp.setBindGroup(0, srcBG);
+      bp.draw(3);
+      bp.end();
+    };
+    runBloomPass(bloomAView!, bloomExtractPipe, hdrSrcBG!);
+    runBloomPass(bloomBView!, bloomBlurHPipe, bloomASrcBG!);
+    runBloomPass(bloomAView!, bloomBlurVPipe, bloomBSrcBG!);
+    runBloomPass(bloomCView!, bloomDownPipe, bloomASrcBG!);
+    runBloomPass(bloomDView!, bloomBlurHPipe, bloomCSrcBG!);
+    runBloomPass(bloomCView!, bloomBlurVPipe, bloomDSrcBG!);
+
+    // --- Final ACES Filmic Tonemap & Bloom Composite to Swapchain ---
+    const colorView = ctx!.getCurrentTexture().createView();
+    const cpOut = enc.beginRenderPass({
+      colorAttachments: [{
+        view: colorView,
+        loadOp: 'clear',
+        storeOp: 'store',
+        clearValue: { r: 0.918, g: 0.898, b: 0.863, a: 1 },
+      }],
+    });
+    cpOut.setPipeline(compositePipe);
+    cpOut.setBindGroup(0, hdrSrcBG!);
+    cpOut.setBindGroup(1, compositeBloomBG!);
+    cpOut.draw(3);
+    cpOut.end();
+
     device.queue.submit([enc.finish()]);
   }
 

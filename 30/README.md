@@ -22,6 +22,6 @@ pnpm -C 30 dev
 - **Click the 3D tap valve** or press **`F`**: turn the ceiling water tap on/off (leave it running to overflow onto the floor)
 - **Click or pull the rim chain pull-ring / drain plug** or press **`D`**: lift/close the plug to drain colored bathwater through the spiral pipe
 - **`1`–`7` / `Space`**: select and drop bath bombs (paginated with arrows & swipe on mobile; Drop button matches the selected bomb's gradient)
-- **`=`** (or top-right settings wheel): switch render DPR between `1×`, `1.5×` (default), and `2×`
+- **`=`** (or top-right settings wheel): switch render DPR between `1×`, `1.5×`, and `2×` (defaults to `2×` on HiDPI displays, with half-resolution volumetric water/steam and pre-baked caustics)
 - **`V`** (or bottom-right icon): cycle camera views (`Perspective`, `Side`, `Top`)
 - **`M` / `R`**: toggle sound / reset to a fresh bath

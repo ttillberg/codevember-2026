@@ -54,8 +54,8 @@
           <span class="settings-label">DPR</span>
           <div class="dpr-group" role="group" aria-label="Device pixel ratio">
             <button class="dpr-btn" type="button" data-dpr="1" aria-pressed="false">1×</button>
-            <button class="dpr-btn active" type="button" data-dpr="1.5" aria-pressed="true">1.5×</button>
-            <button class="dpr-btn" type="button" data-dpr="2" aria-pressed="false">2×</button>
+            <button class="dpr-btn" type="button" data-dpr="1.5" aria-pressed="false">1.5×</button>
+            <button class="dpr-btn active" type="button" data-dpr="2" aria-pressed="true">2×</button>
           </div>
         </div>
       </div>
@@ -89,6 +89,12 @@
           <span>Pull the plug</span>
         </span>
       </button>
+      <div class="water-meter" id="water-meter" aria-live="off">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 2.2C5.9 5.2 3.8 7.5 3.8 9.8a4.2 4.2 0 0 0 8.4 0C12.2 7.5 10.1 5.2 8 2.2z"/>
+        </svg>
+        <span id="water-liters">0 L used</span>
+      </div>
     </div>
 
     <!-- Original 3-color marbled bath bomb tray -->
