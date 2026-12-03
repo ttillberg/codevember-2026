@@ -109,13 +109,27 @@ const WALL = HALF - MARGIN;
 
 // The second room: a box like the first, `ROOM_X` to the right and half a metre lower, by `ROOM_Y`. In its own frame,
 // above `DECK` it is a box; below, only the tub is room, a cone standing on its small end that turns about its own axis.
-export const ROOM_X = 2.3;
-export const ROOM_Y = -0.5;
+// On a screen that stands on end they are stacked, to be seen larger: the second under the first and half a room to
+// the right of it, with air between the first one's plinth and its lid, so that it can still be looked into. Which it
+// is is settled when the page is loaded (a phone turned on its side afterwards keeps the stack); ?stack=1 and
+// ?stack=0 say so outright. Inside, each room is as it was, and its mouths where they were: only the tubes between
+// them go another way
+const stackAsked = new URLSearchParams(location.search).get('stack');
+export const STACK = PARK && (stackAsked === null ? window.innerHeight > window.innerWidth * 1.25 : stackAsked !== '0');
+const STACK_GAP = 0.3; // between the plinth under the first room, 0.34 high, and the second room's lid
+export const ROOM_X = STACK ? 1 : 2.3;
+export const ROOM_Y = STACK ? FLOOR - 0.34 - STACK_GAP - HALF : -0.5;
 const ROOM = new THREE.Vector3(ROOM_X, ROOM_Y, 0);
 // a mirror ball hangs in it, and the cloth goes round it
 export const BALL_AT = new THREE.Vector3(ROOM_X - 0.5, ROOM_Y + HALF - 0.3, 0.5);
 export const BALL = 0.13;
 const SPLIT = ROOM_X / 2; // left of this is the first room's air, right of it the second's
+const SPLIT_Y = (FLOOR + ROOM_Y + HALF) / 2; // and stacked, over this and under it
+/** 1 where the air is that room's, the first (0) or the second (1), and 0 where it is the other's. */
+const airOf = (p: any, room: number) => {
+  const first = STACK ? p.y.greaterThan(SPLIT_Y) : p.x.lessThan(SPLIT);
+  return select(room ? first.not() : first, float(1), float(0));
+};
 export const DECK = 0;
 export const TUB_LOW = 0.3; // the tub's radius at its floor. Cloth going round at r climbs the wall once spin² r is over gravity / the slope, 15
 export const TUB_RIM = 0.95; // and at the deck
@@ -138,10 +152,12 @@ const line = (points: number[][]) => new THREE.CatmullRomCurve3(points.map(([x, 
 // quarter turns, and goes round the back of both rooms into the first one's back wall, high up
 const MOUTH = ROOM_Y + 0.4; // 0.4 over the deck: what the tub throws out hangs there, and has to be within reach
 const TOP = 0.72; // where the spiral ends
+// stacked it has three metres to climb, not one: a whole turn more
+const TURNS = STACK ? 22 : 14; // eighths of a turn
 const spiral: number[][] = [];
-for (let k = 0; k <= 14; k++) {
+for (let k = 0; k <= TURNS; k++) {
   const a = -Math.PI / 2 + (k * Math.PI) / 4;
-  spiral.push([3.95 + 0.42 * Math.cos(a), MOUTH + (k / 14) * (TOP - MOUTH), 0.42 + 0.42 * Math.sin(a)]);
+  spiral.push([ROOM_X + 1.65 + 0.42 * Math.cos(a), MOUTH + (k / TURNS) * (TOP - MOUTH), 0.42 + 0.42 * Math.sin(a)]);
 }
 // the slide twists up out of the first room's lid: one and a half turns of a corkscrew, its coils clear of each
 // other. It begins a hand over the funnel's neck, so that the tube stands straight in the neck before it turns
@@ -174,10 +190,13 @@ export const tubes: Tube[] = !TUBE
           // the slide: up through the first room's lid, a corkscrew over it, back over the long tube and down behind the second room,
           // then under the long tube and in through that room's back wall, half a metre over the deck: what comes
           // out is thrown across the tub. To the right of the middle, clear of the mirror ball and the stroboscope
+          // Stacked, it comes down behind the first room, well behind the long tube's run there, and turns in
           path: line([
-            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.1, 0], [0.3, 1.2, 0], [0.3, 1.3, 0], ...twist, [0.85, 2.02, -0.98], [1.3, 1.6, -1.75],
-            [1.6, 0.8, -2.08], [SLIDE_X - 0.4, 0.2, -2], [SLIDE_X - 0.1, SLIDE_Y + 0.02, -1.75], [SLIDE_X, SLIDE_Y, -1.4],
-            [SLIDE_X, SLIDE_Y, -1.2], [SLIDE_X, SLIDE_Y, -HALF], [SLIDE_X, SLIDE_Y, -0.8],
+            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.1, 0], [0.3, 1.2, 0], [0.3, 1.3, 0], ...twist, [0.85, 2.02, -0.98],
+            ...(STACK
+              ? [[1.25, 1.62, -1.78], [1.42, 0.7, -2.2], [1.3, -0.5, -2.25], [1.1, -1.4, -2.15], [SLIDE_X, SLIDE_Y + 0.32, -1.98], [SLIDE_X, SLIDE_Y + 0.04, -1.7]]
+              : [[1.3, 1.6, -1.75], [1.6, 0.8, -2.08], [SLIDE_X - 0.4, 0.2, -2], [SLIDE_X - 0.1, SLIDE_Y + 0.02, -1.75]]),
+            [SLIDE_X, SLIDE_Y, -1.4], [SLIDE_X, SLIDE_Y, -1.2], [SLIDE_X, SLIDE_Y, -HALF], [SLIDE_X, SLIDE_Y, -0.8],
           ]),
           from: V(0.3, HALF, 0), fromDir: V(0, 1, 0), fromRoom: 0,
           to: V(SLIDE_X, SLIDE_Y, -HALF), toDir: V(0, 0, 1), toRoom: 1,
@@ -190,7 +209,12 @@ export const tubes: Tube[] = !TUBE
           path: line([
             [ROOM_X + 0.8, MOUTH, 0], [ROOM_X + HALF, MOUTH, 0], [ROOM_X + 1.32, MOUTH, 0],
             ...spiral,
-            [3.53, TOP, -0.3], [3.55, 0.7, -0.95], [3.2, 0.64, -1.42], [2.5, 0.56, -1.45], [1.5, 0.46, -1.45], [0.6, 0.38, -1.45],
+            // Stacked, the spiral stands nearer the first room, and the run behind that room is the shorter for it: it
+            // goes straight back from the spiral first, and further back, so that there are two straight runs for
+            // the cloths to lie in at the start
+            ...(STACK
+              ? [[2.23, TOP, -0.3], [2.23, 0.71, -0.8], [2.22, 0.69, -1.25], [1.9, 0.65, -1.72], [1.3, 0.58, -1.68], [0.6, 0.45, -1.52]]
+              : [[3.53, TOP, -0.3], [3.55, 0.7, -0.95], [3.2, 0.64, -1.42], [2.5, 0.56, -1.45], [1.5, 0.46, -1.45], [0.6, 0.38, -1.45]]),
             [0, 0.33, -1.4], [-0.38, 0.3, -1.22], [-0.4, 0.3, -1], [-0.4, 0.3, -0.8],
           ]),
           from: V(ROOM_X + HALF, MOUTH, 0), fromDir: V(1, 0, 0), fromRoom: 1,
@@ -260,12 +284,16 @@ const inSecond = (p: any) => {
   return inBox(q).and(q.y.greaterThanEqual(DECK - 1e-4).or(length(q.xz).lessThanEqual(tubWall(q.y).sub(MARGIN - 1e-4))));
 };
 /** In no room: in a tube, since there is nowhere else out there. */
-const beyond = (p: any) => (DRUM ? max(abs(p.z), length(p.xy)).greaterThan(WALL + 1e-4) : PARK ? inBox(p).or(inSecond(p)).not() : inBox(p).not());
+// The first room's box has no floor to it: nothing was ever under it. Stacked, the second room is, so there the box
+// ends a little under its floor
+const UNDER = FLOOR - 0.3;
+const inFirst = (p: any) => (STACK ? inBox(p).and(p.y.greaterThan(UNDER)) : inBox(p));
+const beyond = (p: any) => (DRUM ? max(abs(p.z), length(p.xy)).greaterThan(WALL + 1e-4) : PARK ? inFirst(p).or(inSecond(p)).not() : inBox(p).not());
 /** The same for the page: 0 in the first room, 1 in the second, -1 in neither. `slack` is how far past a wall still counts as in. */
 export const roomOf = (x: number, y: number, z: number, slack = MARGIN + 1e-4) => {
   const reach = HALF - MARGIN + slack;
   if (DRUM) return Math.max(Math.abs(z), Math.hypot(x, y)) <= reach ? 0 : -1;
-  if (Math.max(Math.abs(x), Math.abs(z), y) <= reach) return 0;
+  if (Math.max(Math.abs(x), Math.abs(z), y) <= reach && (!STACK || y > UNDER)) return 0;
   if (!PARK) return -1;
   const dx = x - ROOM_X;
   y -= ROOM_Y;
@@ -355,7 +383,7 @@ const air = Fn(([p]: [any]) => {
     running.addAssign(fanLevel[i]);
   }
   // the fans are the first room's: none of their wind in the second
-  if (PARK) u.mulAssign(select(p.x.lessThan(SPLIT), float(1), float(0)));
+  if (PARK) u.mulAssign(airOf(p, 0));
   if (DRUM) {
     u.assign(vec3(u.y, u.x.negate(), u.z));
     // the drum and its ribs stir the air round with them. Cloth that goes round wants out: the centrifuge is nothing more
@@ -378,21 +406,21 @@ const air = Fn(([p]: [any]) => {
   if (PARK) {
     // the tub stirs its air round with it, and some way up over its rim
     const high = p.y.sub(ROOM_Y).toVar(); // in the second room's own frame
-    const fade = float(1).sub(smoothstep(DECK, DECK + 0.5, high)).mul(select(p.x.greaterThan(SPLIT), float(1), float(0)));
+    const fade = float(1).sub(smoothstep(DECK, DECK + 0.5, high)).mul(airOf(p, 1));
     u.addAssign(vec3(p.z, 0, p.x.sub(ROOM_X).negate()).mul(params.spin.mul(params.swirl).mul(fade)));
     // and the fan in its floor. The tub is a barrel to it: the air has nowhere to go but up, so it does not tire
     // before the deck, and is spent a little way over it. That is where what it shoots out is left hanging
     const g = p.sub(vec3(ROOM_X, ROOM_Y + FLOOR, 0)).toVar();
     const span = tubWall(high.min(DECK)).add(max(high.sub(DECK), 0).mul(0.5)).toVar();
     const column = exp(g.x.mul(g.x).add(g.z.mul(g.z)).div(span.mul(span)).negate()).mul(float(1).sub(smoothstep(DECK + 0.1, DECK + 0.8, high)));
-    u.y.addAssign(params.geyser.mul(column).mul(select(p.x.greaterThan(SPLIT), float(1), float(0))));
+    u.y.addAssign(params.geyser.mul(column).mul(airOf(p, 1)));
   }
 
   const piped = float(0).toVar();
   for (const tube of tubes) {
     // in a room: air is drawn to a tube's one mouth from all round, and leaves its other as a jet that widens as a fan's does.
     // Each only in its own room: there is a wall between
-    const here = (room: number) => (PARK ? select(room ? p.x.greaterThan(SPLIT) : p.x.lessThan(SPLIT), float(1), float(0)) : float(1));
+    const here = (room: number) => (PARK ? airOf(p, room) : float(1));
     const mouth = tube.from.clone().addScaledVector(tube.fromDir, 0.05);
     const to = vec3(mouth.x, mouth.y, mouth.z).sub(p).toVar();
     const far = dot(to, to).toVar();
@@ -800,8 +828,20 @@ export function reset() {
     const up = new THREE.Vector3(0, 1, 0);
     const side = new THREE.Vector3();
     const out = new THREE.Vector3();
+    // how much the line turns over the length of a cloth lying with its middle that far back from the line's end
+    const turns = (back: number) => {
+      const way = (s: number) => path.getTangentAt(THREE.MathUtils.clamp(1 - s / long, 0, 1));
+      const mid = way(back);
+      return Math.max(mid.angleTo(way(back - SIZE / 2)), mid.angleTo(way(back + SIZE / 2)));
+    };
+    let back = 1.25; // metres back from the line's end
     for (let c = 0; c < CLOTHS; c++) {
-      const middle = 1.25 + c * (SIZE + 0.05); // metres back from the line's end
+      // each behind the one before, and where that is in a bend, on behind it to where the line is straight again:
+      // rolled round a bend the far side of the roll would be stretched. Where there is no such place, where it was
+      let middle = back;
+      for (let tried = 0; turns(middle) > 0.2 && tried < 80; tried++) middle += 0.05;
+      if (turns(middle) > 0.2) middle = back;
+      back = middle + SIZE + 0.05;
       for (let y = 0; y < N; y++) {
         const at = 1 - (middle + (y / (N - 1) - 0.5) * SIZE) / long;
         const centre = path.getPointAt(at);

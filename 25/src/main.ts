@@ -2,13 +2,14 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, Loop, abs, attribute, mx_noise_float, asin, atan, clamp, color, cos, cross, dot, exp, float, floor, fract, frontFacing, fwidth, int, interleavedGradientNoise, length, max, min, mix, normalLocal, normalView, normalWorld, positionLocal,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, step as edge0, transformNormalToView, triNoise3D, uniform, uniformArray, uv, vec2, vec3, vec4, vertexIndex,
-  select, normalize, cameraPosition,
+  select, normalize, cameraPosition, renderOutput, screenUV,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import {
-  BALL, BALL_AT, CLOTHS, DECK, DRUM, FANS, FLOOR, GRID, HALF, N, NET, PARK, ROOM_X, ROOM_Y, SIZE, STEP, SWING, SWING_AT, SWING_BAR, SWING_HALF, SWING_LENGTH, SWING_ROD, SWING_MOST, TUBE_FLOW, TUB_LOW, TUB_RIM, fanAt, fanLevel, fanPuff, headFrame, mood,
+  BALL, BALL_AT, CLOTHS, DECK, DRUM, FANS, FLOOR, GRID, HALF, N, NET, PARK, ROOM_X, ROOM_Y, SIZE, STACK, STEP, SWING, SWING_AT, SWING_BAR, SWING_HALF, SWING_LENGTH, SWING_ROD, SWING_MOST, TUBE_FLOW, TUB_LOW, TUB_RIM, fanAt, fanLevel, fanPuff, headFrame, mood,
   letGo, params, positions, probe, reset, roomOf, step, swingAngle, swingHand, tubes,
 } from './sim';
 import { music } from './music';
@@ -66,7 +67,8 @@ if (!('gpu' in navigator)) without(window.isSecureContext ? 'This browser has no
 
 // the cloth is drawn straight from the simulation's storage buffer, read in the vertex stage
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, requiredLimits: { maxStorageBuffersInVertexStage: 1 } });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+let pixels = Math.min(window.devicePixelRatio, 2); // dots of the picture to a pixel of the page: `=` has it at 1, and at 2 again
+renderer.setPixelRatio(pixels);
 renderer.toneMapping = THREE.NeutralToneMapping;
 
 const scene = new THREE.Scene();
@@ -103,6 +105,9 @@ const VIEWS: View[] = [
   { azimuth: 21.46, polar: 65.81, zoom: 1.15, target: [0.936, -0.122, -0.06] },
 ];
 const START = 1;
+// stacked, for a screen that stands on end, it opens on a view of its own, framed on a phone
+const STACKED: View = { azimuth: 19.95, polar: 63.64, zoom: 0.81, target: [0.611, -0.995, -0.282] };
+const OPENING = STACK ? STACKED : VIEWS[START];
 FRAME.getCenter(controls.target);
 camera.position.copy(controls.target).add(V3(1, 1, 1).setLength(20));
 camera.lookAt(controls.target);
@@ -1010,7 +1015,7 @@ function strip(path: THREE.Curve<THREE.Vector3>, a: number, b: number, radius: n
   const SLEEVE = 0.16;
   const ahead = new THREE.Vector3(0, 0, 1);
   const up = new THREE.Vector3(0, 1, 0);
-  const eyeward = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(VIEWS[START].polar), THREE.MathUtils.degToRad(VIEWS[START].azimuth)); // where the page first looks from
+  const eyeward = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(OPENING.polar), THREE.MathUtils.degToRad(OPENING.azimuth)); // where the page first looks from
   tubes.forEach((tube, k) => {
     const collarShape = new THREE.TorusGeometry(tube.radius + 0.012, 0.014, 10, 64);
     const sleeveShape = new THREE.CylinderGeometry(tube.radius + 0.004, tube.radius + 0.004, SLEEVE, 40, 1, true);
@@ -1895,6 +1900,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' && !e.repeat && MUSIC && !fresh) music.pause();
   if (e.code === 'KeyS' && !e.repeat && PARK) strobing = !strobing;
   if (e.code === 'KeyT' && !e.repeat) setTube(!piping);
+  // `=`: one dot of the picture to a pixel of the page, or two. Never more than two: a phone's three are not seen, and are paid for
+  if (e.key === '=' && !e.repeat) {
+    pixels = pixels > 1 ? 1 : 2;
+    renderer.setPixelRatio(pixels);
+    resize();
+    say(`pixel ratio ${pixels}`);
+  }
   if ((DRUM || PARK) && e.code === 'ArrowRight') { e.preventDefault(); setSpin(spin + 0.2); }
   if ((DRUM || PARK) && e.code === 'ArrowLeft') { e.preventDefault(); setSpin(spin - 0.2); }
 });
@@ -2122,6 +2134,99 @@ function showLens() {
 }
 lensButton.addEventListener('click', () => { lensOn = !lensOn; focus(); showLens(); });
 showLens();
+// After it is drawn the picture is graded. The scene goes into a picture of its own first; what is bright in it is
+// bled out round itself (bloom, threshold and radius), and the whole made lighter or darker (exposure). Then, once
+// it is the colours a screen shows: contrast, how much colour, warmer or colder, the blacks lifted, the corners
+// darkened, and a little grain, which also keeps the smoke from showing in bands. `POST` is how it comes; ?debug has
+// a slider for each and *copy post* for a line to put here. ?post=0 is the picture as it is drawn
+type Post = { exposure: number; contrast: number; saturation: number; warmth: number; lift: number; vignette: number; bloom: number; threshold: number; radius: number; grain: number };
+const POST: Post = { exposure: 1, contrast: 1.06, saturation: 1.08, warmth: 0, lift: 0, vignette: 0, bloom: 0.2, threshold: 1, radius: 0.63, grain: 0.02 };
+/** From, to and by how much each of them is set in ?debug. */
+const POST_RANGE: Record<keyof Post, [number, number, number]> = {
+  exposure: [0.4, 2, 0.01], contrast: [0.7, 1.6, 0.01], saturation: [0, 2, 0.01], warmth: [-0.25, 0.25, 0.005], lift: [-0.1, 0.25, 0.005],
+  vignette: [0, 1, 0.01], bloom: [0, 2, 0.01], threshold: [0, 2, 0.01], radius: [0, 1, 0.01], grain: [0, 0.15, 0.005],
+};
+const POST_KEYS = Object.keys(POST) as (keyof Post)[];
+const graded = Object.fromEntries(POST_KEYS.map((key) => [key, uniform(POST[key])])) as Record<keyof Post, any>;
+let postOn = query.get('post') !== '0';
+const grainAt = uniform(0); // the grain is moved every frame, or it is dirt on the glass
+// The large controls (hud.ts) are drawn over a corner of the scene's picture before it is graded: drawn after, the way
+// they are without grading, they would come by way of the renderer's own picture, and that one is empty here
+class ScenePass extends THREE.PassNode {
+  updateBefore(frame: THREE.NodeFrame) {
+    const done = super.updateBefore(frame);
+    hud.draw(renderer, scene, this.renderTarget);
+    return done;
+  }
+}
+const scenePass = new ScenePass(THREE.PassNode.COLOR, scene, camera);
+const lit = scenePass.getTextureNode();
+const glow = bloom(lit, graded.bloom, graded.radius, graded.threshold);
+/** The picture weighed, with the bloom in it or not: the bloom is twelve small pictures a frame, so at 0 it is left out. */
+const weighed = (bled: boolean) => Fn(() => {
+  const shown = renderOutput((bled ? lit.add(glow) : lit).mul(graded.exposure));
+  const c = max(shown.rgb.sub(0.5).mul(graded.contrast).add(0.5), 0).toVar();
+  c.assign(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, graded.saturation));
+  c.mulAssign(vec3(float(1).add(graded.warmth), 1, float(1).sub(graded.warmth)));
+  c.assign(c.mul(float(1).sub(graded.lift)).add(graded.lift));
+  // the corners: nothing within a third of the way out to one, all of it at the corner
+  c.mulAssign(float(1).sub(graded.vignette.mul(smoothstep(0.35, 1, length(screenUV.sub(0.5)).mul(1.414)))));
+  c.addAssign(interleavedGradientNoise(screenCoordinate.xy.add(grainAt)).sub(0.5).mul(graded.grain));
+  return vec4(clamp(c, 0, 1), 1);
+})();
+const withBloom = weighed(true);
+const withoutBloom = weighed(false);
+const pipeline = new THREE.RenderPipeline(renderer, POST.bloom > 0 ? withBloom : withoutBloom);
+pipeline.outputColorTransform = false; // the screen's colours are made above, before the weighing
+/** The picture, and the large controls over their corner of it: graded, or as it is drawn. */
+function draw() {
+  if (!postOn) { renderer.render(scene, seen()); hud.draw(renderer, scene); return; }
+  scenePass.camera = seen();
+  grainAt.value = (grainAt.value + 5.588238) % 512;
+  pipeline.render();
+}
+/** How it is graded now, as a line for `POST`. */
+const postNow = () => Object.fromEntries(POST_KEYS.map((key) => [key, +graded[key].value.toFixed(3)])) as Post;
+let showPost = () => {}; // the sliders in ?debug, kept as it is
+/** Grade it as such a line has it; what the line leaves out stays. `on` is with it or without. */
+function setPost(to: Partial<Post> & { on?: boolean }) {
+  for (const key of POST_KEYS) if (Number.isFinite(to[key])) graded[key].value = to[key];
+  if (typeof to.on === 'boolean') postOn = to.on;
+  const output = graded.bloom.value > 0 ? withBloom : withoutBloom;
+  if (pipeline.outputNode !== output) { pipeline.outputNode = output; pipeline.needsUpdate = true; }
+  showPost();
+}
+// ?debug: under the camera's bar, a switch for it, a slider for each and the line they make
+if (log) {
+  const panel = document.createElement('div');
+  panel.className = 'debugpost';
+  panel.innerHTML = `<div><label><input type="checkbox"> post</label><button type="button">sliders</button><button type="button">reset</button><button type="button">copy post</button></div><ul hidden>${
+    POST_KEYS.map((key) => `<li><span>${key}</span><input type="range" min="${POST_RANGE[key][0]}" max="${POST_RANGE[key][1]}" step="${POST_RANGE[key][2]}"><output></output></li>`).join('')}</ul>`;
+  const box = panel.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  const [fold, back, copy] = panel.querySelectorAll('button');
+  const list = panel.querySelector('ul')!;
+  const slides = [...panel.querySelectorAll<HTMLInputElement>('input[type=range]')];
+  const outs = [...panel.querySelectorAll('output')];
+  showPost = () => {
+    box.checked = postOn;
+    POST_KEYS.forEach((key, i) => { slides[i].value = String(graded[key].value); outs[i].textContent = String(+graded[key].value.toFixed(3)); });
+  };
+  box.addEventListener('change', () => setPost({ on: box.checked }));
+  fold.addEventListener('click', () => { list.hidden = !list.hidden; });
+  back.addEventListener('click', () => setPost(POST));
+  slides.forEach((slide, i) => slide.addEventListener('input', () => setPost({ [POST_KEYS[i]]: Number(slide.value) })));
+  copy.addEventListener('click', () => {
+    const text = JSON.stringify(postNow());
+    say(`post ${text}`);
+    void (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => 'copied', () => 'in the log').then((where) => {
+      copy.textContent = where;
+      setTimeout(() => { copy.textContent = 'copy post'; }, 1200);
+    });
+  });
+  for (const type of ['pointerdown', 'pointerup', 'click'] as const) panel.addEventListener(type, (e) => e.stopPropagation());
+  showPost();
+  document.body.append(panel);
+}
 // ?debug: a switch for it over the log, and how many degrees it sees from top to bottom
 if (log) {
   const bar = document.createElement('div');
@@ -2196,7 +2301,7 @@ function setCamera(view: View) {
 // screen: on a narrow one the view backs off until the rooms are in it from side to side
 {
   resize();
-  setCamera(VIEWS[asked('view', 0) - 1] ?? VIEWS[START]);
+  setCamera(VIEWS[asked('view', 0) - 1] ?? OPENING);
   camera.updateMatrixWorld();
   const side = V3(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 0);
   let wide = 0;
@@ -2357,6 +2462,8 @@ let frames = 0; // drawn so far, for ?debug
 let since = 0;
 // the pipelines are built off the main thread, so the page is not frozen while a phone takes its time over them
 await renderer.compileAsync(scene, seen());
+// and again for the picture the grading is made from: another kind of surface, so pipelines of its own
+if (postOn) { scenePass.camera = seen(); await scenePass.compileAsync(renderer); }
 say('set up, first frame next');
 renderer.setAnimationLoop((now: number) => {
   // the page says it is warming up until the first frame is through the GPU
@@ -2374,8 +2481,7 @@ renderer.setAnimationLoop((now: number) => {
   owed = Math.min(owed, STEP); // a slow frame drops time, it does not queue it
   controls.update();
   focus();
-  renderer.render(scene, seen());
-  hud.draw(renderer, scene);
+  draw();
 });
 
 // dev: step the scene without waiting for frames (the preview pane throttles them when hidden), and read the cloth back
@@ -2405,11 +2511,14 @@ Object.assign(window, {
     state: () => ({ on: on.map(Number).join(''), level, spin, volume: music.volume, track: music.track, paused: music.paused, strobing, flash: flash.value, puff: Math.max(...fanPuff.map((p) => p.value)) }),
     poke,
     probe: (deep = false) => probe(renderer, deep),
+    postNow,
+    setPost,
     run(seconds: number) {
       for (let i = 0, n = Math.round(seconds / STEP); i < n; i++) tick();
       focus();
-      renderer.render(scene, seen());
-      hud.draw(renderer, scene);
+      // not a frame of the loop's, so the count of them stands still: and the scene is drawn for the grading once a frame
+      (renderer as any)._nodes.nodeFrame.update();
+      draw();
     },
   },
 });

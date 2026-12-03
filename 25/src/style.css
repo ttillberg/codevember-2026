@@ -47,6 +47,8 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
 /* bottom right: with perspective, or without. Over the log where ?debug has one */
 .round.low { top: auto; bottom: max(24px, env(safe-area-inset-bottom)); }
 @media (max-width: 640px) { .round.low { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); } }
+/* on a phone the large controls take the whole width of the bottom: the button is away while they are up */
+@media (max-width: 640px) { body:has(.hud.show) .round.low { opacity: 0; pointer-events: none; } }
 body:has(.debug) .round.low { bottom: 44px; }
 
 /* the browser kept the sound locked: one tap here opens it (as on days 14 and 18) */
@@ -105,10 +107,17 @@ body:has(.debug) .round.low { bottom: 44px; }
 .debug pre { display: none; max-height: 45vh; overflow: auto; margin: 0; padding: 0 10px 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .debug.open pre { display: block; }
 .debugcam { position: fixed; z-index: 11; left: 16px; top: 104px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font: 11px/1 ui-monospace, Menlo, Consolas, monospace; color: #f4f2ec; background: rgba(0, 0, 0, 0.72); }
-.debugcam label { display: flex; align-items: center; gap: 6px; }
+.debugcam label, .debugpost label { display: flex; align-items: center; gap: 6px; }
 .debugcam input[type=range] { width: 110px; }
 .debugcam output { min-width: 3.2em; }
-.debugcam button { padding: 4px 8px; border: 1px solid rgba(244, 242, 236, 0.4); border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+/* under it, the grading: a switch, and a slider for each number folded away behind a button */
+.debugpost { position: fixed; z-index: 11; left: 16px; top: 144px; padding: 6px 10px; border-radius: 8px; font: 11px/1 ui-monospace, Menlo, Consolas, monospace; color: #f4f2ec; background: rgba(0, 0, 0, 0.72); }
+.debugpost > div { display: flex; align-items: center; gap: 8px; }
+.debugpost ul { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 5px; }
+.debugpost ul[hidden] { display: none; }
+.debugpost li { display: grid; grid-template-columns: 10ch 130px 5ch; align-items: center; gap: 8px; }
+.debugpost input[type=range] { width: 130px; margin: 0; }
+.debugcam button, .debugpost button { padding: 4px 8px; border: 1px solid rgba(244, 242, 236, 0.4); border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
 
 /* the desk's controls again, large, bottom left: for a finger (hud.ts). The picture is the canvas's, that part of the
    machine seen from the front; this is the line round it, and what rounds its corners */

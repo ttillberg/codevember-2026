@@ -70,18 +70,39 @@ export function makeHud(parts: Record<string, Part>, face: number) {
       to.set(((clientX - box.x) / box.w) * 2 - 1, 1 - ((clientY - box.y) / box.h) * 2);
       return true;
     },
-    /** After the picture: the group over its corner of it. */
-    draw(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
+    /** After the picture: the group over its corner of it. Or `into` a picture of the scene that is graded afterwards, over the same corner of that. */
+    draw(renderer: THREE.WebGPURenderer, scene: THREE.Scene, into?: THREE.RenderTarget) {
       if (!open) return;
       const cleared = renderer.autoClear;
       renderer.autoClear = false;
-      renderer.clearDepth(); // the picture's depths are another camera's
-      renderer.setViewport(box.x, box.y, box.w, box.h);
-      renderer.setScissor(box.x, box.y, box.w, box.h);
-      renderer.setScissorTest(true);
-      renderer.render(scene, camera);
-      renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+      if (into) {
+        // such a picture is measured in its own dots, not the page's, and keeps its own corner to draw in
+        const dots = into.width / window.innerWidth;
+        const was = renderer.getRenderTarget();
+        const kept = [into.viewport.clone(), into.scissor.clone(), into.scissorTest] as const;
+        into.viewport.set(box.x * dots, box.y * dots, box.w * dots, box.h * dots);
+        into.scissor.copy(into.viewport);
+        into.scissorTest = true;
+        // A scene with a colour behind it clears to that colour whatever `autoClear` says, and a clear minds no
+        // corner: so it is the colour alone that is kept from clearing here, and the depths are cleared with the draw
+        const colour = renderer.autoClearColor;
+        renderer.autoClearColor = false;
+        renderer.setRenderTarget(into);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(was);
+        renderer.autoClearColor = colour;
+        into.viewport.copy(kept[0]);
+        into.scissor.copy(kept[1]);
+        into.scissorTest = kept[2];
+      } else {
+        renderer.clearDepth(); // the picture's depths are another camera's
+        renderer.setViewport(box.x, box.y, box.w, box.h);
+        renderer.setScissor(box.x, box.y, box.w, box.h);
+        renderer.setScissorTest(true);
+        renderer.render(scene, camera);
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+      }
       renderer.autoClear = cleared;
     },
   };
