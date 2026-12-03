@@ -897,6 +897,7 @@ fn shadeDrainTube(ro: vec3f, rd: vec3f, tTube: f32, bgCol: vec3f, time: f32) -> 
 
   var col = bgCol;
   var liqPresence = 0.0;
+  var liqColorPunch = 0.0;
 
   // 1. Exact analytical ray-vs-inner-bore cylinder intersection for crisp flowing colored liquid!
   let oc = p - ev.closest;
@@ -917,29 +918,33 @@ fn shadeDrainTube(ro: vec3f, rd: vec3f, tTube: f32, bgCol: vec3f, time: f32) -> 
     let liq = sampleTubeFluid(ev.s);
     if (liq.a > 0.015) {
       let liqSrgb = liq.rgb / max(liq.a, 0.001);
-      // Slight saturation boost so swirling bath colors read vividly inside the clear jelly bore!
+      // Separate plain clear water from vivid bath-bomb colors so colored bands shine richly inside the tube!
+      let clearRef = vec3f(0.62, 0.88, 0.96);
+      let isColored = smoothstep(0.05, 0.22, length(liqSrgb - clearRef));
       let luma = dot(liqSrgb, vec3f(0.299, 0.587, 0.114));
-      let satSrgb = clamp(mix(vec3f(luma), liqSrgb, 1.32), vec3f(0.0), vec3f(1.05));
-      let liqLin = pow(satSrgb, vec3f(2.0));
+      let satBoost = mix(1.05, 1.38, isColored);
+      let satSrgb = clamp(mix(vec3f(luma), liqSrgb, satBoost), vec3f(0.0), vec3f(1.06));
+      let liqLin = pow(satSrgb, vec3f(2.05));
 
       // Gravity meniscus fill height inside circular bore when partially filled!
       let localY = clamp((pMid.y - ev.closest.y) / TUBE_INNER_R, -1.0, 1.0);
       let fillH = mix(-0.98, 1.25, liq.a);
       let fillMask = smoothstep(fillH + 0.28, fillH - 0.22, localY) * smoothstep(0.015, 0.08, liq.a);
       liqPresence = fillMask * clamp(chord / (TUBE_INNER_R * 1.4), 0.0, 1.0);
+      liqColorPunch = liqPresence * isColored;
 
       // Subtle flowing marbled streaks & tiny air-bubble glints traveling along the spiral!
-      let flowN = valueNoise3(vec3f(ev.s * 42.0 - time * 5.6, pMid.y * 28.0, pMid.z * 28.0));
-      let swirlMod = 0.85 + 0.26 * flowN;
+      let flowN = valueNoise3(vec3f(ev.s * 48.0 - time * 5.2, pMid.y * 28.0, pMid.z * 28.0));
+      let swirlMod = 0.88 + 0.24 * flowN;
       let frontFoam = smoothstep(0.04, 0.35, liq.a) * (1.0 - smoothstep(0.55, 0.90, liq.a));
 
-      // Rich juicy translucent Beer-Lambert colored bathwater inside the clear bore!
-      let opticalDepth = chord * 62.0 * fillMask;
-      let trans = exp(-(vec3f(1.12) - liqLin * 0.90) * opticalDepth);
-      let sunLit = 0.50 + 0.65 * max(dot(N, SUN_DIR) * 0.5 + 0.5, 0.0);
-      let liqEmit = liqLin * swirlMod * sunLit * (vec3f(1.0) - trans) * 1.18;
+      // Crystal-clear water when uncolored; lush jewel-bright colored bathwater bands when dyed!
+      let opticalDepth = chord * mix(20.0, 86.0, isColored) * fillMask;
+      let trans = exp(-(vec3f(1.08) - liqLin * 0.92) * opticalDepth);
+      let sunLit = 0.52 + 0.62 * max(dot(N, SUN_DIR) * 0.5 + 0.5, 0.0);
+      let liqEmit = liqLin * swirlMod * sunLit * (vec3f(1.0) - trans) * mix(0.85, 1.48, isColored);
       col = col * trans + liqEmit;
-      col = mix(col, vec3f(1.05, 1.08, 1.10), frontFoam * fillMask * 0.32 * flowN);
+      col = mix(col, vec3f(1.04, 1.06, 1.08), frontFoam * fillMask * 0.26 * flowN);
     }
   }
 
@@ -947,7 +952,7 @@ fn shadeDrainTube(ro: vec3f, rd: vec3f, tTube: f32, bgCol: vec3f, time: f32) -> 
   let fres = 0.045 + 0.84 * pow(1.0 - ndv, 3.6);
   let graze = pow(1.0 - ndv, 1.9);
   let jellyEdge = vec3f(0.64, 0.76, 0.83);
-  col = col * mix(vec3f(0.95, 0.975, 0.988), jellyEdge, graze * 0.62);
+  col = col * mix(vec3f(0.95, 0.975, 0.988), jellyEdge, graze * mix(0.62, 0.38, liqColorPunch));
 
   let envR = sampleJellyEnv(reflect(rd, N));
   let H1 = normalize(SUN_DIR - rd);
@@ -956,7 +961,7 @@ fn shadeDrainTube(ro: vec3f, rd: vec3f, tTube: f32, bgCol: vec3f, time: f32) -> 
   let specPlush = pow(max(dot(N, H1), 0.0), 40.0) * 0.30;
   let specFill  = pow(max(dot(N, H2), 0.0), 120.0) * 1.05;
 
-  col = mix(col, envR, fres * mix(0.54, 0.34, liqPresence));
+  col = mix(col, envR, fres * mix(0.52, 0.22, max(liqPresence * 0.5, liqColorPunch)));
   col += SUN_COL * (specSharp + specPlush) + vec3f(0.97, 0.99, 1.0) * specFill;
 
   // Gently blend distant far-left offscreen tail into studio fog only past 6.5m

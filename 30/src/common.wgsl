@@ -21,7 +21,7 @@ const PMAX: vec2f = vec2f( 2.45,  1.75);
 const PSIZE: vec2f = vec2f(4.90, 3.50);
 
 // 1D live colored-liquid advection buffer along the clear spiral drain tube!
-const TUBE_FLUID_N: u32 = 256u;
+const TUBE_FLUID_N: u32 = 512u;
 const TUBE_PTS_N: u32 = 128u;
 const TUBE_OUTER_R: f32 = 0.042;
 const TUBE_INNER_R: f32 = 0.031;

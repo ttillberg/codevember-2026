@@ -178,16 +178,18 @@ fn step_velocity(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
 
-  // C. Active drain suction & swirling bathtub vortex pulling colored water down into the open drain!
+  // C. Active drain suction: strong basin-wide pull slides colored regions (pink -> blue -> pink) sequentially into the left drain!
   if (drainOn > 0.05 && waterY > 0.065) {
     let relD = w - DRAIN_POS;
     let rXZ = length(relD.xz);
     let d3 = length(relD);
-    if (d3 < 0.48) {
-      let fall = pow(1.0 - d3 / 0.48, 1.5) * drainOn;
+    let toDrainXZ = -vec3f(relD.x, 0.0, relD.z) / max(rXZ, 0.05);
+    v += toDrainXZ * (0.78 * drainOn * dt);
+    if (d3 < 0.62) {
+      let fall = pow(1.0 - d3 / 0.62, 1.35) * drainOn;
       let toDrain = -relD / max(d3, 0.03);
       let tang = vec3f(-relD.z, 0.0, relD.x) / max(rXZ, 0.03);
-      v += (toDrain * 1.35 + tang * 1.25 + vec3f(0.0, -0.90, 0.0)) * (fall * 3.1 * dt);
+      v += (toDrain * 1.65 + tang * 1.15 + vec3f(0.0, -1.10, 0.0)) * (fall * 3.4 * dt);
     }
   }
 
@@ -367,12 +369,12 @@ fn advect_dye(@builtin(global_invocation_id) gid: vec3u) {
 
   if (drainOn > 0.05) {
     let dDrain = length(w - DRAIN_POS);
-    if (dDrain < 0.14) {
-      // Moderate sink decay right at throat so the spiral drain tube still draws vivid bath colors!
-      d *= exp(-1.8 * drainOn * dt);
+    if (dDrain < 0.055) {
+      // Only sink right inside the open drain hole so vivid left-side bath colors flow intact into the spiral tube!
+      d *= exp(-0.55 * drainOn * dt);
     }
-    let shallowFlush = smoothstep(0.22, EMPTY_FLUSH_Y, waterY);
-    d *= exp(-(0.25 + 5.5 * shallowFlush) * drainOn * dt);
+    let shallowFlush = smoothstep(EMPTY_FLUSH_Y + 0.032, EMPTY_FLUSH_Y, waterY);
+    d *= exp(-(0.06 + 5.5 * shallowFlush) * drainOn * dt);
   }
 
   // Bath bomb dissolution -> swirling 3-color pigment plumes (only for bombs inside the tub!)
@@ -527,11 +529,11 @@ fn advect_surf_dye(@builtin(global_invocation_id) gid: vec3u) {
 
   if (sim.waterMeta.z > 0.05) {
     let dDr = length(vec2f(wx - DRAIN_POS.x, wz - DRAIN_POS.z));
-    if (dDr < 0.24) {
-      sd *= exp(-4.8 * sim.waterMeta.z * dt);
+    if (dDr < 0.075) {
+      sd *= exp(-1.2 * sim.waterMeta.z * dt);
     }
-    let shallowFlush = smoothstep(0.24, EMPTY_FLUSH_Y, waterY);
-    sd *= exp(-(0.22 + 6.0 * shallowFlush) * sim.waterMeta.z * dt);
+    let shallowFlush = smoothstep(EMPTY_FLUSH_Y + 0.034, EMPTY_FLUSH_Y, waterY);
+    sd *= exp(-(0.08 + 6.0 * shallowFlush) * sim.waterMeta.z * dt);
   }
 
   // Bath bombs paint marbled ribbons (a <= 1.0); Cloud Foam bombs (fizzRate < 0) billow thick 3D foam (a up to 3.2)!
@@ -913,8 +915,8 @@ fn step_puddle(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // -----------------------------------------------------------------------------
-// 6c. 1D Colored Liquid Advection Along the Clear Spiral Drain Tube (256 segments)
-//     Sucks live swirling bathwater color from DRAIN_POS, spirals through the loops & off-screen!
+// 6c. 1D Colored Liquid Advection Along the Clear Spiral Drain Tube (512 segments)
+//     Draws live bathwater color from the left drain column & sends crisp color bands through the loops!
 // -----------------------------------------------------------------------------
 @compute @workgroup_size(64)
 fn step_drain_tube(@builtin(global_invocation_id) gid: vec3u) {
@@ -927,39 +929,71 @@ fn step_drain_tube(@builtin(global_invocation_id) gid: vec3u) {
   let time = sim.timeMeta.x;
 
   let hasWater = waterY > TUB_FLOOR_THICK + 0.014;
-  // Lively spiral flow while draining; remaining liquid coasts smoothly off-screen after valve closes!
-  var flowSpeed = 0.20;
+  // Lively spiral flow (~1.1s across both visible loops) so distinct pink / blue / pink bands visibly race through the loops!
+  var flowSpeed = 0.28;
   if (drainOn > 0.05) {
-    flowSpeed = select(0.24, 0.34 + 0.20 * smoothstep(0.08, 0.56, waterY), hasWater) * drainOn;
+    flowSpeed = select(0.30, 0.44 + 0.22 * smoothstep(0.08, 0.56, waterY), hasWater) * drainOn;
   }
 
   let backPos = f32(idx) - flowSpeed * f32(TUBE_FLUID_N) * dt;
   var outVal = vec4f(0.0);
 
   if (backPos < 0.0) {
-    // Inlet directly beneath the white plastic drain plug!
+    // Inlet directly beneath the drain plug — faithfully captures the live color on the LEFT side of the bathtub!
     if (drainOn > 0.05 && hasWater) {
-      // Swirl the sample offset slightly around the drain vortex so distinct ribbons pulse down the tube!
-      let vortOff = vec3f(cos(time * 3.4) * 0.06, 0.055, sin(time * 3.4) * 0.06);
-      let d3 = sampleDye(worldToCell(DRAIN_POS + vortOff));
-      let d3Mid = sampleDye(worldToCell(DRAIN_POS + vec3f(0.0, min(0.14, max(0.03, (waterY - TUB_FLOOR_THICK) * 0.55)), 0.0)));
-      let s2 = sampleSurfDye(worldToSurf(DRAIN_POS.xz + vortOff.xz));
+      let yBot = TUB_FLOOR_THICK + 0.030;
+      let yTop = max(yBot, waterY - 0.022);
+      let yMid = mix(yBot, yTop, 0.52);
 
-      let dyeMix = d3 * 0.58 + d3Mid * 0.42;
-      let clearWater = vec3f(0.56, 0.85, 0.94);
+      // Probe sweeps tightly around the left-side drain vortex (x ~ -0.78..-0.40, z ~ -0.18..+0.18)
+      // so adjacent colored streams on the left of the tub enter in crisp alternating bands (pink -> blue -> pink)!
+      let swirlAng = time * 2.55;
+      let rOrb = 0.10 + 0.07 * sin(time * 1.15);
+      let intakeXZ = DRAIN_POS.xz + vec2f(cos(swirlAng) * rOrb + 0.04, sin(swirlAng) * rOrb);
+
+      // Sample the full vertical column right at the moving intake streamline + surface marbling directly above it
+      let dBot = sampleDye(worldToCell(vec3f(intakeXZ.x, yBot, intakeXZ.y)));
+      let dMid = sampleDye(worldToCell(vec3f(intakeXZ.x, yMid, intakeXZ.y)));
+      let dTop = sampleDye(worldToCell(vec3f(intakeXZ.x, yTop, intakeXZ.y)));
+
+      let volRgb = dBot.rgb * 1.0 + dMid.rgb * 1.5 + dTop.rgb * 1.7;
+      let volA   = dBot.a   * 1.0 + dMid.a   * 1.5 + dTop.a   * 1.7;
+
+      let s1 = sampleSurfDye(worldToSurf(intakeXZ));
+      let s1C = min(s1.a, 1.0);
+      let s1Rgb = (s1.rgb / max(s1.a, 0.001)) * s1C;
+      // Weight colored marbling strongly, white foam lightly so vibrant underwater hues shine cleanly
+      let s1W = select(1.45, 0.20, s1.a > 1.15);
+      let surfRgb = s1Rgb * s1W;
+      let surfA   = s1C   * s1W;
+
+      var totalRgb = volRgb + surfRgb;
+      var totalA   = volA   + surfA;
+
+      // Fallback neighbor check on the left half of the tub if the exact throat streamline momentarily hits a clear gap
+      // while vibrant colored bathwater sits right beside the drain!
+      if (totalA < 0.045) {
+        let nearXZ = DRAIN_POS.xz + vec2f(0.16, sin(swirlAng * 0.8) * 0.14);
+        let dNear = sampleDye(worldToCell(vec3f(nearXZ.x, yMid, nearXZ.y)))
+                  + sampleDye(worldToCell(vec3f(nearXZ.x, yTop, nearXZ.y)));
+        let sNear = sampleSurfDye(worldToSurf(nearXZ));
+        let sNC = min(sNear.a, 1.0);
+        let sNW = select(0.95, 0.15, sNear.a > 1.15);
+        totalRgb += dNear.rgb * 0.75 + (sNear.rgb / max(sNear.a, 0.001)) * (sNC * sNW);
+        totalA   += dNear.a   * 0.75 + sNC * sNW;
+      }
+
+      let clearWater = vec3f(0.62, 0.88, 0.96);
       var col = clearWater;
-      if (dyeMix.a > 0.02) {
-        let normCol = dyeMix.rgb / max(dyeMix.a, 0.001);
-        col = mix(col, normCol, clamp(dyeMix.a * 1.15, 0.0, 0.96));
-      }
-      if (s2.a > 0.03) {
-        let surfWeight = mix(0.28, 0.72, smoothstep(0.32, 0.10, waterY));
-        col = mix(col, s2.rgb / max(s2.a, 0.001), clamp(s2.a * surfWeight, 0.0, 0.85));
+      if (totalA > 0.010) {
+        let normCol = totalRgb / max(totalA, 0.001);
+        let pigmentMix = smoothstep(0.010, 0.095, totalA);
+        col = mix(clearWater, normCol, pigmentMix);
       }
 
-      // Organic gurgling air pockets when water gets low or right as suction starts
-      let gurgle = 0.86 + 0.14 * sin(time * 13.0) * cos(time * 7.3);
-      let shallowAir = smoothstep(0.072, 0.14, waterY);
+      // Organic gurgling air pockets when water gets very low
+      let gurgle = 0.88 + 0.12 * sin(time * 13.0) * cos(time * 7.3);
+      let shallowAir = smoothstep(0.072, 0.13, waterY);
       let fill = clamp(drainOn * mix(0.45, 1.0, shallowAir) * gurgle, 0.0, 1.0);
       outVal = vec4f(col * fill, fill);
     } else {
@@ -967,10 +1001,25 @@ fn step_drain_tube(@builtin(global_invocation_id) gid: vec3u) {
       outVal = vec4f(0.0);
     }
   } else {
-    let i0 = u32(clamp(floor(backPos), 0.0, f32(TUBE_FLUID_N - 1u)));
-    let i1 = min(i0 + 1u, TUBE_FLUID_N - 1u);
+    // Clamped Catmull-Rom cubic advection preserves razor-crisp pink / blue / pink color bands along both spiral loops!
+    let i1 = u32(clamp(floor(backPos), 0.0, f32(TUBE_FLUID_N - 1u)));
+    let i0 = select(i1 - 1u, 0u, i1 == 0u);
+    let i2 = min(i1 + 1u, TUBE_FLUID_N - 1u);
+    let i3 = min(i1 + 2u, TUBE_FLUID_N - 1u);
     let f = fract(backPos);
-    outVal = mix(tubeFluidSrc[i0], tubeFluidSrc[i1], f);
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let p0 = tubeFluidSrc[i0];
+    let p1 = tubeFluidSrc[i1];
+    let p2 = tubeFluidSrc[i2];
+    let p3 = tubeFluidSrc[i3];
+    let cr = 0.5 * (
+      (2.0 * p1)
+      + (-p0 + p2) * f
+      + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2
+      + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * f3
+    );
+    outVal = clamp(cr, min(p1, p2), max(p1, p2));
   }
 
   tubeFluidDst[idx] = outVal;

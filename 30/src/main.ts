@@ -14,7 +14,7 @@ const SURF_TOTAL = SNX * SNZ; // 32,768
 const PNX = 128;
 const PNZ = 128;
 const PUDDLE_TOTAL = PNX * PNZ; // 16,384
-const TUBE_FLUID_N = 256;
+const TUBE_FLUID_N = 512;
 const TUBE_PTS_N = 128;
 const TUBE_OUTER_R = 0.042;
 const MAX_BOMBS = 16;
@@ -267,10 +267,11 @@ function buildDrainTubeGeo(): Float32Array {
   }
 
   // 3. Smooth floor-hugging exit tail sweeping cleanly off the left edge of the screen (i = 116..127)
+  // Keep tail compact (~2.4m past loops) so ~55% of the 512-cell 1D fluid buffer resolves the visible spiral loops!
   for (let i = 1; i <= 12; i++) {
     const u = i / 12;
-    const x = -2.18 - 5.45 * u;
-    const z = 0.86 * u * u;
+    const x = -2.18 - 2.40 * u;
+    const z = 0.52 * u * u;
     pts.push([x, yFloor, z]);
   }
 
