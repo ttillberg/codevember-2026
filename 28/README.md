@@ -208,8 +208,12 @@ pnpm -C 28 dev                                                             # htt
   quicker or slower than the next, and comes home down a glide of its own. The inner ball's bees stay.
 - The opening: the page opens close over the hole at the top of the ball (the one that stays put as the ball turns),
   looking straight down it, and a dozen bees put down it come up one by one, each off the mouth before the next.
-  Once the first one up is out of the ring round it (some 10 s; 16 at most), the camera goes on the way that one went,
-  along over the backs, from straight above at first, then lower, a couple of cm over them, looking ahead (14 s); then the bee nearest where it looks takes off and the camera rides it, into slow motion
+  Once the first one is up out of it (3 s at least, 6 at most: one seen come up is enough), the camera goes on the way
+  that one went, along over the backs, scanning them from straight above for some 10 s, its way wandering left and
+  right and its height breathing (`OPEN.turn`, `OPEN.breathe`), then lower, a couple of cm over them, looking ahead
+  (17 s in all); then the bee nearest where it looks takes off and the camera rides it, getting onto it over 2.5 s
+  from where it was (a soft spring firming up, its look turning slowly to the bee, the focus going over to it, and
+  3 cm a second at most at first: `RIDE.into`, `gentle`, `lookInto`, `fastInto`), into slow motion
   (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift.
   A hand on it, or `f`, ends it; `?far` (or `?out=`, `?scale=`) opens out there instead.
 - Left alone, the camera drifts: it looks at the ball's middle, turning slowly about its own axis, gliding over the
@@ -221,7 +225,8 @@ pnpm -C 28 dev                                                             # htt
   and round again; as it lands its back is what is seen. Every 3.5 to 7.5 s it takes a new place about it at random
   (straight behind, off to a side, higher, lower, nearer, further, but over it) and eases into it over a few seconds.
   Its way (where it moved, or its heading when it hovers or walks) is eased; the camera follows on a stiff spring
-  (it lags a touch when the bee speeds off and swings past a little when it stops), the look a touch behind that,
+  (it lags a touch when the bee speeds off and swings past a little when it stops; never faster than 12 cm a second,
+  `RIDE.fastest`, so it falls behind a bee in full flight and catches it up as it slows), the look a touch behind that,
   banks a little into a turn and sways a touch; its up is the way out of the ball, so it is never upside down. A bee
   that goes into a hole is left for another. `f` again lets go to the drift.
 - `g` (or `?field`): the field, the meadow unwrapped (`src/field.ts`). The same species in the same patches, as thick,
@@ -298,8 +303,24 @@ pnpm -C 28 dev                                                             # htt
   hairline seams that fade where they are thinner than a pixel; and bigger seams cut out of the net, deeper, along the
   sides of the small cells where they part big ones (each small cell to the big cell of a net cut in 5, `?hexbig=`, its
   middle is in): jagged hexagons, each a shade of its own. All in the ball's fragment shader: each point taken
-  onto its icosahedron face's plane and there to the nearest point of a triangular lattice. A cell sits on each axis,
-  so the six holes are hexagons set as the cells are, and the tunnels under them hexagonal shafts.
+  onto its icosahedron face's plane and there to the nearest point of a triangular lattice.
+- And the ball is built of those cells (with `?hex`; `?hex=0` is a plain ball with round tunnels): each a flat
+  hexagon (or pentagon) of its own, its corners the middles of the lattice's triangles round it (the same net the
+  shader seams, so the seams are its edges), on a step of its own, with sides going down under the lowest. So it has
+  relief, small stairs (`RELIEF`): a big cell is 1 mm up or down as a whole, now and then one alone is sunk 0.8 mm,
+  and a full cell of the comb stands up 1.2 mm as it fills (in the vertex shader, from the comb's texture: it rises
+  with its honey). Some 160 000 triangles. The bees climb the steps: a bee on the ground is as high as the cells
+  under its head and its sting (the higher of their mean and the one under it), nose up or down by how they differ,
+  eased, so it steps up onto one and down off one (`groundAt`, `lift`, `climb`; a JS copy of the shader's lattice,
+  `latticeAt`, `cellOf`). None round a hole: its mouth is level for the traffic.
+- A hole is not cut out of the cells: it is a dozen or so of them left out round its axis, a blob (within 1 cm of
+  it, more or less by a quarter, which way round: two slow waves round it, each hole its own: `HOLE_CELLS`), so its
+  mouth is ragged along their sides and no cell stands alone in it; the sides of the cells round it go down 4 cm as
+  its shaft, darker down it, to a dark floor. And in it a dark fog, from a millimetre under its lip: 16 sheets across
+  it 0.9 mm apart, each hiding a sixth of what is under it, so a bee coming up comes out of the dark, half of its way
+  up hidden (each sheet a cap of a ball round the ball's middle, or its rim would come up through the ground:
+  `HOLE_FOG`). A bee's wall in it is where the mouth's edge is that way (`wallR`,
+  `mouthTo`), and the mouth is kept clear as far as it reaches (`mouthMost`).
 - A moment of order (no longer on a click, which now does nothing: `window.bee.order()` in the console): the swarm goes on buzzing and, as if by chance, exactly 5 s
   later it is a figure for 0.2 s, and goes on. Each bee walks or flies to its place as it would anywhere (the script's
   hands, `groundAt` and `airAt`), setting off only when it must to be there on time (by how far it has to go, a walker
@@ -334,16 +355,22 @@ pnpm -C 28 dev                                                             # htt
   pairs in each other: from a fraction of a centimetre deep on every landing to none.
 - Round each hole the ground is kept clear (`HOLE_CLEAR`, 2.6 cm from its middle; no comb there either): a bee in
   the ring that is not going in walks out of it the shortest way, none lands in it, and one on the mouth is put off
-  it. A hole is 2 cm across its flats (`HOLE_R` 1), its tunnel a hexagonal shaft 4 cm deep (`SINK`, short of the inner
-  ball), and a bee in it climbs on one of its six walls, its feet on it and its back to the middle: up to three in a
+  it. A hole is some 2 cm across (see the cells above), its shaft 4 cm deep (`SINK`, short of the inner
+  ball), and a bee in it climbs on one of six walls, its feet on it and its back to the middle: up to three in a
   tunnel at once, never on walls side by side (`WALLS`, `holeWall`, `freeWall`). One at a time into the ring: the
   first there has the hole (`holeClaim`) and goes down the wall on its side. Up, one at a time and in turn (the one
   due first, `holeNext`), up a free wall, when nobody is coming up and nobody is on the mouth itself; and the one up
   walks off, pushing through the crowd, a centimetre on past the ring before it does anything else. In the tunnel it goes by pulls of its legs, not as a lift, a step of its legs for each stride
   it climbs, each bee at its own speed (up out of it quicker than down into it, gone into the dark before it is
-  hidden), its abdomen wriggling it along and its wings flat; going in it feels ahead and down; coming up it stops
-  with its head out at the lip (`TIP`) for a moment, its antennae over the edge and its head turning, then climbs over
-  it, its legs pulling it forward off the mouth, and walks off out of the ring. The halo goes as it tips.
+  hidden), its abdomen wriggling it along and its wings flat. In and out it goes as on a track, along the ground,
+  over the lip and down the wall (or up it and out), its head and its sting both on the track, so it bridges the
+  corner going over and does not tip about its middle over the hole (`trackAt`, `OUT`, `HEAD`, `STING`); a
+  centimetre or two a second, in a surge at each pull of a tripod of its legs and nearly still between (`sin²` of
+  its legs' phase). Going in it is put on the track as far out along it as it is from the mouth's edge, and eases
+  onto it from the way it faced (`onTrack`, `track`), its head down and its antennae feeling ahead. Coming up it
+  stops with its head out over the lip for a moment, its antennae over the edge and its head turning, then climbs
+  over and is off once its sting is 1.1 cm out, and walks off out of the ring. The halo goes while it is over the
+  hole.
 - Petals and clover leaves float in the air round the ball (`src/floaters.ts`; `?nofloat` none): 140 petals in the
   meadow's colours (a few white) and 28 three-leaved clovers, each going slowly round the ball on a way of its own
   (a great circle that leans as it goes, its distance breathing in and out), over and over, fluttering, and drawn

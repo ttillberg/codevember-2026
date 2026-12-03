@@ -2522,9 +2522,12 @@ let riding = query.has('ride'), rider = -1, rideLast = 0, rideT = 0, rideRoll = 
 // (cm off it; looked ahead of it; how fast its way eases, a second; the spring: how stiff, how damped (under 2·stiff it
 // swings past); the look's ease; radians of bank to a radian a second of turn, and at most; cm of sway. Where it is
 // about it: radians round from straight behind, at most either way; radians over the level, least and most; times
-// the distance, least and most; seconds to the next place, least and most; how fast it eases there, a second)
+// the distance, least and most; seconds to the next place, least and most; how fast it eases there, a second. Handed
+// a bee from where the camera is: s it takes to get onto it, the spring at first, and the look's ease; cm a second the
+// camera goes at most, ever, and at first)
 const RIDE = { back: Number(query.get('ride')) || 6, ahead: 1.2, way: 1.6, stiff: 6.5, damp: 9, look: 6, bank: 0.5, most: 0.3, sway: 0.25,
-  round: 0.95, over: [0.45, 1.1], far: [0.8, 1.35], every: [3.5, 7.5], ease: 0.7 };
+  round: 0.95, over: [0.45, 1.1], far: [0.8, 1.35], every: [3.5, 7.5], ease: 0.7, into: 2.5, gentle: 1.5, lookInto: 1, fastest: 12, fastInto: 3 };
+let rideInto = -1, rideFocus = 0; // (when it was handed the bee, rideT; -1 straight onto it; the focus it had then)
 const rideAim = { round: 0, over: 0.6, far: 1 }, rideNow = { round: 0, over: 0.6, far: 1 };
 const rideFlat = new THREE.Vector3(0, 0, 1), rideRight = new THREE.Vector3();
 const rideAt = new THREE.Vector3(), rideWas = new THREE.Vector3(), rideWay = new THREE.Vector3(0, 0, 1), rideGo = new THREE.Vector3(), rideM = new THREE.Matrix4();
@@ -2567,7 +2570,8 @@ function startRide(i: number, fromCamera: boolean) {
   rideVel.set(0, 0, 0);
   rideLook.copy(rideAt);
   rideRoll = 0;
-  if (fromCamera) rideCam.copy(camera.position), rideLook.copy(choreLook);
+  rideInto = -1;
+  if (fromCamera) rideCam.copy(camera.position), rideLook.copy(choreLook), (rideInto = rideT), (rideFocus = choreFocus ?? camera.position.distanceTo(rideAt));
 }
 function ride() {
   const now = performance.now() / 1000, dt = Math.min(0.1, now - rideLast || 0);
@@ -2607,14 +2611,19 @@ function ride() {
   rideNow.round += (rideAim.round - rideNow.round) * k;
   rideNow.over += (rideAim.over - rideNow.over) * k;
   rideNow.far += (rideAim.far - rideNow.far) * k;
-  // the camera on its spring to that place (stepped in halves: a long frame does not fling it)
+  // the camera on its spring to that place (stepped in halves: a long frame does not fling it); handed the bee, a soft
+  // spring and a slow look at first, firming up; never faster than RIDE.fastest
+  const w = rideInto < 0 ? 1 : smooth(THREE.MathUtils.clamp((rideT - rideInto) / RIDE.into, 0, 1));
+  const stiff = THREE.MathUtils.lerp(RIDE.gentle, RIDE.stiff, w), damp = THREE.MathUtils.lerp(2 * RIDE.gentle, RIDE.damp, w);
+  const fastest = THREE.MathUtils.lerp(RIDE.fastInto, RIDE.fastest, w);
   sPos.copy(rideAt).add(ridePlace(sF));
   for (let h = 0; h < 2; h++) {
-    rideVel.addScaledVector(sN.subVectors(sPos, rideCam), RIDE.stiff * RIDE.stiff * dt * 0.5).multiplyScalar(Math.exp(-RIDE.damp * dt * 0.5));
+    rideVel.addScaledVector(sN.subVectors(sPos, rideCam), stiff * stiff * dt * 0.5).multiplyScalar(Math.exp(-damp * dt * 0.5));
+    if (rideVel.length() > fastest) rideVel.setLength(fastest);
     rideCam.addScaledVector(rideVel, dt * 0.5);
   }
   if (rideCam.length() < hive!.radius + 0.8) rideCam.setLength(hive!.radius + 0.8); // (never into the ball)
-  rideLook.lerp(sLook.copy(rideAt).addScaledVector(rideFlat, RIDE.ahead), 1 - Math.exp(-dt * RIDE.look));
+  rideLook.lerp(sLook.copy(rideAt).addScaledVector(rideFlat, RIDE.ahead), 1 - Math.exp(-dt * THREE.MathUtils.lerp(RIDE.lookInto, RIDE.look, w)));
   // the sway: sums of sines at frequencies that do not meet, never twice the same
   const n = (f: number, k: number) => wobble(rideT, f, k);
   sB.crossVectors(rideFlat, rideUp); // (its right)
@@ -2623,7 +2632,7 @@ function ride() {
   sL.subVectors(rideLook, camera.position).normalize();
   choreUp.copy(rideUp).applyAxisAngle(sL, rideRoll + 0.03 * n(0.4, 2.7));
   choreHead.copy(choreUp);
-  choreFocus = camera.position.distanceTo(rideAt); // (sharp on it)
+  choreFocus = THREE.MathUtils.lerp(rideFocus, camera.position.distanceTo(rideAt), w); // (sharp on it)
   choreOn = true;
 }
 /** where the camera is to be from the bee, by rideNow: round from straight behind, up over the level, so far */
@@ -2637,19 +2646,20 @@ function ridePlace(out: THREE.Vector3) {
 // ---- the opening ----------------------------------------------------------------------------------------------------------
 // The page opens close over the hole at the top of the ball (the one that stays where it is as the ball turns), looking
 // straight down into it: a dozen bees down it come up one by one, each off the mouth before the next. Once the first
-// is out of the ring round it, the camera goes on the way that one went: along over the backs, from straight above at first, then down to a couple of cm over them, looking ahead
-// over them; then the bee
+// is up out of it (3 s at least, 6 at most), the camera goes on the way that one went: along over the backs, from
+// straight above a good while, scanning, its way wandering left and right and its height breathing, then down to a
+// couple of cm over them, looking ahead over them; then the bee
 // nearest where it looks takes off and the camera goes with it (riding it, as f does), into slow motion as it gets out
 // to its round, and after a while lets it go and eases out to the drift. A hand on it, or f, ends it. ?far (or ?out=,
 // ?scale=) opens out there instead.
 const OPENING = !DRIFT.out && !query.has('far') && !query.has('scale') && !!crowd;
-// (s over the hole at most, and at least; s skimming, the first of them from straight above; radians a second along the ball, at most; radians looked ahead; cm over the backs, at
-// the hole and skimming; how slow the slow motion, for how long, s; s after it till it lets go)
-const OPEN = { hole: 16, least: 4, scan: 14, above: 6, speed: 0.12, ahead: 0.3, high: 4.5, low: 2.1, slow: 0.25, slowFor: 3.5, after: 5 };
-let openOn = OPENING, openFirst = -1, openHeld = -1, openFrom = -1, openLast = 0, openPhi = 0, openBee = -1, openSlowAt = -1;
-const openPole = new THREE.Vector3(0, 1, 0), openAcross = new THREE.Vector3(0.3, 0, 1).normalize(), openDir = new THREE.Vector3(), openFwd = new THREE.Vector3(), openAt = new THREE.Vector3();
-/** the point on the unit ball phi along the opening's way down from the top */
-const openPoint = (phi: number, out: THREE.Vector3) => out.copy(openPole).multiplyScalar(Math.cos(phi)).addScaledVector(openAcross, Math.sin(phi));
+// (s over the hole at most, and at least; s skimming, the first of them from straight above; radians a second along the ball, at most; radians a second it turns, at most;
+// radians looked ahead; cm over the backs, at the hole and skimming, and cm the height breathes from straight above; how slow the slow motion, for how long, s; s after it
+// till it lets go)
+const OPEN = { hole: 6, least: 3, scan: 17, above: 10, speed: 0.12, turn: 0.35, ahead: 0.3, high: 4.5, low: 2.1, breathe: 1, slow: 0.25, slowFor: 3.5, after: 5 };
+let openOn = OPENING, openFirst = -1, openHeld = -1, openFrom = -1, openLast = 0, openBee = -1, openSlowAt = -1;
+// (where over the ball it is, the way it goes, and their cross: it goes along the ball, turning about where it is)
+const openDir = new THREE.Vector3(0, 1, 0), openFwd = new THREE.Vector3(0.3, 0, 1).normalize(), openSide = new THREE.Vector3(), openAt = new THREE.Vector3();
 function endOpening(handoff: boolean) {
   openOn = false;
   riding = false;
@@ -2669,23 +2679,28 @@ function opening() {
     if (openHeld < 0) {
       const first = openFirst >= 0 ? hive!.info(openFirst) : null;
       const near = first && !first.mode && !first.air ? hive!.where(openFirst, openAt) : null;
-      if (near && Math.hypot(near.x, near.z) > 2.6) { // (out of the ring round the hole at the top: HOLE_CLEAR)
+      if (near && s > OPEN.least) { // (up out of the hole: one seen come up is enough)
         openHeld = s;
         const at = toWorld(near); // (its way out from the hole, in the world: the ball turns)
-        if (Math.hypot(at.x, at.z) > 1e-3) openAcross.set(at.x, 0, at.z).normalize();
+        if (Math.hypot(at.x, at.z) > 1e-3) openFwd.set(at.x, 0, at.z).normalize();
       } else if (s > OPEN.hole) openHeld = s;
       if (openHeld >= 0) openHeld = Math.max(openHeld, OPEN.least);
     }
     const scan = openHeld < 0 ? 0 : Math.max(0, s - openHeld), k = smooth(THREE.MathUtils.clamp((scan - OPEN.above) / 3, 0, 1));
-    openPhi += OPEN.speed * smooth(THREE.MathUtils.clamp((scan - 0.5) / 3, 0, 1)) * dt;
-    const h = THREE.MathUtils.lerp(OPEN.high, OPEN.low, smooth(THREE.MathUtils.clamp(scan / (OPEN.above + 3), 0, 1))), ahead = OPEN.ahead * k;
-    openPoint(openPhi, openDir);
-    openFwd.copy(openAcross).multiplyScalar(Math.cos(openPhi)).addScaledVector(openPole, -Math.sin(openPhi));
+    // along the ball (turning dir towards fwd about their cross), its way wandering left and right from straight above
+    const go = smooth(THREE.MathUtils.clamp((scan - 0.5) / 3, 0, 1)), a = OPEN.speed * go * (1 + 0.3 * wobble(scan, 0.31, 0.4)) * dt;
+    openSide.crossVectors(openDir, openFwd).normalize();
+    openDir.applyAxisAngle(openSide, a);
+    openFwd.applyAxisAngle(openSide, a);
+    openFwd.applyAxisAngle(openDir, OPEN.turn * go * (1 - k) * wobble(scan, 0.5, 1.9) * dt);
+    openFwd.addScaledVector(openDir.normalize(), -openFwd.dot(openDir)).normalize();
+    const above = OPEN.high + OPEN.breathe * wobble(scan, 0.4, 0.7) * go;
+    const h = THREE.MathUtils.lerp(above, OPEN.low, k), ahead = OPEN.ahead * k;
     // (a hand holding it: a little shake, never twice the same)
     const n = (f: number, q: number) => wobble(s, f, q);
     sB.crossVectors(openFwd, openDir);
     camera.position.copy(openDir).multiplyScalar(R + h).addScaledVector(sB, 0.06 * n(0.9, 1.1)).addScaledVector(openFwd, 0.06 * n(0.7, 2.3));
-    openPoint(openPhi + ahead, choreLook).multiplyScalar(R);
+    choreLook.copy(openDir).multiplyScalar(Math.cos(ahead)).addScaledVector(openFwd, Math.sin(ahead)).multiplyScalar(R);
     choreUp.copy(openFwd).multiplyScalar(1 - k).addScaledVector(openDir, k).normalize(); // (the way it goes up the picture, then the ball's up)
     choreHead.copy(openFwd);
     choreFocus = camera.position.distanceTo(choreLook);
@@ -4032,6 +4047,8 @@ if (import.meta.env.DEV) {
       order: () => hive && !demo && flashOrder(), // (a moment of order, 5 s from now)
       opening: () => ({ openOn, openFirst, openHeld, first: hive && openFirst >= 0 ? { ...hive.info(openFirst), at: hive.where(openFirst, new THREE.Vector3()).toArray() } : null }), // (where the opening is)
       hive: () => hive,
+      cam: () => [...camera.position.toArray(), riding ? 1 : 0], // (where the camera is, and whether it rides)
+      riderOff: () => (hive && rider >= 0 ? toWorld(hive.where(rider, new THREE.Vector3())).distanceTo(camera.position) : -1), // (cm from the bee it rides)
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {
         const count = (tuft: boolean) =>

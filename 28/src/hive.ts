@@ -68,9 +68,25 @@ const LOOK = 0.8; // cm: closer than this to another (the gap between their bodi
 // later it comes up out of the same hole.
 const HOLE_R = 1.0, HOLE_PULL = 6, SINK = 3.6; // (deep enough that a bee is gone into the dark of it before it is hidden, and short of the inner ball)
 // Round a hole the ground is kept clear (HOLE_CLEAR cm from its middle), so one coming up has room: a bee in it, not
-// going in, walks out of it, and none lands in it. In and out a bee tips over the lip in the first TIP cm of the tunnel,
+// going in, walks out of it, and none lands in it. In and out a bee goes over the lip on a track (see OUT),
 // and coming up it stops there a moment, its head out, and looks about.
-const HOLE_CLEAR = HOLE_R + 1.6, TIP = 0.5;
+const HOLE_CLEAR = HOLE_R + 1.6;
+// The fog in a hole: cm under its lip it starts, cm between its sheets, how many, and how much each hides (so 1.5 cm
+// down nearly all of a bee is gone)
+const HOLE_FOG = { from: 0.1, step: 0.09, sheets: 16, each: 0.16 };
+// With the seams (?hex) the ball is built of its cells, each a flat hexagon on its own step: the big cells (HEX_BIG)
+// a little up or down as a whole, now and then one alone sunk, a full one of the comb up as it fills; the bees climb
+// the steps. A hole is not cut out of them: it is a dozen or so of them left out round its axis, a blob (those within
+// `reach` cm of it, more or less by `ragged` cm, which way round: two slow waves round it, each hole its own), so its
+// mouth is ragged along their sides and has no cell left standing alone in it, and the sides of the ones round it go
+// down as its shaft. cm a big cell is up or down; cm one sunk alone, and how many are; cm a full one stands up; cm the
+// sides of a cell go down under the lowest of them (out of sight)
+const HOLE_CELLS = { reach: 1.0, ragged: 0.25 };
+const RELIEF = { big: 0.1, sunk: 0.08, sunkShare: 0.06, honey: 0.12, under: 0.2 };
+// Up out of a hole a bee goes as on a track: up the wall and over the lip onto the ground, its head and its sting both
+// on the track, so it bridges the corner going over, and it is off once its sting is OUT cm out of it (cm from where
+// it is said to be, its thorax, to its head and to its sting)
+const OUT = 1.1, HEAD = 0.5, STING = 1.2;
 // The ball's skin is seamed in a fine net of hexagons (and twelve pentagons), as a ship's hull is: the dual of an
 // icosahedron cut in HEX to an edge, a cell a third of a centimetre (even: then a cell sits on each axis, and the hole
 // round it is a hexagon set as the cells are). ?hex=N, ?hex=0 for a plain ball.
@@ -408,6 +424,7 @@ export function makeHive(
         return chalk;
       })()
     : new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.28, metalness: 0.0 });
+  if (HEX) shell.defines = { ...shell.defines, CELLS: '' };
   // the icosahedron the panels are cut from: its twenty faces, each a corner and its two edges from it
   const faceA: THREE.Vector3[] = [], faceE1: THREE.Vector3[] = [], faceE2: THREE.Vector3[] = [];
   {
@@ -425,11 +442,34 @@ export function makeHive(
       uFaceA: { value: faceA }, uFaceE1: { value: faceE1 }, uFaceE2: { value: faceE2 },
       uComb: { value: combTex }, uCombCol: { value: combColTex }, uCombN: { value: CN },
     });
+    shader.uniforms.uLift = { value: RELIEF.honey / (R - 0.05) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vDir;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDir = position;');
+      .replace('#include <common>', `#include <common>
+        varying vec3 vDir;
+        #ifdef CELLS
+        // a cell's: where its state is in uComb; x, whether this point rises with its honey (its top), y, whether it
+        // is on a side; how far down the shaft of a hole it is (1 at the top, 0 a tunnel's depth down)
+        attribute vec2 aComb, aCell;
+        attribute float aLip;
+        uniform sampler2D uComb;
+        uniform float uLift;
+        varying vec2 vComb;
+        varying float vSkirt, vLip;
+        #endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vDir = position;
+        #ifdef CELLS
+        vComb = aComb;
+        vSkirt = aCell.y;
+        vLip = aLip;
+        transformed += normalize(position) * aCell.x * uLift * smoothstep(0.2, 0.8, texture(uComb, aComb).r);
+        #endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+        #ifdef CELLS
+        varying vec2 vComb;
+        varying float vSkirt, vLip;
+        #endif
         uniform float uHoleR, uHex, uHexBig, uSeam, uCombN;
         uniform sampler2D uComb, uCombCol;
         float honeyAmt = 0.0;
@@ -491,6 +531,7 @@ export function makeHive(
         // rather than flickers
         float ink(float d, float w, float aa) { return (1.0 - smoothstep(w - aa, w + aa, d)) * clamp(1.5 * w / aa, 0.0, 1.0); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        #ifndef CELLS
         {
           vec3 dir = normalize(vDir);
           // a hole on each axis, both ways: a hexagon set the way the panel round it is
@@ -499,7 +540,8 @@ export function makeHive(
             vec2 t = a.z > 0.9 ? dir.yx : a.x > 0.9 ? dir.zy : a.y > 0.9 ? dir.xz : vec2(9.0);
             if (hexIn(t / uHoleR) > 0.0) discard;
           } else if (max(a.x, max(a.y, a.z)) > cos(uHoleR)) discard;
-        }`)
+        }
+        #endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if (uHex > 0.0) {
           vec3 id, across, bigId, bigAcross, unused;
@@ -511,6 +553,10 @@ export function makeHive(
           panel(id, uHexBig, bigId, unused);
           panel(across, uHexBig, bigAcross, unused);
           float big = dot(bigId - bigAcross, bigId - bigAcross) > 1e-6 ? ink(inside, uSeam * 2.2, w) : 0.0;
+          #ifdef CELLS
+          seam *= 1.0 - vSkirt; // (a cell's side is no seam: the seams are its edges)
+          big *= 1.0 - vSkirt;
+          #endif
           // each big cell a breath of a shade of its own
           diffuseColor.rgb *= 0.98 + 0.04 * panelHash(bigId);
           #ifdef CHALK
@@ -523,57 +569,33 @@ export function makeHive(
           // flower known)
           vec2 cuv;
           float cin = combCell(normalize(vDir), cuv), cw = fwidth(cin), WALL = 0.12;
+          #ifdef CELLS
+          cuv = vComb; // (its own cell's, exactly: on its edge too)
+          if (vSkirt > 0.5) cin = 1.0, cw = 0.0; // (its side all of it)
+          diffuseColor.rgb *= 0.03 + 0.97 * pow(vLip, 3.0); // (dark down a shaft)
+          #endif
           vec4 cs = texture(uComb, cuv), cc = texture(uCombCol, cuv);
           vec3 deep = cc.a > 0.5 ? cc.rgb : vec3(1.0, 0.72, 0.04);
           honeyCol = mix(mix(deep, vec3(1.0, 0.97, 0.88), 0.35), deep, smoothstep(WALL, 0.85, cin));
           honeyAmt = smoothstep(0.2, 0.8, cs.r) * smoothstep(WALL - cw, WALL + cw, cin);
         }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        #ifdef CELLS
+        totalEmissiveRadiance *= 0.03 + 0.97 * pow(vLip, 3.0);
+        #endif`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         #ifdef CHALK
         gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114))), gl_FragColor.rgb, honeyAmt); // (grey, but the comb)
         #endif
         gl_FragColor.rgb = mix(gl_FragColor.rgb, honeyCol, honeyAmt); // (flat: no light, no shade on it)`);
   };
-  const ground = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), shell);
-  ground.scale.setScalar(R - 0.05);
-  ground.name = 'ground';
-  group.add(ground);
-  const DEPTH = SINK + 0.5;
-  // the wall catches the light at its lip and goes dark down the tunnel (the cylinder's v runs from its floor, 0, to its lip, 1)
-  const wall = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.4, side: THREE.DoubleSide });
-  wall.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vLip;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLip = uv.y;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vLip;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.03 + 0.97 * pow(vLip, 3.0);');
-  };
-  const floorOfHole = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  // with panels the tunnels are hexagonal shafts (the hole's hexagon is its inradius HOLE_R: a corner is further out)
-  const sides = HEX ? 6 : 24, corner = HEX ? HOLE_R / Math.cos(Math.PI / 6) : HOLE_R;
-  const tunnelGeometry = new THREE.CylinderGeometry(corner, corner * 0.96, DEPTH, sides, 1, true).toNonIndexed();
-  tunnelGeometry.computeVertexNormals(); // (flat walls)
-  const bottomGeometry = new THREE.CircleGeometry(corner * 0.96, sides).rotateX(-Math.PI / 2).rotateY(Math.PI / 2);
-  for (const h of HOLES) {
-    // its corners where the hole's are: on the axis after the one it is on (z: x, x: y, y: z), at its local +z
-    const along = new THREE.Vector3(Math.abs(h.z) > 0.5 ? 1 : 0, Math.abs(h.x) > 0.5 ? 1 : 0, Math.abs(h.y) > 0.5 ? 1 : 0);
-    const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(h, along), h, along));
-    const tunnel = new THREE.Mesh(tunnelGeometry, wall);
-    tunnel.quaternion.copy(turn);
-    tunnel.position.copy(h).multiplyScalar(R - 0.05 - DEPTH / 2);
-    const bottom = new THREE.Mesh(bottomGeometry, floorOfHole);
-    bottom.quaternion.copy(turn);
-    bottom.position.copy(h).multiplyScalar(R - 0.05 - DEPTH);
-    group.add(tunnel, bottom);
-  }
   const bees = Array.from({ length: count }, (_, i) => {
     return {
       id: i, layer: layerOf[i], slot: slotOf[i], speed: 0, turn: 0, phase: rand() * 6.283, spare: false,
       state: 'walk' as State, until: rand() * 6,
       size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
-      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, wall: 0, cool: 0, peek: 0, inbound: false, leave: false, held: false, pin: false, moved: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
+      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, lift: 0, climb: 0, track: 0, hole: 0, wall: 0, cool: 0, peek: 0, inbound: false, leave: false, held: false, pin: false, moved: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
       P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
       task: 'idle' as 'idle' | 'forage' | 'nurse', job: 0, jobT: 0, cell: -1, flower: -1, atFlower: false, // (its work: see the hive at work)
       air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
@@ -608,9 +630,9 @@ export function makeHive(
   combColTex.magFilter = combColTex.minFilter = THREE.NearestFilter;
   combColTex.needsUpdate = true;
   const combDir: THREE.Vector3[] = [], combTexels: number[][] = [], combNear: number[][] = [];
+  const combAt = new Int32Array(20 * CW); // (a face's lattice point: its cell)
   {
-    const key = new Map<string, number>(), r4 = (x: number) => Math.round(x * 1e4) | 0;
-    const at = new Int32Array(20 * CW); // (a face's lattice point: its cell)
+    const key = new Map<string, number>(), r4 = (x: number) => Math.round(x * 1e4) | 0, at = combAt;
     for (let f = 0; f < 20; f++)
       for (let i = 0; i <= CN; i++)
         for (let j = 0; i + j <= CN; j++) {
@@ -633,6 +655,238 @@ export function makeHive(
             if (o !== c) near[c].add(o);
           }
     for (const n of near) combNear.push([...n]);
+  }
+  // ---- the ball: its cells (with the seams), or a ball with six round tunnels
+  const DEPTH = SINK + 0.5;
+  const floorOfHole = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  // a dark fog in a shaft, from just under its lip (HOLE_FOG): a stack of thin dark sheets across it, each letting some
+  // of what is under it through, so a bee coming up comes out of the dark, half of the way up hidden
+  const fogOfHole = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: HOLE_FOG.each, depthWrite: false });
+  // (each sheet a cap of a ball of its own, round the ball's middle: a flat one's rim would come up through the ground)
+  const fogIn = (h: THREE.Vector3, top: number, r: number) => {
+    for (let i = 0; i < HOLE_FOG.sheets; i++) {
+      const at = top - HOLE_FOG.from - i * HOLE_FOG.step;
+      const fog = new THREE.Mesh(new THREE.SphereGeometry(at, 24, 3, 0, Math.PI * 2, 0, r / at), fogOfHole);
+      fog.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), h);
+      fog.renderOrder = 1;
+      group.add(fog);
+    }
+  };
+  const Ru = R - 0.05; // (the ball's mesh is a unit ball, this big)
+  /** the lattice point of `freq` to an icosahedron's edge nearest p (on the unit ball): its face, and i, j on it (as
+   * the shader's panel() finds it) */
+  const faceMid = faceA.map((A, f) => A.clone().addScaledVector(faceE1[f].clone().add(faceE2[f]), 1 / 3).normalize());
+  const faceNor = faceA.map((_, f) => new THREE.Vector3().crossVectors(faceE1[f], faceE2[f]).normalize());
+  const faceC1 = faceA.map((_, f) => new THREE.Vector3().crossVectors(faceE2[f], faceNor[f]));
+  const faceC2 = faceA.map((_, f) => new THREE.Vector3().crossVectors(faceE1[f], faceNor[f]));
+  const lq = new THREE.Vector3(), lattice = { f: 0, i: 0, j: 0 };
+  function latticeAt(p: THREE.Vector3, freq: number) {
+    let f = 0, best = -2;
+    for (let i = 0; i < 20; i++) {
+      const d = p.dot(faceMid[i]);
+      if (d > best) (best = d), (f = i);
+    }
+    lq.copy(p).multiplyScalar(faceA[f].dot(faceNor[f]) / p.dot(faceNor[f])).sub(faceA[f]);
+    const U = (lq.dot(faceC1[f]) / faceC1[f].dot(faceE1[f])) * freq, V = (lq.dot(faceC2[f]) / faceC2[f].dot(faceE2[f])) * freq;
+    let rx = Math.round(U), ry = Math.round(V);
+    const rz = Math.round(-U - V), dx = Math.abs(rx - U), dy = Math.abs(ry - V), dz = Math.abs(rz + U + V);
+    if (dx > dy && dx > dz) rx = -ry - rz;
+    else if (dy > dz) ry = -rx - rz;
+    lattice.f = f;
+    lattice.i = rx;
+    lattice.j = ry;
+    return lattice;
+  }
+  /** the comb's cell (and the ball's) a point on the unit ball is in */
+  function cellOf(p: THREE.Vector3) {
+    const { f } = latticeAt(p, CN);
+    const i = clamp(lattice.i, 0, CN), j = clamp(lattice.j, 0, CN - i);
+    return combAt[f * CW + i * (CN + 1) + j];
+  }
+  // the holes: cells left out (see HOLE_CELLS), -1 none
+  const inHole = new Int8Array(combDir.length).fill(-1);
+  if (HEX) {
+    const waves = HOLES.map(() => [rand() * 6.283, rand() * 6.283]);
+    combDir.forEach((d, c) => {
+      HOLES.forEach((h, k) => {
+        const off = Math.acos(Math.min(1, d.dot(h))) * R;
+        if (off > HOLE_CELLS.reach + HOLE_CELLS.ragged) return;
+        // which way round from the axis it is (any two ways across it will do)
+        const side = new THREE.Vector3(h.y, h.z, h.x), other = new THREE.Vector3().crossVectors(h, side), round = Math.atan2(d.dot(other), d.dot(side));
+        const [w2, w3] = waves[k], reach = HOLE_CELLS.reach + HOLE_CELLS.ragged * (0.6 * Math.sin(2 * round + w2) + 0.4 * Math.sin(3 * round + w3));
+        if (off < reach) inHole[c] = k;
+      });
+    });
+  }
+  // how far a hole's mouth reaches from its axis, cm, along the ball the way of `way` (along it: the first point out
+  // of the hole's cells), the least of a few ways about it (a bee's width); and the most it reaches any way
+  const hp = new THREE.Vector3(), hax = new THREE.Vector3();
+  function mouthTo(k: number, way: THREE.Vector3, spread = 0.2) {
+    if (!HEX) return HOLE_R;
+    let least = Infinity;
+    for (const off of [-spread, 0, spread]) {
+      hax.copy(way).applyAxisAngle(HOLES[k], off);
+      let r = 0.02;
+      for (; r < 3; r += 0.02) {
+        hp.copy(HOLES[k]).multiplyScalar(Math.cos(r / R)).addScaledVector(hax, Math.sin(r / R));
+        if (inHole[cellOf(hp)] !== k) break;
+      }
+      least = Math.min(least, r);
+    }
+    return least;
+  }
+  const mouthMost = HOLES.map((h, k) => {
+    const side = new THREE.Vector3(h.y, h.z, h.x), other = new THREE.Vector3().crossVectors(h, side);
+    let most = HOLE_R;
+    for (let a = 0; a < 48; a++) most = Math.max(most, mouthTo(k, side.clone().multiplyScalar(Math.cos((a / 48) * Math.PI * 2)).addScaledVector(other, Math.sin((a / 48) * Math.PI * 2)), 0));
+    return most;
+  });
+  // the steps: a big cell up or down, now and then one alone sunk (none in a hole's ring: its mouth is level, for
+  // the traffic)
+  const relief = new Float32Array(combDir.length);
+  if (HEX)
+    combDir.forEach((d, c) => {
+      if (HOLES.some((h, k) => Math.acos(Math.min(1, d.dot(h))) * R < mouthMost[k] + 0.6)) return;
+      const { f, i, j } = latticeAt(d, HEX_BIG);
+      const id = faceA[f].clone().addScaledVector(faceE1[f], i / HEX_BIG).addScaledVector(faceE2[f], j / HEX_BIG).normalize();
+      const hash = frac(Math.sin(Math.round(id.x * 400) * 12.9898 + Math.round(id.y * 400) * 78.233 + Math.round(id.z * 400) * 37.719) * 43758.5453);
+      relief[c] = RELIEF.big * (hash < 0.3 ? -1 : hash < 0.7 ? 0 : 1) - (rand() < RELIEF.sunkShare ? RELIEF.sunk : 0);
+    });
+  /** how high the ground is at p (cm over the ball, a full cell standing up as it fills) */
+  const hq = new THREE.Vector3();
+  function groundAt(p: THREE.Vector3) {
+    if (!HEX) return 0;
+    const c = cellOf(hq.copy(p).normalize());
+    if (inHole[c] >= 0) return 0;
+    return relief[c] + RELIEF.honey * THREE.MathUtils.smoothstep(combData[combTexels[c][0] * 4], 0.2, 0.8);
+  }
+  if (HEX) {
+    // the cells: each a hexagon (twelve pentagons) round its middle, its corners the middles of the lattice's triangles
+    // round it, flat on its own step, its sides down under the lowest (a hole's down its shaft)
+    const corner: THREE.Vector3[] = [], cornersOf: number[][] = combDir.map(() => []);
+    for (let f = 0; f < 20; f++)
+      for (let i = 0; i < CN; i++)
+        for (let j = 0; i + j < CN; j++) {
+          const tri = (a: number, b: number, cells: number[][]) => {
+            const k = corner.push(faceA[f].clone().addScaledVector(faceE1[f], a / (3 * CN)).addScaledVector(faceE2[f], b / (3 * CN)).normalize()) - 1;
+            for (const [ci, cj] of cells) cornersOf[combAt[f * CW + ci * (CN + 1) + cj]].push(k);
+          };
+          tri(3 * i + 1, 3 * j + 1, [[i, j], [i + 1, j], [i, j + 1]]);
+          if (i + j < CN - 1) tri(3 * i + 2, 3 * j + 2, [[i + 1, j], [i, j + 1], [i + 1, j + 1]]);
+        }
+    // corners round each cell in turn (counter-clockwise from outside), and who is over each edge
+    const t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), v = new THREE.Vector3();
+    const edgeOf = new Map<number, number[]>(), edgeKey = (a: number, b: number) => Math.min(a, b) * corner.length + Math.max(a, b);
+    cornersOf.forEach((list, c) => {
+      const d = combDir[c];
+      t1.set(d.y, d.z, d.x).cross(d).normalize();
+      t2.crossVectors(d, t1);
+      const angle = list.map((k) => Math.atan2(v.copy(corner[k]).sub(d).dot(t2), v.copy(corner[k]).sub(d).dot(t1)));
+      const order = list.map((_, i) => i).sort((a, b) => angle[a] - angle[b]);
+      cornersOf[c] = order.map((i) => list[i]);
+      const ring = cornersOf[c];
+      for (let e = 0; e < ring.length; e++) {
+        const key = edgeKey(ring[e], ring[(e + 1) % ring.length]);
+        const who = edgeOf.get(key);
+        if (who) who.push(c);
+        else edgeOf.set(key, [c]);
+      }
+    });
+    const pos: number[] = [], nor: number[] = [], comb: number[] = [], cell: number[] = [], lip: number[] = [];
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3(), fn = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    const low = Math.min(...relief) - RELIEF.under;
+    /** a triangle a, b, c (put so it faces `out`, or the way out of the ball), of cell `ci`: whether each corner
+     * rises with its honey, on a side, how far down a shaft */
+    const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ci: number, rise: number[], side: number, lips: number[], out: THREE.Vector3 | null) => {
+      fn.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
+      let verts = [a, b, c], r = rise, l = lips;
+      if (fn.dot(out ?? a) < 0) (verts = [a, c, b]), (r = [rise[0], rise[2], rise[1]]), (l = [lips[0], lips[2], lips[1]]), fn.negate();
+      fn.normalize();
+      const x = combTexels[ci][0], u = ((x % CW) + 0.5) / CW, w = (Math.floor(x / CW) + 0.5) / 20;
+      verts.forEach((p, i) => {
+        pos.push(p.x, p.y, p.z);
+        if (out) nor.push(fn.x, fn.y, fn.z);
+        else (v.copy(p).normalize()), nor.push(v.x, v.y, v.z); // (the top: smooth, as the ball)
+        comb.push(u, w);
+        cell.push(r[i], side);
+        lip.push(l[i]);
+      });
+    };
+    const top = (k: number, h: number, out: THREE.Vector3) => out.copy(corner[k]).multiplyScalar(1 + h / Ru);
+    const ta2 = new THREE.Vector3(), tb2 = new THREE.Vector3(), ba = new THREE.Vector3(), bb = new THREE.Vector3(), mid = new THREE.Vector3();
+    combDir.forEach((d, c) => {
+      if (inHole[c] >= 0) return;
+      const h = relief[c], ring = cornersOf[c], middle = pc.copy(d).multiplyScalar(1 + h / Ru).clone();
+      for (let e = 0; e < ring.length; e++) {
+        const k0 = ring[e], k1 = ring[(e + 1) % ring.length];
+        top(k0, h, pa);
+        top(k1, h, pb);
+        tri(middle, pa.clone(), pb.clone(), c, [1, 1, 1], 0, [1, 1, 1], null);
+        // its side over this edge: down under the lowest, or (a hole over it) down the shaft
+        const over = (edgeOf.get(edgeKey(k0, k1)) ?? []).find((o) => o !== c);
+        const shaft = over !== undefined && inHole[over] >= 0, bottom = shaft ? -DEPTH : low;
+        const drop = (h - bottom) / DEPTH;
+        top(k0, h, ta2);
+        top(k1, h, tb2);
+        top(k0, bottom, ba);
+        top(k1, bottom, bb);
+        mid.copy(ta2).add(tb2).multiplyScalar(0.5).sub(middle); // (out of the cell, over this edge)
+        tri(ta2.clone(), tb2.clone(), bb.clone(), c, [1, 1, 0], 1, [1, 1, shaft ? 1 - drop : 1], mid.clone());
+        tri(ta2.clone(), bb.clone(), ba.clone(), c, [1, 0, 0], 1, [1, shaft ? 1 - drop : 1, shaft ? 1 - drop : 1], mid.clone());
+      }
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geometry.setAttribute('aComb', new THREE.Float32BufferAttribute(comb, 2));
+    geometry.setAttribute('aCell', new THREE.Float32BufferAttribute(cell, 2));
+    geometry.setAttribute('aLip', new THREE.Float32BufferAttribute(lip, 1));
+    geometry.computeBoundingSphere();
+    const ground = new THREE.Mesh(geometry, shell);
+    ground.scale.setScalar(Ru);
+    ground.name = 'ground';
+    group.add(ground);
+    // and at the bottom of each shaft, dark
+    for (const [k, h] of HOLES.entries()) {
+      const bottom = new THREE.Mesh(new THREE.CircleGeometry(mouthMost[k] * 1.3, 24), floorOfHole);
+      bottom.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), h);
+      bottom.position.copy(h).multiplyScalar(Ru - DEPTH + 0.02);
+      group.add(bottom);
+      fogIn(h, Ru, mouthMost[k] * 1.3);
+    }
+  } else {
+    const ground = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), shell);
+    ground.scale.setScalar(R - 0.05);
+    ground.name = 'ground';
+    group.add(ground);
+    // the wall catches the light at its lip and goes dark down the tunnel (the cylinder's v runs from its floor, 0, to its lip, 1)
+    const wall = new THREE.MeshStandardMaterial({ color: BALL, roughness: 0.4, side: THREE.DoubleSide });
+    wall.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vLip;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLip = uv.y;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vLip;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.03 + 0.97 * pow(vLip, 3.0);');
+    };
+    // with panels the tunnels are hexagonal shafts (the hole's hexagon is its inradius HOLE_R: a corner is further out)
+    const sides = HEX ? 6 : 24, corner = HEX ? HOLE_R / Math.cos(Math.PI / 6) : HOLE_R;
+    const tunnelGeometry = new THREE.CylinderGeometry(corner, corner * 0.96, DEPTH, sides, 1, true).toNonIndexed();
+    tunnelGeometry.computeVertexNormals(); // (flat walls)
+    const bottomGeometry = new THREE.CircleGeometry(corner * 0.96, sides).rotateX(-Math.PI / 2).rotateY(Math.PI / 2);
+    for (const h of HOLES) {
+      // its corners where the hole's are: on the axis after the one it is on (z: x, x: y, y: z), at its local +z
+      const along = new THREE.Vector3(Math.abs(h.z) > 0.5 ? 1 : 0, Math.abs(h.x) > 0.5 ? 1 : 0, Math.abs(h.y) > 0.5 ? 1 : 0);
+      const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(h, along), h, along));
+      const tunnel = new THREE.Mesh(tunnelGeometry, wall);
+      tunnel.quaternion.copy(turn);
+      tunnel.position.copy(h).multiplyScalar(R - 0.05 - DEPTH / 2);
+      const bottom = new THREE.Mesh(bottomGeometry, floorOfHole);
+      bottom.quaternion.copy(turn);
+      bottom.position.copy(h).multiplyScalar(R - 0.05 - DEPTH);
+      group.add(tunnel, bottom);
+      fogIn(h, R - 0.05, corner);
+    }
   }
   const CELLS = combDir.length, WORK = 1, SLACK = 0.004; // (a visit's work: one fills a small cell; how much a cell left half done loses a second)
   const work = new Float32Array(CELLS), honey = new Float32Array(CELLS), full = new Uint8Array(CELLS), life = new Float32Array(CELLS);
@@ -761,6 +1015,7 @@ export function makeHive(
       return side.clone().multiplyScalar(Math.sin(a)).addScaledVector(along, Math.cos(a));
     });
   });
+  const wallR = HOLES.map((_, h) => WALLS[h].map((w) => mouthTo(h, w))); // (cm out from the axis: the mouth's edge that way)
   const holeWall = new Int32Array(36).fill(-1);
   /** a free wall in hole h (its neighbours free too): the one most the way of `towards`, or any; -1 none */
   function freeWall(h: number, towards: THREE.Vector3 | null) {
@@ -773,7 +1028,23 @@ export function makeHive(
     return best;
   }
   /** where on the ball a bee on wall k of hole h stands (its feet at the top of that wall), into out */
-  const onWall = (h: number, k: number, out: THREE.Vector3) => out.copy(HOLES[h]).multiplyScalar(R).addScaledVector(WALLS[h][k], HOLE_R).normalize().multiplyScalar(R);
+  const onWall = (h: number, k: number, out: THREE.Vector3) => out.copy(HOLES[h]).multiplyScalar(R).addScaledVector(WALLS[h][k], wallR[h][k]).normalize().multiplyScalar(R);
+  const tN = new THREE.Vector3(), tG = new THREE.Vector3();
+  /** the track up out of hole h by wall k (see OUT): u cm along it from the lip, under 0 down the wall, over 0 out
+   * along the ground, into out */
+  function trackAt(h: number, k: number, u: number, out: THREE.Vector3) {
+    onWall(h, k, out);
+    tN.copy(out).normalize();
+    tG.copy(WALLS[h][k]).addScaledVector(tN, -WALLS[h][k].dot(tN)).normalize(); // (the way out along the ground)
+    if (u <= 0) return out.addScaledVector(HOLES[h], u);
+    return out.addScaledVector(tG, u).normalize().multiplyScalar(R);
+  }
+  /** a bee going into its hole: on the track down it, as far out along it as it is from the mouth's edge */
+  function onTrack(b: (typeof bees)[number]) {
+    const a = HOLES[b.hole], d = tq.copy(b.P).addScaledVector(a, -a.dot(b.P)).length();
+    b.sink = -clamp(d - wallR[b.hole][b.wall], 0, OUT);
+    b.track = 0;
+  }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), s = new THREE.Vector3();
 
   // ---- on its ball
@@ -794,6 +1065,7 @@ export function makeHive(
   const bn = new THREE.Vector3(), bleft = new THREE.Vector3(), bd = new THREE.Vector3(), baway = new THREE.Vector3();
   const basis = new THREE.Matrix4(), tilt = new THREE.Matrix4();
   const dvUp = new THREE.Vector3(), dvF = new THREE.Vector3(); // (a bee tipped into a hole: its up and its forward)
+  const tq = new THREE.Vector3(), th = new THREE.Vector3(), tt = new THREE.Vector3(), tp = new THREE.Vector3(), tL = new THREE.Vector3(); // (the ground under a bee; the track out of a hole)
   /** a bee on the ball: the same wandering, giving way and leaning out of a crowd, in the tangent plane of where it
    * is. Forward is f, its left is up cross forward; a turn is f about its up. */
   // A bee's body as a capsule: a segment along its forward, CAP_BACK to CAP_FRONT from P (its thorax, times its size),
@@ -872,6 +1144,7 @@ export function makeHive(
       if (holeAt < HOLE_R * 1.6) {
         b.mode = 1;
         b.hole = best;
+        onTrack(b);
         b.spare = true;
         b.speed = 0;
         b.turn = 0;
@@ -939,6 +1212,7 @@ export function makeHive(
           b.mode = 1; // sinking into it
           b.hole = best;
           b.wall = k;
+          onTrack(b);
           holeWall[best * 6 + k] = b.id;
           b.speed = 0;
           b.turn = 0;
@@ -1079,7 +1353,7 @@ export function makeHive(
   function offMouth(b: (typeof bees)[number]) {
     if (b.inbound || b.leave || b.pin || b.layer) return;
     const rk = radiusOf(b.layer);
-    for (const h of HOLES) {
+    for (const [k, h] of HOLES.entries()) {
       if (h.dot(b.P) < rk * 0.9) continue;
       // the nearest point of its body to the middle of the hole
       ca.copy(b.P).addScaledVector(b.f, CAP_BACK * b.size);
@@ -1088,7 +1362,7 @@ export function makeHive(
       const s = clamp(cr.subVectors(cb, ca).dot(cd1) / cd1.lengthSq(), 0, 1);
       cr.copy(ca).addScaledVector(cd1, s).sub(cb);
       cr.addScaledVector(h, -cr.dot(h));
-      const d = cr.length(), gap = d - HOLE_R - HALF_WIDTH * b.size;
+      const d = cr.length(), gap = d - mouthMost[k] - HALF_WIDTH * b.size;
       if (gap >= 0) continue;
       if (d < 1e-4) cr.crossVectors(h, b.f);
       b.P.addScaledVector(cr, -gap / Math.max(cr.length(), 1e-4)).normalize().multiplyScalar(rk);
@@ -1205,7 +1479,7 @@ export function makeHive(
   function mouthClear(k: number) {
     fc.copy(HOLES[k]).multiplyScalar(R);
     const nNear = nearLists(fc, 0);
-    for (let c = 0; c < nNear; c++) for (const j of nearBuf[c]) if (bees[j].P.distanceTo(fc) < HOLE_R + 0.4) return false; // (on the mouth itself: the ring round it may be crowded)
+    for (let c = 0; c < nNear; c++) for (const j of nearBuf[c]) if (bees[j].P.distanceTo(fc) < mouthMost[k] + 0.4) return false; // (on the mouth itself: the ring round it may be crowded)
     return true;
   }
   /** up out of the hole it went in at, facing some way along the ground */
@@ -1436,20 +1710,42 @@ export function makeHive(
       // Into a hole it goes head first: it tips forward, about its middle, until it faces into the ball, and goes down
       // the tunnel; out of one it comes head first, facing out, and lies down on the ground as it leaves it.
       let up = n, ahead = b.f;
+      // on the comb's steps: as high as the cells under it are (its head's and its sting's, the higher of them and
+      // the one under it), nose up or down by how they differ; climbing onto one, down off one
+      let height = 0, rise = 0;
+      if (HEX && b.layer === 0 && !b.mode) {
+        const hh = groundAt(tq.copy(b.P).addScaledVector(b.f, HEAD * b.size)), ht = groundAt(tq.copy(b.P).addScaledVector(b.f, -STING * b.size));
+        height = Math.max(groundAt(b.P), (hh + ht) / 2);
+        rise = Math.atan2(hh - ht, (HEAD + STING) * b.size);
+      }
+      b.lift += (height - b.lift) * ease(8);
+      b.climb += (rise - b.climb) * ease(8);
+      let at = b.P, sink = b.sink;
       if (b.mode === 1 || b.mode === 3) {
-        const a = (b.mode === 1 ? 1 : -1) * Math.min(1, b.sink / TIP) * Math.PI / 2;
-        dvUp.copy(n).multiplyScalar(Math.cos(a)).addScaledVector(b.f, Math.sin(a));
-        dvF.copy(b.f).multiplyScalar(Math.cos(a)).addScaledVector(n, -Math.sin(a));
+        // on the track: its head and its sting on it, its thorax where it is along it (up it facing out, down it
+        // facing in); going in, eased onto it from the way it faced on the ground
+        const u = -b.sink, way = b.mode === 3 ? 1 : -1;
+        trackAt(b.hole, b.wall, u + way * HEAD * b.size, th);
+        trackAt(b.hole, b.wall, u - way * STING * b.size, tt);
+        dvF.subVectors(th, tt).normalize();
+        tL.crossVectors(HOLES[b.hole], tG).normalize().multiplyScalar(way); // (its left, across the track)
+        dvUp.crossVectors(dvF, tL);
+        if (b.mode === 1 && b.track < 1) {
+          dvF.lerp(b.f, 1 - b.track).normalize();
+          dvUp.lerp(n, 1 - b.track).addScaledVector(dvF, -dvUp.dot(dvF)).normalize();
+        }
         up = dvUp;
         ahead = dvF;
+        at = b.mode === 3 ? trackAt(b.hole, b.wall, u, tp) : b.P;
+        sink = 0;
       }
       bleft.crossVectors(up, ahead);
       basis.makeBasis(bleft, up, ahead);
-      q.setFromEuler(e.set(0.16 * b.down, 0, Math.sin(b.phase) * 0.03 * g));
+      q.setFromEuler(e.set(0.16 * b.down - b.climb, 0, Math.sin(b.phase) * 0.03 * g)); // (nose up is minus)
       m.multiplyMatrices(basis, tilt.makeRotationFromQuaternion(q));
       m.scale(s.setScalar(b.size));
       // its feet on the ground (or on the tunnel's wall), and down the hole by how far it has gone
-      m.setPosition(b.P.x - up.x * floor * b.size - n.x * b.sink, b.P.y - up.y * floor * b.size - n.y * b.sink, b.P.z - up.z * floor * b.size - n.z * b.sink);
+      m.setPosition(at.x - up.x * floor * b.size + n.x * (b.lift - sink), at.y - up.y * floor * b.size + n.y * (b.lift - sink), at.z - up.z * floor * b.size + n.z * (b.lift - sink));
       b.wp.copy(b.P).addScaledVector(n, 0.4);
     }
     // a moment of order: drawn part of the way to its place in the figure, facing part of the way along it
@@ -1555,12 +1851,14 @@ export function makeHive(
       b.fly += ((b.air ? 1 : 0) - b.fly) * ease(6);
       if (b.mode) {
         // cm a second, each its own: up out of it quicker than down into it; by pulls of its legs, not a lift (some 0.8 of it on the whole)
-        const own = frac(b.seed * 0.43), down = b.mode === 3 ? 2 + 1.4 * own : 1.2 + 0.6 * own, pull = 0.45 + 1.1 * Math.max(0, Math.sin(b.phase));
+        // (up: a surge at each pull, one tripod's and then the other's, nearly still between)
+        const own = frac(b.seed * 0.43), down = b.mode === 3 ? 1.0 + 0.8 * own : 1.2 + 0.6 * own, pull = 0.25 + 1.5 * Math.sin(b.phase) ** 2;
         if (b.mode === 1) {
+          // down the track, head first, the way one comes up it: over the lip and down the wall (it eases onto it from
+          // where it was and the way it faced)
           b.sink += down * pull * dt;
-          // onto its wall as it goes down, turning to face into the hole across it
-          b.P.lerp(onWall(b.hole, b.wall, fb), Math.min(1, dt * 3)).normalize().multiplyScalar(R);
-          b.f.lerp(fc.copy(WALLS[b.hole][b.wall]).negate(), Math.min(1, dt * 4)).normalize();
+          b.track += (1 - b.track) * ease(4);
+          b.P.lerp(trackAt(b.hole, b.wall, -b.sink, fb), Math.min(1, dt * 6));
           if (b.sink >= SINK) {
             b.mode = 2;
             b.until = t + (view.forage && b.task === 'nurse' ? 12 + 20 * rand() : 4 + 8 * rand()); // (a nurse stays with the brood)
@@ -1571,13 +1869,13 @@ export function makeHive(
           const k = t > b.until && holeNext[b.hole] === b.id && !holeUp[b.hole] && mouthClear(b.hole) ? freeWall(b.hole, null) : -1;
           if (k >= 0) emerge(b, k), holeUp[b.hole]++;
         } else {
-          // its head out at the lip, a moment, looking; then up and over it, its legs pulling it forward off the mouth
-          if (!b.peek && b.sink <= TIP) b.peek = t + 0.6 + 1.2 * rand();
+          // up the track (see OUT); its head out over the lip, a moment, looking; then on up and over it, till its
+          // sting is off the mouth (sink is how far down the track it is, under 0 out along the ground)
+          if (!b.peek && b.sink <= HEAD - 0.15) b.peek = t + 0.6 + 1.2 * rand();
           if (!b.peek || t > b.peek) b.sink -= down * pull * dt;
-          const over = 1 - clamp(b.sink / TIP, 0, 1);
-          fb.copy(HOLES[b.hole]);
-          b.P.copy(fb).addScaledVector(b.f, (HOLE_R + 0.2 * over * over) / R).normalize().multiplyScalar(R);
-          if (b.sink <= 0) {
+          trackAt(b.hole, b.wall, Math.max(0, -b.sink), b.P);
+          if (b.sink <= -OUT) {
+            b.f.copy(tG);
             b.sink = 0;
             b.mode = 0;
             b.peek = 0;
@@ -1697,7 +1995,7 @@ export function makeHive(
         if (coat?.haloAt) halo = show * THREE.MathUtils.smoothstep(spent, coat.haloAt[0], coat.haloAt[1]);
       } else if (b.lv === 0) b.lv = 2;
       if (b.hero) (b.lv = 1), (show = halo = b.coat); // (a hero going or coming: only its shells and halo, fading)
-      if (b.mode) halo *= 1 - Math.min(1, b.sink / 0.15); // (tipping into a hole, or out: none; it is a card that faces up off its back)
+      if (b.mode) halo *= 1 - clamp(b.sink / 0.15, 0, 1); // (tipping into a hole, or out: none; it is a card that faces up off its back)
       // (a level whose geometry has not come yet is the nearest that has)
       let use = b.lv;
       while (use > 1 && !have[use - 1]) use--;
