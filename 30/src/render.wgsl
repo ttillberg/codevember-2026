@@ -594,26 +594,105 @@ fn shadeSupplyPipe(ro: vec3f, rd: vec3f, tPipe: f32, bgCol: vec3f, tapOn: f32, t
   return col;
 }
 
-// Hinged white plastic drain valve: flush flat seal when closed, flips wide open (~70 deg) to reveal the open drain!
-// Drain pipe runs strictly UNDERNEATH the dark tub base (zero tube poking inside the water!)
+// White rubber/plastic bath drain plug pulled up cleanly by its stainless-steel rim chain!
+// Drain pipe runs strictly UNDERNEATH the tub base (zero tube poking inside the water!)
+fn drainPlugPos(drainOn: f32) -> vec3f {
+  return vec3f(
+    DRAIN_POS.x - 0.055 * drainOn,
+    TUB_FLOOR_THICK + 0.009 + 0.095 * drainOn,
+    DRAIN_POS.z + 0.018 * drainOn
+  );
+}
+
 fn sdDrain(p: vec3f, drainOn: f32) -> f32 {
-  // Outer hollow flange ring with real circular opening in the center
+  // Outer hollow flange ring seated flush in the steel floor
   let rD = length(p.xz - DRAIN_POS.xz);
   let dRing = length(vec2f(max(abs(rD - 0.055) - 0.013, 0.0), max(abs(p.y - (TUB_FLOOR_THICK + 0.004)) - 0.004, 0.0))) - 0.003;
 
-  // Hinged flip-open circular lid + little tactile tab knob!
-  let pivot = vec3f(DRAIN_POS.x - 0.048, TUB_FLOOR_THICK + 0.010, DRAIN_POS.z);
-  let rel = p - pivot;
-  let ang = drainOn * 1.22; // Opens cleanly ~70 deg upward so open state is unmistakable!
+  // Liftable white circular plug + central chain-eye boss (tilts gently toward the chain when pulled!)
+  let plugCenter = drainPlugPos(drainOn);
+  let rel = p - plugCenter;
+  let ang = drainOn * 0.42;
   let c = cos(ang);
   let s = sin(ang);
   let q = vec3f(c * rel.x + s * rel.y, -s * rel.x + c * rel.y, rel.z);
-  let cap = sdCylinderY(q - vec3f(0.048, 0.0, 0.0), 0.047, 0.0045) - 0.003;
-  let knob = sdCapsule3(q, vec3f(0.072, 0.004, 0.0), vec3f(0.072, 0.017, 0.0), 0.007);
+  let cap = sdCylinderY(q, 0.047, 0.0055) - 0.003;
+  let knob = sdCapsule3(q, vec3f(0.0, 0.004, 0.0), vec3f(0.0, 0.017, 0.0), 0.0075);
 
   // Clean white plastic under-base exit collar strictly OUTSIDE & underneath the lower-left curve of the tub!
   let exitCollar = sdCylinderY(vec3f(p.y - TUBE_OUTER_R, p.x + 1.03, p.z), 0.050, 0.020) - 0.006;
   return min(min(dRing, min(cap, knob)), exitCollar);
+}
+
+fn sdBeadSeg(p: vec3f, a: vec3f, b: vec3f, s0: f32) -> f32 {
+  let ba = b - a;
+  let segLen = length(ba);
+  let h = clamp(dot(p - a, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  let s = s0 + h * segLen;
+  // Crisp gleaming stainless-steel ball-chain beads along a slim steel core
+  let bead = pow(0.5 + 0.5 * sin(s * 285.0), 1.5);
+  let r = 0.0040 + 0.0029 * bead;
+  return length((p - a) - ba * h) - r;
+}
+
+// Gleaming stainless-steel beaded bath chain running from the drain plug up over the front-left bathtub rim
+// and hanging down to a pullable circular steel ring (always visible even through opaque colored bathwater!).
+fn sdDrainChain(p: vec3f, drainOn: f32) -> f32 {
+  // Fast tight AABB early-out -> zero cost for ~98% of rays
+  let boxC = vec3f(-0.855, 0.405, 0.085);
+  let boxH = vec3f(0.325, 0.375, 0.175);
+  let bq = abs(p - boxC) - boxH;
+  let boxD = length(max(bq, vec3f(0.0))) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
+  if (boxD > 0.045) { return boxD + 0.01; }
+
+  let plugPos = drainPlugPos(drainOn);
+  let p0 = plugPos + vec3f(0.0, 0.018, 0.0);
+
+  // Front-left pill rim crossover (~18 deg toward camera so pull-ring sits cleanly in silhouette!)
+  let pInTop  = vec3f(-1.008, 0.692, 0.145);
+  let pRimTop = vec3f(-1.049, 0.728, 0.159);
+  let pOutTop = vec3f(-1.088, 0.692, 0.172);
+  let pRingTop = vec3f(-1.092, mix(0.595, 0.495, drainOn), 0.174);
+  let pCtrl = mix(vec3f(-0.920, 0.255, 0.108), vec3f(-0.875, 0.445, 0.095), drainOn);
+
+  // 1. Inner beaded catenary chain from plug eye up to inner tub rim (6 quadratic Bezier segments)
+  var d = 1e5;
+  var prev = p0;
+  var sAcc = 0.0;
+  for (var i = 1; i <= 6; i = i + 1) {
+    let t = f32(i) / 6.0;
+    let omt = 1.0 - t;
+    let cur = omt * omt * p0 + 2.0 * omt * t * pCtrl + t * t * pInTop;
+    d = min(d, sdBeadSeg(p, prev, cur, sAcc));
+    sAcc += length(cur - prev);
+    prev = cur;
+  }
+
+  // 2. Arch cleanly over the rolled bathtub border & hang down outside the front-left lip!
+  d = min(d, sdBeadSeg(p, pInTop, pRimTop, sAcc));
+  sAcc += length(pRimTop - pInTop);
+  d = min(d, sdBeadSeg(p, pRimTop, pOutTop, sAcc));
+  sAcc += length(pOutTop - pRimTop);
+  d = min(d, sdBeadSeg(p, pOutTop, pRingTop, sAcc));
+
+  // 3. Sleek stainless-steel rim guide collar perched right on the border crest
+  let dClip = length(p - vec3f(-1.049, 0.726, 0.159)) - 0.011;
+  d = min(d, dClip);
+
+  // 4. Tactile circular brushed-steel pull-ring hanging cleanly outside the bathtub border!
+  let ringC = pRingTop - vec3f(0.0, 0.024, 0.0);
+  let rp = p - ringC;
+  // Align ring plane tangent to the curved front-left tub wall (normal nRim = (-0.9511, 0, 0.3090))
+  let nRim = vec3f(-0.9511, 0.0, 0.3090);
+  let ax = dot(rp, nRim);
+  let inPlane = length(rp - nRim * ax);
+  let dPullRing = length(vec2f(inPlane - 0.023, ax)) - 0.0052;
+  d = min(d, dPullRing);
+
+  // 5. Small connecting eyelet ring right on top of the white plug
+  let ep = p - p0;
+  let dPlugEye = length(vec2f(length(ep.xy) - 0.010, ep.z)) - 0.0032;
+  return min(d, dPlugEye);
 }
 
 // Smooth polynomial union for organic sculptural rubber-duckie curves!
@@ -1011,6 +1090,12 @@ fn mapOpaque(p: vec3f, time: f32, waterY: f32, drainOn: f32, tapOn: f32, nBombs:
     }
   }
 
+  let dChain = sdDrainChain(p, drainOn);
+  if (dChain < bestD) {
+    bestD = dChain;
+    bestId = 8;
+  }
+
   let tv = sdTapValve(p, tapOn);
   if (tv.d < bestD) {
     bestD = tv.d;
@@ -1253,19 +1338,19 @@ fn shadeOpaque(p: vec3f, N: vec3f, V: vec3f, id: i32, time: f32, waterY: f32) ->
     return col;
   }
 
-  if (id == 7) {
-    // Satin brushed architectural stainless steel valve lever (matches the steel tub & brushed golvbrunn!)
-    let steelF0 = vec3f(0.42, 0.46, 0.52);
+  if (id == 7 || id == 8) {
+    // Satin brushed architectural stainless steel (7 = tap lever, 8 = gleaming beaded plug chain & rim pull-ring!)
+    let steelF0 = select(vec3f(0.42, 0.46, 0.52), vec3f(0.56, 0.60, 0.66), id == 8);
     let ndv = max(dot(N, V), 0.0);
-    let fresM = steelF0 + (vec3f(0.92, 0.95, 0.98) - steelF0) * pow(1.0 - ndv, 3.8);
+    let fresM = steelF0 + (vec3f(0.95, 0.97, 1.0) - steelF0) * pow(1.0 - ndv, 3.6);
     let envS = sampleSteelEnv(reflect(-V, N));
-    let specSharp = pow(max(dot(N, H), 0.0), 190.0) * 1.65;
-    let specSoft = pow(max(dot(N, H), 0.0), 30.0) * 0.28;
+    let specSharp = pow(max(dot(N, H), 0.0), select(190.0, 260.0, id == 8)) * select(1.65, 2.35, id == 8);
+    let specSoft = pow(max(dot(N, H), 0.0), 30.0) * 0.30;
     let H2 = normalize(normalize(vec3f(-0.7, 0.55, 0.45)) + V);
-    let specFill = pow(max(dot(N, H2), 0.0), 80.0) * 0.55;
+    let specFill = pow(max(dot(N, H2), 0.0), 80.0) * select(0.55, 0.85, id == 8);
 
-    var col = steelF0 * (0.08 + 0.16 * ndl) + envS * fresM * 0.92;
-    col += (SUN_COL * (specSharp + specSoft) * 0.50 + vec3f(0.95, 0.98, 1.0) * specFill) * steelF0;
+    var col = steelF0 * (0.10 + 0.18 * ndl) + envS * fresM * 0.96;
+    col += (SUN_COL * (specSharp + specSoft) * 0.55 + vec3f(0.95, 0.98, 1.0) * specFill) * steelF0;
     return col;
   }
 
@@ -1742,6 +1827,13 @@ fn fs_main(in: VsOut) -> FragOut {
         }
       }
 
+      // Keep the white drain plug & stainless-steel pull chain subtly readable even in deeply colored bathwater!
+      let isDrainHw = (opaqueId == 2 || opaqueId == 3 || opaqueId == 8);
+      if (isDrainHw) {
+        transmittance = max(transmittance, vec3f(0.38));
+        scatter *= 0.78;
+      }
+
       finalCol = finalCol * transmittance + scatter;
 
       // --- TOP WATER SURFACE: HIGH-RES MARBLED FOAM ART + LACY MICRO-PORES + GLOSSY REFLECTIONS ---
@@ -1767,7 +1859,7 @@ fn fs_main(in: VsOut) -> FragOut {
 
           let foamNdl = max(dot(wN, SUN_DIR), 0.0);
           let foamLit = foamLin * (vec3f(0.45, 0.46, 0.48) + SUN_COL * (0.58 * foamNdl + 0.16));
-          let cover = smoothstep(0.015, 0.58, rawFoam) * mix(0.38, 1.0, lacyMask) * 0.92;
+          let cover = smoothstep(0.015, 0.58, rawFoam) * mix(0.38, 1.0, lacyMask) * select(0.92, 0.48, isDrainHw);
           finalCol = mix(finalCol, foamLit, cover);
           finalCol = mix(finalCol, envR, fres * (1.0 - cover * 0.68)) + SUN_COL * spark * (1.0 - cover * 0.72);
         } else {

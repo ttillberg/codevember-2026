@@ -1,7 +1,10 @@
 // Cozy spa WebAudio soundscape for Day 30 · Dissolve:
-// - ElevenLabs Sound Effects v3 looping bath-fill faucet stream
+// - ElevenLabs Sound Effects v3 looping bath-fill faucet stream (pitch rises with water level)
 // - ElevenLabs Sound Effects v3 looping hand-waving-in-bathwater swish
-// - ElevenLabs Sound Effects v3 bath-bomb plop/splash variations (3 takes, non-repeating)
+// - ElevenLabs Sound Effects v3 bath-bomb drop variations for 3 water depths:
+//     * Dry empty stainless-steel tub (metallic clang + hollow bathroom reverb)
+//     * Shallow water in steel tub (snappy shallow splash + water-damped metal thump)
+//     * Deep full bath (lush plop/splash)
 // - Procedural WebAudio fizz, micro-bubble pops, drain swirl & playful rubber duckie squeak!
 
 import bathFillUrl from './assets/bath-fill.mp3';
@@ -9,8 +12,16 @@ import bathSwishUrl from './assets/bath-swish.mp3';
 import bathPlop1Url from './assets/bath-plop-1.mp3';
 import bathPlop2Url from './assets/bath-plop-2.mp3';
 import bathPlop3Url from './assets/bath-plop-3.mp3';
+import bathDry1Url from './assets/bath-dry-1.mp3';
+import bathDry2Url from './assets/bath-dry-2.mp3';
+import bathDry3Url from './assets/bath-dry-3.mp3';
+import bathShallow1Url from './assets/bath-shallow-1.mp3';
+import bathShallow2Url from './assets/bath-shallow-2.mp3';
+import bathShallow3Url from './assets/bath-shallow-3.mp3';
 
 const PLOP_URLS = [bathPlop1Url, bathPlop2Url, bathPlop3Url];
+const DRY_URLS = [bathDry1Url, bathDry2Url, bathDry3Url];
+const SHALLOW_URLS = [bathShallow1Url, bathShallow2Url, bathShallow3Url];
 
 export class BathSound {
   private ctx: AudioContext | null = null;
@@ -24,13 +35,17 @@ export class BathSound {
   private fizzGain: GainNode | null = null;
   private drainGain: GainNode | null = null;
 
-  // ElevenLabs real audio loops & splash variations
+  // ElevenLabs real audio loops & depth-aware drop variations
   private tapLoopGain: GainNode | null = null;
   private tapLoopSrc: AudioBufferSourceNode | null = null;
   private swishLoopGain: GainNode | null = null;
   private swishLoopSrc: AudioBufferSourceNode | null = null;
   private plopBufs: AudioBuffer[] = [];
+  private dryBufs: AudioBuffer[] = [];
+  private shallowBufs: AudioBuffer[] = [];
   private lastPlopIdx = -1;
+  private lastDryIdx = -1;
+  private lastShallowIdx = -1;
   private loadingSamples = false;
 
   private muted = false;
@@ -119,10 +134,12 @@ export class BathSound {
     if (this.loadingSamples || !this.ctx || !this.master) return;
     this.loadingSamples = true;
 
-    const [fillBuf, swishBuf, ...plops] = await Promise.all([
+    const [fillBuf, swishBuf, plops, drys, shallows] = await Promise.all([
       this.decodeUrl(bathFillUrl),
       this.decodeUrl(bathSwishUrl),
-      ...PLOP_URLS.map((u) => this.decodeUrl(u)),
+      Promise.all(PLOP_URLS.map((u) => this.decodeUrl(u))),
+      Promise.all(DRY_URLS.map((u) => this.decodeUrl(u))),
+      Promise.all(SHALLOW_URLS.map((u) => this.decodeUrl(u))),
     ]);
 
     if (!this.ctx || !this.master) return;
@@ -159,6 +176,31 @@ export class BathSound {
     }
 
     this.plopBufs = plops.filter((b): b is AudioBuffer => b !== null);
+    this.dryBufs = drys.filter((b): b is AudioBuffer => b !== null);
+    this.shallowBufs = shallows.filter((b): b is AudioBuffer => b !== null);
+  }
+
+  private playVariation(
+    bufs: AudioBuffer[],
+    lastIdx: number,
+    gainVal: number,
+    rateMin: number,
+    rateMax: number,
+  ): number {
+    if (!this.ctx || !this.master || bufs.length === 0 || gainVal <= 0.005) return lastIdx;
+    let idx = Math.floor(Math.random() * bufs.length);
+    if (bufs.length > 1 && idx === lastIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (bufs.length - 1))) % bufs.length;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = bufs[idx];
+    src.playbackRate.value = rateMin + Math.random() * (rateMax - rateMin);
+    const g = this.ctx.createGain();
+    g.gain.value = Math.min(1.0, gainVal);
+    src.connect(g);
+    g.connect(this.master);
+    src.start(this.ctx.currentTime);
+    return idx;
   }
 
   update(tapLevel: number, drainLevel: number, fizzActivity: number, swishSpeed: number, fillRatio = 0.5) {
@@ -220,25 +262,69 @@ export class BathSound {
     osc.stop(now + 0.032);
   }
 
-  triggerSplash(intensity = 1) {
+  // Dry impact against the empty stainless-steel bathtub (metallic resonance + cavity reverb!)
+  triggerDryTubDrop(intensity = 1) {
+    if (!this.ready || !this.ctx || !this.master || this.muted) return;
+    const amt = Math.max(0.12, Math.min(1.0, intensity));
+
+    if (this.dryBufs.length > 0) {
+      this.lastDryIdx = this.playVariation(this.dryBufs, this.lastDryIdx, 0.68 * amt, 0.94, 1.08);
+      return;
+    }
+
+    // Crisp metallic steel-tub fallback if triggered before MP3 decode completes
+    const now = this.ctx.currentTime;
+    const freqs = [245, 512, 868];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freqs[i] * (0.96 + Math.random() * 0.08), now);
+      const peak = (0.16 / (i + 1)) * amt;
+      g.gain.setValueAtTime(peak, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42 - i * 0.08);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    }
+  }
+
+  // Water-depth-aware bomb splash:
+  // - fillRatio < 0.42 ("not much water"): snappy shallow splash + water-damped steel tub thump
+  // - 0.42..0.58: smooth blend between shallow steel-tub splash and full deep bath plop
+  // - fillRatio >= 0.58: lush deep bath plop
+  triggerSplash(intensity = 1, fillRatio = 0.65) {
     if (!this.ready || !this.ctx || !this.master || this.muted) return;
     const now = this.ctx.currentTime;
+    const depth = Math.max(0, Math.min(1, fillRatio));
 
-    // Prefer our 3 distinct ElevenLabs bath-bomb plop/splash variations (never repeating twice in a row!)
-    if (this.plopBufs.length > 0) {
-      let idx = Math.floor(Math.random() * this.plopBufs.length);
-      if (this.plopBufs.length > 1 && idx === this.lastPlopIdx) {
-        idx = (idx + 1 + Math.floor(Math.random() * (this.plopBufs.length - 1))) % this.plopBufs.length;
+    if (this.shallowBufs.length > 0 && depth < 0.58) {
+      const deepBlend = Math.max(0, Math.min(1, (depth - 0.36) / 0.22));
+      const shallowWeight = 1.0 - deepBlend;
+      const rateBias = (1.0 - depth) * 0.08;
+      this.lastShallowIdx = this.playVariation(
+        this.shallowBufs,
+        this.lastShallowIdx,
+        0.64 * intensity * shallowWeight,
+        0.95 + rateBias,
+        1.06 + rateBias,
+      );
+      if (deepBlend > 0.08 && this.plopBufs.length > 0) {
+        this.lastPlopIdx = this.playVariation(
+          this.plopBufs,
+          this.lastPlopIdx,
+          0.56 * intensity * deepBlend,
+          0.95,
+          1.07,
+        );
       }
-      this.lastPlopIdx = idx;
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.plopBufs[idx];
-      src.playbackRate.value = 0.94 + Math.random() * 0.14;
-      const g = this.ctx.createGain();
-      g.gain.value = Math.min(1.0, 0.62 * intensity);
-      src.connect(g);
-      g.connect(this.master);
-      src.start(now);
+      return;
+    }
+
+    // Deep full-bath plop/splash variations (never repeating twice in a row!)
+    if (this.plopBufs.length > 0) {
+      this.lastPlopIdx = this.playVariation(this.plopBufs, this.lastPlopIdx, 0.62 * intensity, 0.94, 1.08);
       return;
     }
 
