@@ -205,6 +205,7 @@ export function walkable(x: number, z: number) {
     if (eastOf(x, z) > 0.5) return false;
   }
   const t = along(x, z), l = aside(x, z);
+  if (t > AXIS.wall + 0.5 && closWalk(t, l)) return true; // the paths and the lawns of the Clos Normand
   if (t < -0.5 || t > AXIS.house - 1.6) return false;
   if (Math.abs(t - AXIS.fence) < 0.6 || Math.abs(t - AXIS.wall) < 0.6) return Math.abs(l) < 1.1; // the two gates
   if (t < AXIS.fence) return Math.abs(l) < 1.6;
@@ -1058,6 +1059,7 @@ function axis(b: Brush) {
   // and every mark takes what it can from the canvas of its place (willow, arches, house), most of it
   b.fromCanvas = (p) => {
     const t = along(p[0], p[2]);
+    if (t > AXIS.wall && Math.abs(aside(p[0], p[2])) > 18) return null; // (the rest of the Clos Normand is on none of them)
     if (t < 13) return fromCanvas('willow', p, 0.8 * (1 - ss(t, 7, 13)));
     if (t < 76) return fromCanvas('arches', p, 0.8 * ss(t, 17, 22));
     return fromCanvas('house', p, 0.8 * ss(t, 73, 80));
@@ -1120,7 +1122,7 @@ function axis(b: Brush) {
   // ---- the ground
   const grass = (p: V3) => {
     const t = along(p[0], p[2]), sun = fbm(p[0] * 0.5 + 3, p[2] * 0.5);
-    if (r() < 0.22) return b.dab([p[0], 0.1, p[2]], lie(D, 1), darkOf(t), darkOf(t), 0.3, 0.16, GROUND, 1);
+    // (no dark laid flat under it: the ground is a bed of its own now, sky.ts)
     const c = canvasAt(t);
     const col = c === WILLOW ? (sun > 0.58 ? pick(r(), [W.light, 0.5], [W.lit, 1]) : pick(r(), [W.green, 0.5], [W.shade, 0.8], [W.ground, 1])) : c === HOUSE ? pick(r(), [H.green, 0.5], [H.teal, 0.7], [H.orange, 0.85], [H.red, 1]) : pick(r(), [R.green, 0.5], [R.teal, 0.72], [R.maroon, 0.88], [R.ochre, 1]);
     b.dab(p, up(), col, c === WILLOW ? W.olive : c === HOUSE ? H.green : R.teal, 0.16, 0.035, COLOUR);
@@ -1131,40 +1133,38 @@ function axis(b: Brush) {
     p = [p[0], 0.1, p[2]];
     const c = canvasAt(t);
     // under the paint of a path: its own warm dark, not the dark of the leaves
-    if (r() < 0.18) return b.dab(p, lie(run), c === WILLOW ? darkOf(t) : mix(R.rust, R.maroon, r() * 0.6), R.maroon, 0.3, 0.14, GROUND, 1);
     // under the willow it is dark with the light coming through in patches; in the allée orange and ochre
     let col = c === WILLOW ? (sun > 0.55 ? pick(r(), [W.light, 0.6], [W.lemon, 1]) : pick(r(), [W.ground, 0.5], [W.green, 0.8], [W.violet, 1])) : c === HOUSE ? pick(r(), [H.orange, 0.45], [H.sky, 0.7], [H.red, 0.9], [H.crimson, 1]) : pick(r(), [R.path, 0.42], [R.ochre, 0.66], [R.rust, 0.8], [R.green, 0.9], [R.light, 1]);
     col = mix(col, R.light, pale * r());
     b.dab([p[0], 0.11, p[2]], lie(run), col, mix(col, R.light, 0.4), 0.14, 0.04, COLOUR, 1);
   };
   // from the bridge to the fence: a path under the trees, and where it comes down to the water beside the bridge
-  strip(-0.6, AXIS.fence, 1.7, 0.14, 0.03, 2.2, (t) => gravel(at(t, (r() - 0.5) * 1.7), D, t < 2 ? 0.8 : 0));
-  for (let i = 0, n = 5.7 * per([4.5, 0.1, 1], 0.14, 0.03, 2.2); i < n; i++) {
-    const a = r() * 6.283, q = Math.sqrt(r()) * 1.35;
-    gravel([4.5 + Math.cos(a) * q, 0.12, 1.0 + Math.sin(a) * q], [0, 0, 1], 0.8);
-  }
+  // (its bed: smudged sand, sky.ts, createPathBed, onPathBed)
   strip(2, AXIS.fence, 7, 0.16, 0.035, 3, (t) => grass(at(t, (r() < 0.5 ? -1 : 1) * (0.85 + r() * 3.6), 0.12 + r() * 0.1)));
   // the railway, then the road, between the two gardens (the road is the nearer to the house: Wikipedia)
-  const HALF = 28; // how far the road is built to either side
+  const HALF = 28; // how far the road is built to either side in marks (beyond it, its bed: sky.ts, createClosBeds)
+  const WIDE = 72; // and how far the two gardens go, the railway and the wall of the Clos Normand
   strip(AXIS.fence, AXIS.wall, HALF * 2, 0.14, 0.03, 2.2, (t) => {
     const l = (r() * 2 - 1) * HALF;
     const p = at(t, l, 0.1);
     if (t > AXIS.road[0] && t < AXIS.road[1]) gravel(p, E, 0.6);
     else if (Math.abs(l) < 0.9) gravel(p, D, 0.3);
     else if (t > 8.7 && t < 12.3) b.dab(p, lie(E), mix(R.ballast, r() < 0.3 ? R.violet : R.stone, r() * 0.5), R.stone, 0.2, 0.09, COLOUR, 1);
-    else grass(p);
+    else if (r() < 0.35) grass(p); // (the verges: a little grass on their bed)
   });
   for (const t of AXIS.rails) {
-    const n = HALF * 2 * per(at(t, 0, 0.2), 0.3, 0.03, 2);
-    for (let i = 0; i < n; i++) b.dab(at(t + (r() - 0.5) * 0.05, (r() * 2 - 1) * HALF, 0.2), lie(E, 0.05), mix(R.blue, R.maroon, r()), R.violet, 0.3, 0.03, COLOUR, 1);
+    const n = WIDE * 2 * per(at(t, 0, 0.2), 0.3, 0.03, 2);
+    for (let i = 0; i < n; i++) b.dab(at(t + (r() - 0.5) * 0.05, (r() * 2 - 1) * WIDE, 0.2), lie(E, 0.05), mix(R.blue, R.maroon, r()), R.violet, 0.3, 0.03, COLOUR, 1);
   }
   // the Clos Normand: the allée, its borders, grass beyond
   const WEST = -15, EAST = 16;
   const [G0, G1] = AXIS.allee;
   const SPAN = 3.8, ARCH0 = G0 + 1.9; // from arch to arch, and the first one
   const archAt = (t: number) => Math.abs(((t - ARCH0 + SPAN * 100.5) % SPAN) - SPAN / 2); // metres to the nearest arch
-  strip(AXIS.wall, G1, EAST - WEST, 0.14, 0.03, 2.2, (t) => {
-    const l = WEST + r() * (EAST - WEST);
+  // (only by the allée: beyond, the beds and the lawns of the Clos, below)
+  const GW = -7.4, GE = 10.4;
+  strip(AXIS.wall, G1, GE - GW, 0.14, 0.03, 2.2, (t) => {
+    const l = GW + r() * (GE - GW);
     const p = at(t, l, 0.1);
     if (Math.abs(l) < 1.7) {
       // the arches lie across the path in bars of shadow
@@ -1201,27 +1201,20 @@ function axis(b: Brush) {
     }
   };
   for (const side of [-1, 1]) {
-    const out: V3 = [E[0] * side, 0, E[2] * side], back: V3 = [-out[0], 0, -out[2]], down: V3 = [-DX, 0, -DZ];
-    // either side of the path, from the trees of the pond to the fence
-    hang(AXIS.fence - 5, 8, (s, y) => at(5 + s, side * 3.4, y), side > 0 ? D : down, side * 3, side);
-    // the trees of the water garden, behind its fence, seen from the road
-    hang(HALF - 3.4, 10, (s, y) => at(6.6, side * (3.4 + s), y), back, 11 + side, side);
-    // the road and the railway run on: trees close them a little way off, pale
-    hang(AXIS.wall + 2 - 6.6, 9, (s, y) => at(6.6 + s, side * HALF, y), side > 0 ? D : down, 20 + side, side, 1);
-    // shrubs over the wall of the Clos Normand, and the trees down its sides
+    const out: V3 = [E[0] * side, 0, E[2] * side];
+    // shrubs over the wall of the Clos Normand
     hang(HALF - 2.2, 4.5, (s, y) => at(AXIS.wall + 1.6, side * (2.2 + s), y), out, 30 + side, side);
-    hang(AXIS.house + 2 - AXIS.wall, 8, (s, y) => at(AXIS.wall + s, side > 0 ? EAST : WEST, y), side > 0 ? down : D, 40 + side, side);
   }
-
   // ---- the fence of the water garden and the wall of the Clos Normand, each with its gate (carpentry
   // and masonry: straight marks)
   const curling = b.curl;
   b.curl = null;
   for (const [t, high, c, c2] of [[AXIS.fence, 1.5, W.shade, W.blue], [AXIS.wall, 1.1, R.stone, R.light]] as [number, number, RGB, RGB][]) {
-    const n = (HALF - 1.2) * 2 * high * per(at(t, 0, 1), 0.2, 0.06, 3);
+    const half = t === AXIS.wall ? WIDE : HALF;
+    const n = (half - 1.2) * 2 * high * per(at(t, 0, 1), 0.2, 0.06, 3);
     for (let i = 0; i < n; i++) {
       const side = r() < 0.5 ? -1 : 1;
-      const p = at(t + (r() - 0.5) * 0.3, side * (1.2 + r() * (HALF - 1.2)), r() * high);
+      const p = at(t + (r() - 0.5) * 0.3, side * (1.2 + r() * (half - 1.2)), r() * high);
       if (r() < 0.2) b.dab(p, lie(E), darkOf(t), c2, 0.3, 0.16, GROUND);
       else b.dab(p, lie(E), mix(c, c2, r()), c, 0.2, 0.06, COLOUR);
     }
@@ -1268,7 +1261,9 @@ function axis(b: Brush) {
       // at the top of it, over the boughs, and inside it they are short, a roof of leaves that leaves the
       // trunk to be seen)
       const q = r() < 0.65 ? 0.62 + 0.38 * Math.sqrt(r()) : Math.sqrt(r()), rho = rad * q;
-      const top = foot[1] + high * (1.02 - 0.1 * q * q);
+      // its top a dome, not a lid: lower toward the rim, and in heads, sheaf by sheaf
+      const dome = Math.sqrt(Math.max(0, 1 - q * q)), bump = (fbm(a * 2.6 + foot[2], 1.7) - 0.5) * 0.18;
+      const top = foot[1] + high * (0.74 + 0.28 * dome + bump * (0.4 + q));
       const end = q < 0.6 ? top - 1.2 - r() * 2.6 * (0.4 + q) : foot[1] + 0.35 + r() * 1.8 * (1 - q * 0.6);
       // lit on the side of the sun, and sheaf by sheaf
       const lit = 0.5 + 0.3 * Math.cos(a - sun) * q + (fbm(a * 1.3 + foot[0], q * 3) - 0.5) * 1.1 + (r() - 0.5) * 0.25;
@@ -1292,11 +1287,11 @@ function axis(b: Brush) {
   b.group = GROUP.way;
 
   // ---- a mass round a point: the head of a tree, a yew, a rose bush
-  const head = (c: V3, rx: number, ry: number, side: number, paint: (() => RGB) | null = null, group = nextMass++) => {
+  const head = (c: V3, rx: number, ry: number, side: number, paint: (() => RGB) | null = null, group = nextMass++, coats = 2) => {
     const t = along(c[0], c[2]);
     const was = b.group;
     b.group = group;
-    const n = 9 * rx * ry * per(c, 0.1, 0.022, 2);
+    const n = 9 * rx * ry * per(c, 0.1, 0.022, coats);
     for (let i = 0; i < n; i++) {
       const a = r() * 6.283, v = r() * 2 - 1, w = Math.sqrt(1 - v * v), q = 0.75 + r() * 0.25;
       const p: V3 = [c[0] + Math.cos(a) * w * rx * q, c[1] + v * ry * q, c[2] + Math.sin(a) * w * rx * q];
@@ -1313,6 +1308,66 @@ function axis(b: Brush) {
     const n = high * wide * 2 * per(foot, 0.25, 0.08, 4);
     for (let i = 0; i < n; i++) b.dab([foot[0] + (r() - 0.5) * wide, foot[1] + r() * high, foot[2] + (r() - 0.5) * wide], [0, 1, 0], darkOf(t), R.maroon, 0.25, 0.08, COLOUR);
   };
+
+  // The trees round the way: not walls but trees, each a stem and a crown of a few rounded heads, with the
+  // sky between them (they were hung as curtains of leaves and read as cypresses), and bamboo in the water
+  // garden by the fence, as there is today.
+  const tree = (foot: V3, high: number, spread: number, side: number, pale = 0, leaves: (() => RGB) | null = null, coats = 2) => {
+    if (toPath(foot[0], foot[2]) < 1.4 || walkable(foot[0], foot[2]) && Math.abs(aside(foot[0], foot[2])) < 2) return; // never in the way
+    const g = nextMass++;
+    const t = along(foot[0], foot[2]);
+    // the crown from not far above the ground to the top, and the stem up into it: not a ball on a pole
+    const low = high * (0.32 + 0.12 * r()), deep = high - low;
+    stem(foot, low + deep * 0.35, 0.18 + spread * 0.05);
+    const paint = pale ? () => mix(leaves ? leaves() : leafOf(t, 0.5 + r() * 0.5, side)[0], R.ballast, pale * 0.45) : leaves;
+    // its heads: a big one in the middle of it, the others round it, high and low, so it is round, not a column
+    const lobes = 4 + Math.floor(r() * 3);
+    for (let j = 0; j < lobes; j++) {
+      const a = r() * 6.283, o = j === 0 ? 0 : spread * (0.3 + 0.35 * r());
+      const rx = spread * (j === 0 ? 0.7 : 0.4 + 0.22 * r()), ry = j === 0 ? deep * 0.48 : Math.min(rx * (0.8 + 0.3 * r()), deep * 0.4);
+      const y = j === 0 ? low + deep * 0.5 : low + ry * 0.7 + r() * Math.max(0, deep - ry * 1.7);
+      head([foot[0] + Math.cos(a) * o, y, foot[2] + Math.sin(a) * o], rx, ry, side, paint, g, coats);
+    }
+  };
+  /** A clump of bamboo: canes straight up, a little apart, leaning out, leaves in sprays from halfway up. */
+  const bamboo = (foot: V3, high: number, rad: number, side: number) => {
+    if (toPath(foot[0], foot[2]) < rad + 0.6) return;
+    const t = along(foot[0], foot[2]);
+    const was = b.group;
+    b.group = nextMass++;
+    const canes = Math.round(rad * rad * 14);
+    for (let k = 0; k < canes; k++) {
+      const a = r() * 6.283, q = rad * Math.sqrt(r()), h = high * (0.65 + 0.35 * r());
+      const lean: V3 = [Math.cos(a) * (0.08 + q * 0.06), 1, Math.sin(a) * (0.08 + q * 0.06)];
+      const base: V3 = [foot[0] + Math.cos(a) * q, foot[1], foot[2] + Math.sin(a) * q];
+      const pt = (y: number): V3 => [base[0] + lean[0] * y, base[1] + y, base[2] + lean[2] * y];
+      const steps = Math.max(3, Math.round(h / (0.35 * scaleAt(base))));
+      const [cane] = leafOf(t, 0.7, side);
+      for (let s = 0; s < steps; s++) b.dab(pt(((s + r()) / steps) * h), lean, mix(cane, W.olive, 0.4), W.lit, 0.16, 0.025, COLOUR);
+      // the leaves: fine, in sprays off the cane, drooping
+      const n = h * 3.2 * per(base, 0.1, 0.02, 1);
+      for (let i = 0; i < n; i++) {
+        const y = h * (0.35 + 0.65 * Math.sqrt(r())), side2 = r() * 6.283, reach = 0.2 + r() * 0.6;
+        const p0 = pt(y);
+        const [c, c2] = leafOf(t, 0.35 + 0.5 * (y / high) + (r() - 0.5) * 0.3, side);
+        b.dab([p0[0] + Math.cos(side2) * reach, p0[1] - reach * 0.3, p0[2] + Math.sin(side2) * reach], [Math.cos(side2), -0.35, Math.sin(side2)], c, c2, 0.09, 0.02, r() < 0.3 ? DETAIL : COLOUR, 0, 0.012);
+      }
+    }
+    b.group = was;
+  };
+  for (const side of [-1, 1]) {
+    // either side of the path, from the trees of the pond to the fence: a tree each side, set back, and bamboo
+    tree(at(4.4 + r(), side * (5.2 + r() * 1.2), 0.1), 10 + r() * 2.5, 3.6, side);
+    bamboo(at(6.6, side * (3.1 + r() * 0.4), 0.1), 5.5 + r(), 0.8, side);
+    // the trees of the water garden behind its fence, seen from the road: spaced, of all sizes, bamboo between
+    for (let l = 8.5 + r() * 2; l < WIDE; l += 4.5 + r() * 3.5) {
+      if (r() < 0.3) bamboo(at(6.4 - r() * 0.6, side * l, 0.1), 5 + r() * 2, 0.7 + r() * 0.5, side);
+      else tree(at(5.5 - r() * 2.5, side * l, 0.1), 8 + r() * 6, 2.6 + r() * 1.6, side);
+    }
+    // the road and the railway run on: trees close them at the ends of the plan, pale
+    for (let t = 7 + r() * 2; t < AXIS.wall - 0.4; t += 3.5 + r() * 2) tree(at(t, side * (WIDE + 3 - r() * 1.5), 0.1), 8 + r() * 3, 2.6 + r(), side, 1, null, 1.2);
+  }
+
 
   // ---- the Grande Allée
   // the borders: on the canvas they are the dark the arches spring from, red on the right, blue on the left
@@ -1509,6 +1564,131 @@ function axis(b: Brush) {
     b.dab(at(FRONT + 10 + y * 0.08, l, y), [r() - 0.5, r() - 0.5, (r() - 0.5) * 0.3], col, y > 14 ? H.orange : H.cream, 0.9, 0.75, GROUND);
   }
 
+
+  // ---- the rest of the Clos Normand (CLOS, after the plan): its flower beds, the trees and the grass of its
+  // lawns, the greenhouses, the barn and the studios, and the trees round it. Its ground, the paths and the
+  // earth of the beds are not marks but beds of colour (sky.ts, createClosBeds): laid on them, only what stands.
+  b.gain = 1.3;
+  b.dabbing = null;
+  /** greens away from the canvases: the garden's own, with a blue in the shade */
+  const greens = () => pick(r(), [P.leafDark, 0.22], [P.leafMid, 0.45], [P.emerald, 0.6], [P.leafLight, 0.75], [P.yellowGreen, 0.86], [P.teal, 0.93], [P.blueGrey, 1]);
+  const blossom = () => pick(r(), [P.white, 0.28], [P.pink, 0.52], [P.cream, 0.62], [P.leafMid, 0.84], [P.leafLight, 1]);
+  // what he grew in them, in twos: tulips and wallflowers, irises, poppies, peonies, nasturtiums, asters
+  const FLOWERS: [RGB, RGB][] = [
+    [P.crimson, P.rose], [H.orange, P.yellow], [P.pink, P.white], [P.violet, P.blueGrey], [P.magenta, P.pink],
+    [P.yellow, P.white], [R.red, H.orange], [P.iris, P.violet], [P.white, P.pink], [P.rose, P.violet], [R.salmon, P.cream],
+  ];
+  // the flower beds: a run of plants each, in one colour and a second, low at its edges and tall down its middle
+  b.group = GROUP.beds;
+  b.kind = KIND.beds;
+  for (const [l0, l1, t0, t1] of CLOS.beds) {
+    const [ca, cb] = FLOWERS[Math.floor(r() * FLOWERS.length)];
+    const tall = 0.35 + r() * r() * 1.1, mid = at((t0 + t1) / 2, (l0 + l1) / 2, 0.5);
+    const n = (l1 - l0) * (t1 - t0) * per(mid, 0.08, 0.03, 2.4);
+    for (let i = 0; i < n; i++) {
+      const u = r(), v = r(), t = t0 + u * (t1 - t0), l = l0 + v * (l1 - l0);
+      const inward = Math.min(Math.min(u, 1 - u) * (t1 - t0), Math.min(v, 1 - v) * (l1 - l0));
+      const h = tall * (0.45 + 0.55 * Math.min(1, inward / 0.7));
+      if (r() < 0.5) {
+        b.dab(at(t, l, 0.05 + r() * h * 0.85), up(), greens(), P.leafDark, 0.08, 0.025, COLOUR, 0, 0.008);
+        continue;
+      }
+      const c = r() < 0.7 ? ca : cb;
+      b.dab(at(t, l, h * (0.7 + 0.3 * r())), [r() - 0.5, (r() - 0.5) * 0.6, r() - 0.5], mix(c, P.white, r() * 0.15), mix(c, P.leafDark, 0.3), 0.06, 0.04, DETAIL, 0, 0.01);
+    }
+  }
+  b.kind = -1;
+  b.group = GROUP.way;
+  // the grass of the lawns: its colour is its bed; a few blades on it, so it stands
+  for (const [l0, l1, t0, t1] of CLOS.lawns) {
+    const n = (l1 - l0) * (t1 - t0) * per(at((t0 + t1) / 2, (l0 + l1) / 2, 0.1), 0.16, 0.035, 0.35);
+    for (let i = 0; i < n; i++) {
+      const sun = r();
+      b.dab(at(t0 + r() * (t1 - t0), l0 + r() * (l1 - l0), 0.06 + r() * 0.12), up(), sun > 0.6 ? P.grassBright : sun > 0.25 ? P.grassMid : P.grassDark, P.leafLight, 0.16, 0.035, COLOUR, 0, 0.008);
+    }
+  }
+  // trees: the flowering trees of the west lawn, in rows, the lawn of the east round its round bed, the
+  // corner of the east, and all round the garden, its edges and behind the house
+  for (let t = 23 + r() * 2; t < 71; t += 6.5 + r() * 2)
+    for (const l of [-27, -19.5, -12]) tree(at(t + (r() - 0.5) * 2, l + (r() - 0.5) * 2.4, 0.1), 4.8 + r() * 2.6, 2 + r() * 0.9, -1, 0, r() < 0.45 ? blossom : greens, 1.6);
+  for (const [t, l] of [[44, 29.5], [44.5, 43], [30, 44], [28.5, 28.5]]) tree(at(t, l, 0.1), 6 + r() * 3, 2.6 + r(), 1, 0, greens, 1.6);
+  for (const [t, l] of [[23, 52], [30, 60], [38, 54], [45, 62], [50, 51.5]]) tree(at(t, l, 0.1), 8 + r() * 4, 3 + r(), 1, 0, greens, 1.6);
+  // the round bed in the east lawn: roses round a ring
+  for (let a = 0; a < 6.283; a += 0.55) {
+    const rad = 0.5 + r() * 0.25;
+    head(at(31 + Math.cos(a) * 2.3, 36.4 + Math.sin(a) * 2.3, 0.15 + rad), rad, rad * 0.85, 1, () => pick(r(), [P.rose, 0.35], [P.crimson, 0.55], [P.pink, 0.7], [P.leafMid, 0.9], [P.leafDark, 1]), GROUP.beds, 1.6);
+  }
+  for (let t = AXIS.wall + 2 + r() * 2; t < 99; t += 6 + r() * 3) {
+    tree(at(t, -75.5 + r() * 2, 0.1), 9 + r() * 5, 3 + r() * 1.4, -1, 0, greens, 1.2);
+    tree(at(t + 2, 68.5 + r() * 2, 0.1), 9 + r() * 5, 3 + r() * 1.4, 1, 0, greens, 1.2);
+  }
+  for (let l = -73 + r() * 3; l < 67; l += 6.5 + r() * 3) {
+    if (l > -34 && l < 44) continue; // (behind the house: the light he painted there, the yellow of the canvas)
+    tree(at(99.5 + r() * 2, l, 0.1), 9 + r() * 5, 3 + r() * 1.4, Math.sign(l), 0, greens, 1.2);
+  }
+  // the greenhouses and the houses: boxes with a ridged roof, the ridge the long way, in straight marks
+  const curled = b.curl;
+  b.curl = null;
+  const box = ([l0, l1, t0, t1, eaves, ridge]: number[], wall: (u: number, y: number) => [RGB, RGB], roof: () => [RGB, RGB], bars: number) => {
+    const was = b.group;
+    b.group = nextMass++;
+    b.kind = KIND.house;
+    const longT = t1 - t0 >= l1 - l0;
+    const len = longT ? t1 - t0 : l1 - l0, wide = longT ? l1 - l0 : t1 - t0, hw = wide / 2;
+    const pt = (u: number, w: number, y: number): V3 => (longT ? at(t0 + u, (l0 + l1) / 2 + w, y) : at((t0 + t1) / 2 + w, l0 + u, y));
+    const U: V3 = longT ? D : E, Wv: V3 = longT ? E : D;
+    const pitch = ridge - eaves, slope = Math.hypot(hw, pitch);
+    const sides = len * eaves * 2, ends = wide * eaves * 2 + wide * pitch, roofs = len * slope * 2, all = sides + ends + roofs;
+    const n = all * per(pt(len / 2, 0, eaves), 0.2, 0.06, 2.6);
+    const jit = (v: V3, k: number): V3 => [v[0] + (r() - 0.5) * k, (r() - 0.5) * k * 0.5, v[2] + (r() - 0.5) * k];
+    for (let i = 0; i < n; i++) {
+      const k = r() * all;
+      if (k < sides) {
+        const u = r() * len, y = r() * eaves, [c, c2] = wall(u, y);
+        b.dab(pt(u, r() < 0.5 ? -hw : hw, y), jit(U, 0.15), c, c2, 0.2, 0.06, COLOUR);
+      } else if (k < sides + ends) {
+        const w = (r() - 0.5) * wide, y = r() * (eaves + pitch * (1 - Math.abs(w) / hw)), [c, c2] = wall(w + len, y);
+        b.dab(pt(r() < 0.5 ? 0 : len, w, y), jit(Wv, 0.15), c, c2, 0.2, 0.06, COLOUR);
+      } else {
+        const q = r(), side = r() < 0.5 ? -1 : 1, [c, c2] = roof();
+        b.dab(pt(r() * len, side * hw * (1 - q), eaves + pitch * q), jit(U, 0.1), c, c2, 0.22, 0.07, r() < 0.15 ? GROUND : COLOUR);
+      }
+    }
+    // the frame: white bars up the walls and over the roof
+    if (bars) {
+      for (let u = 0; u <= len + 0.01; u += bars) for (const side of [-1, 1]) {
+        for (let y = 0.5; y < eaves; y += 0.25) b.dab(pt(u, side * (hw + 0.02), y), [0, 1, 0], P.white, P.cream, 0.18, 0.05, DETAIL);
+        for (let q = 0; q < 1; q += 0.25 / slope) b.dab(pt(u, side * (hw * (1 - q) + 0.02), eaves + pitch * q + 0.03), [Wv[0] * -side * hw, pitch, Wv[2] * -side * hw], P.white, P.cream, 0.18, 0.05, DETAIL);
+      }
+      for (let u = 0; u < len; u += 0.25) b.dab(pt(u, 0, ridge + 0.03), U, P.white, P.cream, 0.18, 0.06, DETAIL);
+    }
+    b.group = was;
+    b.kind = -1;
+  };
+  const pane = (): [RGB, RGB] => [pick(r(), [P.sky, 0.32], [P.white, 0.5], [P.mint, 0.66], [P.blueGrey, 0.82], [P.padLilac, 0.92], [P.leafLight, 1]), P.cloud];
+  // glass: the sky in the roof, and through the walls the green of what grows inside, pane by pane
+  const wallPane = (u: number): [RGB, RGB] => {
+    const k = fbm(Math.floor(u / 1.1) * 3.7, 2);
+    return r() < 0.55 ? [mix(pick(r(), [P.leafMid, 0.4], [P.emerald, 0.7], [P.teal, 1]), P.sky, 0.25 + 0.4 * k), P.leafMid] : pane();
+  };
+  const roofPane = (): [RGB, RGB] => [pick(r(), [P.sky, 0.3], [P.blueGrey, 0.55], [P.white, 0.75], [P.waterBlue, 1]), P.sky];
+  for (const g of CLOS.glass) box(g, (u, y) => (y < 0.5 ? [pick(r(), [R.rust, 0.5], [R.maroon, 0.8], [R.stone, 1]), R.rust] : wallPane(u)), roofPane, 1.1);
+  // the houses: pink walls, green shutters, a roof of slate or tile (the outbuilding)
+  const pinkWall = (): RGB => pick(r(), [[0.86, 0.62, 0.56], 0.4], [[0.9, 0.74, 0.64], 0.7], [[0.78, 0.53, 0.5], 0.9], [P.cream, 1]);
+  const shutters = (u: number, y: number): [RGB, RGB] => {
+    const bay = (((u / 3.2) % 1) + 1) % 1, floor = (y > 1 && y < 2.4) || (y > 3.3 && y < 4.6);
+    if (floor && bay > 0.3 && bay < 0.7) return r() < 0.6 ? [mix(P.emerald, P.teal, r()), P.leafDark] : [mix(P.darkViolet, P.blueGrey, r()), P.darkViolet];
+    return [pinkWall(), P.cream];
+  };
+  const slate = (): [RGB, RGB] => [pick(r(), [[0.42, 0.44, 0.5], 0.45], [[0.52, 0.52, 0.56], 0.75], [[0.34, 0.35, 0.42], 1]), [0.5, 0.5, 0.55]];
+  const tile = (): [RGB, RGB] => [pick(r(), [[0.62, 0.3, 0.22], 0.5], [[0.5, 0.24, 0.2], 0.8], [[0.72, 0.42, 0.3], 1]), [0.62, 0.3, 0.22]];
+  box(CLOS.houses[0], shutters, slate, 0);
+  // the studio of the Water Lilies: tall, light from the north through glass in its roof
+  box(CLOS.houses[1], (u, y) => (y > 5.2 ? pane() : [mix(pinkWall(), P.cream, 0.5), P.cream]), () => (r() < 0.45 ? pane() : slate()), 0);
+  box(CLOS.houses[2], shutters, tile, 0);
+  b.curl = curled;
+  b.group = GROUP.way;
+
   b.gain = 1.3;
 
   // ---- the sky over all of it: low enough to stand at the ends of the road. (Left out now, as the one
@@ -1611,6 +1791,122 @@ const toPath = (x: number, z: number) => Math.min(toLoop(x, z), toWest(x, z));
 const toShore = (x: number, z: number) => toLine(EAST_POND, x, z, true);
 /** The water of the east (his own, painted from his canvas, is not of it: it runs on into it under the wall of leaves). */
 export const onEastWater = (x: number, z: number) => inPoly(EAST_POND, x, z);
+/** The paths that are laid as a bed of sand, not in marks (sky.ts, createPathBed): round the water, behind him,
+ * and up from the bridge to the fence under the trees. Not where he stood: that is his canvas. */
+export const onPathBed = (x: number, z: number) => {
+  if (onEastWater(x, z) || inPocket(x, z)) return 0;
+  const t = along(x, z);
+  // 1 on the path, going to nothing half a metre out from its edge (under the grass laid there)
+  const fade = (d: number, half: number) => Math.max(0, Math.min(1, 1 - (d - half) / 1.0));
+  const up = t > -0.6 && t < AXIS.fence ? fade(Math.abs(aside(x, z)), 0.85) : 0;
+  return Math.max(up, t <= 6.5 ? fade(toPath(x, z), 1.0) : 0);
+};
+export const PATH_BOUNDS = (() => {
+  const xs = [...LOOP, ...WEST].map((p) => p[0]), zs = [...LOOP, ...WEST].map((p) => p[1]);
+  const [fx, fz] = [AXIS.x + DX * AXIS.fence, AXIS.z + DZ * AXIS.fence];
+  return [Math.min(...xs, fx, AXIS.x) - 2, Math.max(...xs, fx, AXIS.x) + 2, Math.min(...zs, fz, AXIS.z) - 2, Math.max(...zs, fz, AXIS.z) + 2];
+})();
+
+// ---- the Clos Normand, all of it, after the painted plan of the garden (a plan of about 1900, the Clos above
+// the road and the water garden below it): the allée up the middle to the house, and either side of it the
+// beds, the lawns, the greenhouses and the studios. Laid out on the plan at 0.31 m to its pixel across and
+// 0.30 m up it, the allée on its axis and the wall at the road, which puts the house where the allée has it.
+// In metres along the axis from the north foot of the bridge (t) and to the right going up (l): [l0, l1, t0, t1].
+type Rect = [number, number, number, number];
+const CLOS = {
+  /** the whole of it, wall to the trees behind the house */
+  all: [-73, 66, AXIS.wall, 99] as Rect,
+  /** its paths: gravel */
+  paths: [
+    [-72, 65, 17.6, 19.2], // inside the wall, the whole width
+    [-50, 48, 73.8, 75.4], // across, under the beds by the house
+    [-50.6, -49, 19.2, 96], [-32.2, -30.6, 19.2, 73.8], // the west's two, up from the wall
+    [24.8, 26.4, 19.2, 73.8], [46.4, 48, 19.2, 96], // and the east's
+    [7, 46.4, 47.4, 48.8], [7, 46.4, 61, 62.4], // across the beds of the east
+    [-72, -50.6, 51.8, 53.4], // to the greenhouses
+    [-49, -15, 88.6, 90.2], [26, 46.4, 88.6, 90.2], // either side of the house
+    [27, 46.4, 79.4, 96], // the yard by the studio
+  ] as Rect[],
+  /** grass: the lawn of the west with its trees, the lawn of the east with the round bed in it */
+  lawns: [[-30.6, -7.6, 19.2, 73.8], [26.4, 46.4, 27, 47.4], [-72, -50.6, 74, 76.5], [48, 66, 19.2, 52]] as Rect[],
+  /** glass: the two greenhouses of the west, the big one at the top of the east; ridges up the plan */
+  glass: [[-69.5, -65.5, 54.5, 72, 2.2, 3.4], [-63, -57.5, 54.5, 72, 2.4, 3.8], [53.5, 63.5, 76.5, 92.5, 2.8, 4.6]] as [number, number, number, number, number, number][],
+  /** buildings: the barn at the top of the west, the studio of the Water Lilies on the east, the outbuilding by the yard */
+  houses: [[-70, -53, 77.5, 93, 5.5, 9], [51, 63.5, 55, 65, 6.5, 9.5], [37, 46, 90.6, 96.5, 4.5, 7]] as [number, number, number, number, number, number][],
+  /** flower beds, each a run of plants: worked out below */
+  beds: [] as Rect[],
+};
+{
+  const B = CLOS.beds;
+  /** beds running up the plan, `wide` across with `gap` between, in [l0, l1] from t0 to t1 */
+  const rows = (l0: number, l1: number, t0: number, t1: number, wide: number, gap: number) => {
+    for (let l = l0; l + wide <= l1 + 0.01; l += wide + gap) B.push([l, l + wide, t0, t1]);
+  };
+  /** beds running across, `deep` up the plan */
+  const across = (l0: number, l1: number, t0: number, t1: number, deep: number, gap: number) => {
+    for (let t = t0; t + deep <= t1 + 0.01; t += deep + gap) B.push([l0, l1, t, t + deep]);
+  };
+  rows(-71, -51.2, 19.8, 51.2, 1.4, 0.8); // the kitchen strip of the west, narrow beds
+  across(-48.6, -40.9, 19.8, 73.2, 3.4, 0.9); // the west's beds by the path, in two columns
+  across(-40.1, -32.6, 19.8, 73.2, 3.4, 0.9);
+  // the paint box of the east: long narrow beds up the plan, broken where the paths cross them
+  for (const [t0, t1] of [[19.8, 46.8], [49.4, 60.4], [63, 73.2]]) {
+    rows(10.6, 24.4, t0, t1, 1.5, 0.8);
+    if (t1 < 47) rows(26.8, 46, t0, 26.4, 1.5, 0.8); // (below the east lawn)
+    else rows(26.8, 46, t0, t1, 1.5, 0.8);
+  }
+  across(-48.6, -15.4, 76, 88, 2.2, 0.9); // under the house, west of it
+  across(14, 26, 76, 88, 2.2, 0.9); // and east of it, beside the yard
+  rows(-72, -50.8, 94, 97, 1.6, 0.9); // and a last row behind the barn
+}
+const inRect = (t: number, l: number, [l0, l1, t0, t1]: number[], m = 0) => l > l0 - m && l < l1 + m && t > t0 - m && t < t1 + m;
+/** how far out of a rect, 0 inside */
+const outOf = (t: number, l: number, [l0, l1, t0, t1]: number[]) => Math.hypot(Math.max(0, l0 - l, l - l1), Math.max(0, t0 - t, t - t1));
+const fadeOut = (d: number, w: number) => Math.max(0, Math.min(1, 1 - d / w));
+const nearest = (t: number, l: number, rects: number[][]) => {
+  let d = Infinity;
+  for (const r of rects) d = Math.min(d, outOf(t, l, r));
+  return d;
+};
+/** The ground of the Clos Normand, as the beds under its strokes take it (sky.ts, createClosBeds): 0…1 each. */
+export const closGround = (x: number, z: number) => {
+  const t = along(x, z), l = aside(x, z);
+  // (the road and the railway too, to the ends of the plan: between the two gardens, the whole width)
+  return inRect(t, l, [-76, 69, AXIS.fence + 0.3, 100]) ? 1 : 0;
+};
+export const closLawn = (x: number, z: number) => {
+  const t = along(x, z), l = aside(x, z);
+  return inRect(t, l, CLOS.all, 2) ? fadeOut(nearest(t, l, CLOS.lawns), 0.5) : 0;
+};
+export const closEarth = (x: number, z: number) => {
+  const t = along(x, z), l = aside(x, z);
+  return inRect(t, l, CLOS.all, 2) ? fadeOut(nearest(t, l, CLOS.beds) - 0.15, 0.4) : 0;
+};
+export const closPath = (x: number, z: number) => {
+  const t = along(x, z), l = aside(x, z);
+  if (t > AXIS.road[0] - 0.3 && t < AXIS.road[1] + 0.3 && l > -76 && l < 69) return t < AXIS.road[0] || t > AXIS.road[1] ? 0.6 : 1; // the road
+  return inRect(t, l, CLOS.all, 2) ? fadeOut(nearest(t, l, CLOS.paths), 0.8) : 0;
+};
+/** Where you can walk in the Clos Normand: its paths, its lawns. */
+const closWalk = (t: number, l: number) => inRect(t, l, CLOS.all) && (CLOS.paths.some((r) => inRect(t, l, r, 0.3)) || CLOS.lawns.some((r) => inRect(t, l, r, -0.5)));
+/** The ground of the water garden, its land between the water and the fence, as a bed under its strokes
+ * (sky.ts, createGroundBed): where nothing is laid it was bare, the dark under the sky. Not the water, and
+ * not round his pond, which is his canvas. */
+export const gardenGround = (x: number, z: number) => {
+  const t = along(x, z), l = aside(x, z);
+  if (t > AXIS.fence + 0.3 || Math.abs(l) > 76) return 0;
+  if (x > -20 && x < 16 && z > -1.6 && z < 24) return 0;
+  return onEastWater(x, z) ? 0 : 1;
+};
+export const GARDEN_BOUNDS = (() => {
+  const xs = EAST_POND.map((p) => p[0]), zs = EAST_POND.map((p) => p[1]);
+  const c = [at(AXIS.fence, -77), at(AXIS.fence, 77), at(-10, -77), at(-10, 77)];
+  return [Math.min(...xs, ...c.map((p) => p[0])) - 12, Math.max(...xs, ...c.map((p) => p[0])) + 12, Math.min(...zs, ...c.map((p) => p[2])) - 12, Math.max(...zs, ...c.map((p) => p[2])) + 12];
+})();
+export const CLOS_BOUNDS = (() => {
+  const c = [at(AXIS.fence, -77), at(AXIS.fence, 70), at(101, -77), at(101, 70)];
+  return [Math.min(...c.map((p) => p[0])), Math.max(...c.map((p) => p[0])), Math.min(...c.map((p) => p[2])), Math.max(...c.map((p) => p[2]))];
+})();
 /** The bounds of that water, x0 x1 z0 z1 (for its bed, main.ts). */
 export const EAST_BOUNDS = [Math.min(...EAST_POND.map((p) => p[0])) - 1, Math.max(...EAST_POND.map((p) => p[0])) + 1, Math.min(...EAST_POND.map((p) => p[1])) - 1, Math.max(...EAST_POND.map((p) => p[1])) + 1];
 /** Within `d` of that water. */
@@ -1756,14 +2052,7 @@ function east(b: Brush) {
         continue;
       }
       const sun = lit(x, z);
-      if (d < 1.0) {
-        // the path: pale and warm, lying on the ground
-        const col = sun > 0.55 ? pick(r(), [P.straw, 0.55], [P.lemon, 0.75], [P.cream, 1]) : pick(r(), [P.russet, 0.35], [P.umber, 0.6], [P.olive, 0.85], [P.straw, 1]);
-        const g = grown([x, 0, z]);
-        if (r() < 0.15) b.dab([x, 0.1, z], [(r() - 0.5), 0, (r() - 0.5)], under(r()), P.umber, 0.3 * g, 0.14 * g, GROUND, 1);
-        else b.dab([x, 0.11, z], [(r() - 0.5), 0, (r() - 0.5)], col, mix(col, P.cream, 0.3), 0.14 * g, 0.04 * g, COLOUR, 1);
-        continue;
-      }
+      if (d < 1.0) continue; // the path: its bed, smudged sand (sky.ts, createPathBed)
       const p: V3 = [x, 0.1 + r() * 0.12, z], g = grown(p);
       if (r() < 0.1) { b.dab([x, 0.08, z], up(), pick(r(), [P.deepGreen, 0.55], [P.grassDark, 0.8], [P.umber, 1]), P.leafDark, 0.3 * g, 0.16 * g, GROUND, 0, 0.006); continue; }
       const k = fbm(x * 0.7, z * 0.9 + 20);

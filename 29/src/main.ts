@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AXIS_YAW, EAST_BOUNDS, GROUP, WILLOW_STAND, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
+import { AXIS_YAW, CLOS_BOUNDS, EAST_BOUNDS, GARDEN_BOUNDS, GROUP, gardenGround, PATH_BOUNDS, closEarth, closGround, closLawn, closPath, onPathBed, WILLOW_STAND, fromPond, onEastWater, groundAt, lineOf, onAxis, ontoDeck, paintGarden, placeOf, useCanvas1899, VANTAGE, walkable, yearOfPlace } from './garden';
 import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
@@ -10,7 +10,7 @@ import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
 import { createSmudge } from './smudge';
 import { kindOfGroupTexture, type KindUniforms } from './kinds';
-import { createSky, createWaterBed } from './sky';
+import { createClosBeds, createGroundBed, createPathBed, createSky, createWaterBed } from './sky';
 import { createJuxtapose } from './juxtapose';
 import { createMusic } from './music';
 
@@ -86,6 +86,9 @@ gardenScene.add(strokes.group);
 gardenScene.add(createSky(strokes.uniforms.uNoise.value));
 // (under the east of the pond and the neck to his; not where he stood, nor under his own water)
 gardenScene.add(createWaterBed(strokes.uniforms.uNoise.value, EAST_BOUNDS, onEastWater, GROUP.water));
+gardenScene.add(createGroundBed(strokes.uniforms.uNoise.value, GARDEN_BOUNDS, gardenGround, GROUP.banks));
+gardenScene.add(createPathBed(strokes.uniforms.uNoise.value, PATH_BOUNDS, onPathBed, GROUP.banks));
+gardenScene.add(createClosBeds(strokes.uniforms.uNoise.value, CLOS_BOUNDS, { ground: closGround, lawn: closLawn, earth: closEarth, path: closPath }, GROUP.banks));
 const uniforms = strokes.uniforms;
 
 // (the museum's photograph, 1200 px wide: it is a photograph only from across the room, at most a third of the
