@@ -4,7 +4,7 @@ import footbridgeThumb from './thumbs/japanese-footbridge-1899-nga.jpg';
 import wallPhoto from './photo/japanese-footbridge-1899-nga.jpg';
 import { strokeMeshes } from './strokes';
 import { createLens } from './lens';
-import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, floatingFrame, ROOM } from './room';
+import { BENCH, buildRoom, CANVAS_C, CANVAS_H, CANVAS_W, floatingFrame, HIS_C, ROOM } from './room';
 import { createGait, type Stride } from './walk';
 import { createTimeline, lineAt } from './timeline';
 import { createPreview } from './preview';
@@ -252,8 +252,8 @@ function placeCamera() {
 
 // ---- the portal
 //
-// Across the room the canvas is a painting: the museum's photograph of it, in the room's light. Come
-// nearer and the photograph gives way to the garden painted from the same spot, still flat. Once you are
+// Across the room the canvas is a painting: the garden painted from where he stood, in the room's light (C
+// swaps in the museum's photograph of it; ?vantage: the photograph, giving way to the paint as you come). Once you are
 // inside its frame, the canvas over the whole screen, the eye it is drawn from slides over to yours: the
 // picture opens, and by the time you are at it it is a hole in the wall.
 
@@ -262,8 +262,8 @@ const OPEN_AT = 0.12; // metres from the canvas: a hole in the wall, whatever el
 const OPENING = 3; // seconds the picture takes to open round you, once you are in it
 /** How far the photograph has given way to the strokes, how far the picture has opened, and how much it holds you back. */
 const portal = { fade: 0, open: 0, timed: 0, hold: 1, enterAt: 0.7, step: 0, active: false, near: 0.7, daylight: 0, out: true, lastZ: 0 };
-/** Being carried in: how far (0 … 1 of CARRY), from where and how fast you were walking. */
-const carried = { on: false, t: 0, x0: 0, z0: 0, v0: 0 };
+/** Being carried in, or back out: how far (0 … 1 of CARRY), from where to where, and which way. */
+const carried = { on: false, t: 0, x0: 0, z0: 0, x1: 0, z1: 0, back: false };
 // The photograph gives way to the paint as you come up to it, done a little before the canvas covers four
 // fifths of the screen. It stays his, flat, until you are inside its frame: the canvas over all the screen,
 // no frame to be seen. From there it opens round you, in its own time if you stand, sooner if you walk on:
@@ -292,25 +292,34 @@ function approach(dt: number) {
     // The photograph, until it fills the screen; from there to a little way past it, the move from his eye to
     // yours, as far along as you have walked: stop and it stops, step back and it goes back. Only looking into
     // the garden: turned to the room you see the room, through the hole.
-    portal.fade = 0;
+    portal.fade = photoFirst ? 0 : 1;
     const dP = pose.z - CANVAS_C.z; // (where you are, not the eye: that is on its way from his)
     const facing = Math.cos(pose.yaw) > 0.3 && inRoom && Math.abs(pose.x) < DOOR + 0.3;
-    // Once it fills the screen, walking in from the room, you are carried the rest of the way, in your stride
-    // and slowing to a stop 0.9 m in, while the strokes are thrown about and settle (carry, below). Walking
-    // back out it goes back as far as you have walked.
+    // Once it fills the screen, walking in from the room, you are carried the rest of the way, in its own time
+    // and coming to rest 0.9 m in, while the strokes are thrown about and settle (carry, below). Backing out of
+    // it, still looking in, the same move the other way: carried back to where it began, the canvas on the wall.
     const vz = (pose.z - portal.lastZ) / Math.max(dt, 1e-3);
     portal.lastZ = pose.z;
     if (!near || dP > portal.enterAt + 0.1) portal.out = dP > 0;
     if (!carried.on && portal.out && facing && dP < portal.enterAt && dP > 0 && vz < -0.05) {
       portal.out = false;
-      Object.assign(carried, { on: true, t: 0, x0: pose.x, z0: pose.z, v0: THREE.MathUtils.clamp(vz, -3, -0.6) });
+      Object.assign(carried, { on: true, t: 0, x0: pose.x, z0: pose.z, x1: THREE.MathUtils.clamp(pose.x, -DOOR * 0.8, DOOR * 0.8), z1: CANVAS_C.z - PAST, back: false });
       wheel = 0;
     }
-    portal.step = carried.on ? carried.t : THREE.MathUtils.clamp((portal.enterAt - dP) / (portal.enterAt + PAST), 0, 1);
-    portal.active = facing && portal.step > 0 && portal.step < 1;
+    const lookingIn = Math.cos(pose.yaw) > 0.3 && Math.abs(pose.x) < DOOR + 0.3;
+    if (!carried.on && !portal.out && lookingIn && dP < 0 && dP > -PAST - 0.6 && vz > 0.05) {
+      const z1 = CANVAS_C.z + portal.enterAt + 0.05; // (where it begins, a hair out: walking on in, it begins again)
+      Object.assign(carried, { on: true, t: 0, x0: pose.x, z0: pose.z, x1: THREE.MathUtils.clamp(pose.x, -DOOR * 0.8, DOOR * 0.8), z1, back: true });
+      portal.near = Math.max(z1 - CANVAS_C.z, portal.enterAt * 0.7); // (his view as narrow as the canvas will fill the screen there)
+      wheel = 0;
+    }
+    portal.step = carried.on ? (carried.back ? 1 - carried.t : carried.t) : THREE.MathUtils.clamp((portal.enterAt - dP) / (portal.enterAt + PAST), 0, 1);
+    // (carried, it is the move until it is done: crossing the sill on the way, you were no longer facing it, and
+    // for a frame the open garden flashed up)
+    portal.active = carried.on || (facing && portal.step > 0 && portal.step < 1);
     // how far off the canvas is, while it is still ahead: the photograph and his view grow with it, a little (going
-    // right up to it they dived into the water at its middle before the move drew back)
-    portal.near = Math.max(dP, portal.enterAt * 0.7);
+    // right up to it they dived into the water at its middle before the move drew back). Held while carried.
+    if (!carried.on) portal.near = Math.max(dP, portal.enterAt * 0.7);
     portal.open = d > 0 ? 0 : 1;
     // the last metre before you step in it stops being paint in the room's light: it is the garden in its own
     // daylight, as it is once you are in it
@@ -334,15 +343,19 @@ painted.texture.generateMipmaps = false;
 room.uniforms.uGarden.value = painted.texture;
 
 const tmp = { r: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(), n: new THREE.Vector3(), eye: new THREE.Vector3(), to: new THREE.Vector3() };
-// Stepping in. On the wall the canvas is the photograph, in the room's light, until it fills your screen.
-// Then in one go it turns into the garden: the photograph gives way to the paint while the eye it is seen
+// Stepping in. On the wall the canvas is the garden painted from his eye (C: the photograph), in the room's
+// light, until it fills your screen. Then in one go it turns into the garden: the photograph, if it was up,
+// gives way to the paint while the eye it is seen
 // with moves from his, where he stood, looking down at his picture through as narrow a view as the canvas
 // fills, to yours, where you are and the way you look. A camera move, a dolly and a zoom out: nothing bends.
 // (?vantage: the old way, the canvas painted as he saw it from across the room, opening round you as the eye
 // it is drawn from slides over to yours.)
 const fromHim = query.has('vantage');
+/** On the wall the canvas is the garden painted from his eye, from across the room; C (or ?photo) swaps in the
+ * museum's photograph of it, to hold the two against each other. */
+let photoFirst = query.has('photo');
 const PAST = 0.9; // metres past the canvas where the move in is done (it starts where the canvas fills the screen; the water is 1.2 m in)
-const CARRY = 2; // seconds you are carried in, once the canvas fills the screen: the whole of the step in
+const CARRY = 5; // seconds you are carried in, once the canvas fills the screen: the whole of the step in
 const morphFrom = new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(VANTAGE.pitch), 0, 0, 'YXZ'));
 const morphTo = new THREE.Quaternion();
 /** The view through the canvas from an eye part of the way from where it is drawn from (0) to where you are (1). */
@@ -352,7 +365,8 @@ function aimEasel(you: THREE.Vector3, open: number) {
   tmp.n.set(0, Math.sin(lean), Math.cos(lean));
   tmp.u.set(0, Math.cos(lean), -Math.sin(lean));
   tmp.eye.lerpVectors(vantage, you, open);
-  tmp.to.subVectors(CANVAS_C, tmp.eye);
+  // (aimed at his picture plane, not at the canvas on the wall, which hangs at your eye: the picture is his)
+  tmp.to.lerpVectors(HIS_C, CANVAS_C, open).sub(tmp.eye);
   // (nothing nearer than the canvas: what is between the eye and it is the room, not the garden)
   const plane = -tmp.to.dot(tmp.n), near = Math.max(0.05, plane * 0.97), k = near / plane;
   const cx = tmp.to.dot(tmp.r), cy = tmp.to.dot(tmp.u);
@@ -440,7 +454,12 @@ let fixedLens: number | null = query.has('lens') ? Number(query.get('lens')) : n
 // he no longer could (the cube is that, by eye: no source gives his sight year by year from 1912 to 1922).
 // And only a quarter of it at most (set by eye in ?debug): the walk is to be seen, the lens is felt.
 const LENS_MAX = 0.27;
-const clouded = () => fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) ** 3;
+// Stepping in (or out), the eye goes the way his went, for the length of the move: through the middle of it
+// the garden old, blurred, smudged, yellowed, clearing as you come to rest (set by eye).
+const PASSING_LENS = 0.55, PASSING_WET = 2.5;
+/** How far into the move through the canvas: 0 at either end, 1 at its middle. */
+const passing = () => (portal.active ? Math.sin(Math.PI * portal.step) ** 2 : 0);
+const clouded = () => Math.max(fixedLens ?? LENS_MAX * Math.max(0, (here - 0.3) / 0.7) ** 3, PASSING_LENS * passing());
 
 // The timeline: his canvases as the stations of a line, and you on it (not in the workbench's ?garden). M hides it, and it stays hidden next time.
 // A station clicked: you are where that canvas was painted from, looking at what he looked at.
@@ -522,7 +541,7 @@ function stepIn() {
   const tanV = Math.tan(THREE.MathUtils.degToRad(WALK_FOV / 2));
   // (the part of the canvas the screen holds: the screen's half extent at that distance over the canvas's)
   m.uniforms.uScale.value.set((portal.near * tanV * camera.aspect) / (CANVAS_W / 2), (portal.near * tanV) / (CANVAS_H / 2));
-  m.uniforms.uAlpha.value = 1 - THREE.MathUtils.smoothstep(t, 0.0, 0.3);
+  m.uniforms.uAlpha.value = photoFirst ? 1 - THREE.MathUtils.smoothstep(t, 0.0, 0.3) : 0;
 }
 function photoOver(target: THREE.WebGLRenderTarget | null) {
   renderer.setRenderTarget(target);
@@ -543,7 +562,8 @@ function render() {
       uniforms.uLastColor.value = smudger.last.color;
       uniforms.uLastGroup.value = smudger.last.group;
     }
-    smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2), wet.amount * Math.min(1, smudge / 1.2), camera.fov);
+    const p = 1 + PASSING_WET * passing();
+    smudger.run(out, THREE.MathUtils.lerp(wet.from, wet.to, here) * (smudge / 1.2) * p, Math.min(1, wet.amount * Math.min(1, smudge / 1.2) * p), camera.fov);
   } else draw(out);
   kept = smudged && gardenAlone;
   if (portal.active) photoOver(out);
@@ -676,21 +696,27 @@ let time = 0;
 let wheel = 0; // metres still to walk, from the wheel
 let turning = 0; // rad/s, the keys turning you
 let finger: 0 | 1 | -1 = 0; // a finger held down walks (low on the screen, backwards)
-/** Carried in: from where you were, at the pace you were walking, to 0.9 m in, slowing to a stop; your own steps go for nothing meanwhile. */
+/** Carried in: from where you were to 0.9 m in, eased out of rest and into it, in CARRY seconds whatever your
+ * pace (it took your pace once, and at a run it went on past and came back); your own steps go for nothing
+ * meanwhile. Or carried back out, the same way back. */
 function carry(dt: number) {
   if (!carried.on) return;
   carried.t = Math.min(1, carried.t + dt / CARRY);
-  const t = carried.t, z1 = CANVAS_C.z - PAST;
-  // a cubic from where you were, leaving at your pace (its tangent: the pace over the whole time), arriving at rest
-  const h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = 3 * t ** 2 - 2 * t ** 3;
-  pose.z = h00 * carried.z0 + h10 * carried.v0 * CARRY + h01 * z1;
-  pose.x = THREE.MathUtils.lerp(carried.x0, THREE.MathUtils.clamp(carried.x0, -DOOR * 0.8, DOOR * 0.8), THREE.MathUtils.smoothstep(t, 0, 0.3));
+  const t = carried.t, k = THREE.MathUtils.smootherstep(t, 0, 1);
+  pose.z = THREE.MathUtils.lerp(carried.z0, carried.z1, k);
+  pose.x = THREE.MathUtils.lerp(carried.x0, carried.x1, k);
   portal.lastZ = pose.z;
-  if (t >= 1) carried.on = false;
+  // (over the sill one way or the other, as a step over it would have said)
+  if (!carried.back && pose.z <= SILL.garden) inRoom = false;
+  if (carried.back && pose.z > SILL.garden) inRoom = true;
+  if (t >= 1) {
+    carried.on = false;
+    if (carried.back) portal.out = true;
+  }
 }
 function tick(dt: number) {
   time += dt;
-  const still = jux?.on ? 0 : 1; // (side by side with the canvas you stand where he stood)
+  const still = jux?.on || carried.on ? 0 : 1; // (side by side with the canvas you stand where he stood; carried in, you are carried)
   const f = still * ((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + finger);
   // (flying, A D step you aside and only the arrows turn you)
   const lr = still * ((keys.has('ArrowRight') || (!fly && keys.has('KeyD')) ? 1 : 0) - (keys.has('ArrowLeft') || (!fly && keys.has('KeyA')) ? 1 : 0));
@@ -729,7 +755,12 @@ function tick(dt: number) {
   uniforms.uSmudge.value = smudge;
   if (!studio) carry(dt);
   placeCamera();
-  if (!studio) approach(dt);
+  if (!studio) {
+    approach(dt);
+    // (again, as the portal now stands: the frame the step in began on was drawn from your eye, not his, and
+    // flashed the garden up before the move)
+    placeCamera();
+  }
   // the music: faint and far in the gallery, as if from in the picture; close once you are in it
   music?.near(THREE.MathUtils.smoothstep(through(pose), -1.5, 1.2));
   music?.away(fromPond(pose.x, pose.z)); // (the wind and the water by the pond, the bees among the flowers)
@@ -752,6 +783,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyV') toVantage();
   if (e.code === 'KeyJ') juxtapose();
+  if (e.code === 'KeyC' && !fly) photoFirst = !photoFirst; // (flying, C takes you down)
   if (e.code === 'KeyP' && music) setSound(hushed);
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);

@@ -15,11 +15,9 @@ const reach = CANVAS_H / 2 / Math.tan(rad(VANTAGE.fov / 2)); // from his eye to 
  * the middle of what you see, and the move in starts from what was on the screen (main.ts, MORPH). (?vantage: where his picture
  * plane was: he looked down at it, his eye 30 cm above.)
  */
-export const CANVAS_C = new THREE.Vector3(
-  VANTAGE.eye[0],
-  new URLSearchParams(location.search).has('vantage') ? VANTAGE.eye[1] + Math.sin(rad(VANTAGE.pitch)) * reach : VANTAGE.eye[1],
-  VANTAGE.eye[2] - Math.cos(rad(VANTAGE.pitch)) * reach,
-);
+/** The centre of his picture plane: in front of his eye, down his gaze. */
+export const HIS_C = new THREE.Vector3(VANTAGE.eye[0], VANTAGE.eye[1] + Math.sin(rad(VANTAGE.pitch)) * reach, VANTAGE.eye[2] - Math.cos(rad(VANTAGE.pitch)) * reach);
+export const CANVAS_C = new THREE.Vector3(HIS_C.x, new URLSearchParams(location.search).has('vantage') ? HIS_C.y : VANTAGE.eye[1], HIS_C.z);
 
 // The room: a gallery with a laylight. The garden's ground is 20 cm above its floor, so that the eye,
 // which stays at his height, is at 1.7 m here, and the canvas hangs with its centre there too (?vantage: 1.4 m).
