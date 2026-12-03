@@ -79,7 +79,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .ref canvas { width: 50vw; margin-left: 50vw; }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .bench, .clean .sound { display: none; }
+.clean .plate, .clean .bench, .clean .sound, .clean .soundcard { display: none; }
 
 /* the anatomy: what the pointer is over, seen large */
 .anatomy {
@@ -93,13 +93,40 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   font: 700 18px/1 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -0.01em; text-transform: uppercase;
 }
 
-/* the hum's switch, bottom left */
+/* the hum's switch, top right: round, frosted, a speaker (struck through when off), as day 25's */
 .sound {
-  position: fixed; z-index: 2; left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
-  border: 0; background: none; padding: 6px 0; cursor: pointer;
-  color: #e8e3d6; opacity: 0.6; font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  color: #e8e3d6; background: rgba(232, 227, 214, 0.12);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
 }
-.sound:hover { opacity: 1; }
+.sound.off svg { opacity: 0.5; }
+@media (max-width: 640px) { .sound { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
+
+/* first, a frosted square in the middle: bees make sound. A click and it goes, and the hum starts (day 25's card) */
+.soundcard { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; cursor: pointer; transition: opacity 0.45s ease-out; }
+.soundcard .card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  width: 240px; height: 240px; border-radius: 36px; box-sizing: border-box; padding: 24px;
+  color: #f4f4f2; text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: rgba(58, 58, 60, 0.2);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  animation: card-in 0.7s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@supports (corner-shape: squircle) { .soundcard .card { corner-shape: squircle; border-radius: 56px; } }
+.soundcard .card > svg { margin-bottom: 4px; opacity: 0.95; }
+.soundcard .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.soundcard .card i { font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55; font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; }
+.soundcard.gone { opacity: 0; pointer-events: none; }
+.soundcard.gone .card { transform: scale(0.94); }
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
+/* in the white room: the ink, on a light frost */
+.white .sound { background: rgba(28, 26, 22, 0.07); }
+.white .soundcard .card { color: #1c1a16; background: rgba(255, 255, 255, 0.45); box-shadow: 0 24px 60px rgba(28, 26, 22, 0.18); }
 
 /* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */
 .fps {

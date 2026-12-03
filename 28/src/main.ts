@@ -100,8 +100,10 @@ function setField(on: boolean) {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) setField(!field?.on.value);
 });
-// ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
-// button, starts it; the button and the m key then switch it. ?mute starts it off.
+// ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the page opens on a frosted card in
+// the middle, BEES MAKE SOUND (as day 25's), and the tap that takes it away starts it; any other first touch on the
+// scene does too. The round button top right (a speaker, struck through when off) and the m key then switch it.
+// ?mute starts it off, with no card; ?clean, ?nocard and a script driving the page get none either.
 const buzz = crowd ? makeBuzz() : undefined;
 // The demo (the dance to the song, about/script.md) is hidden: ↑ ↑ ↓ ↓ ← → ← → B A starts it, from the top, with
 // its song. ?demo (or ?at=N, to look at a part of it) starts it at once, on the page's clock until a touch starts the song.
@@ -109,9 +111,17 @@ let demo = !!crowd && (query.has('demo') || query.has('at'));
 let saySound = () => {};
 if (buzz) {
   buzz.muted = query.has('mute');
+  const SPEAKER = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>', WAVES = '<path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>';
   const sound = document.createElement('button');
+  sound.type = 'button';
   sound.className = 'sound';
-  const say = () => (sound.textContent = buzz.started && !buzz.muted ? 'sound: on' : 'sound: off');
+  sound.title = 'Sound on or off (m)';
+  const say = () => {
+    const on = buzz.started && !buzz.muted;
+    sound.classList.toggle('off', !on);
+    sound.setAttribute('aria-pressed', String(on));
+    sound.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${on ? WAVES : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
+  };
   const toggle = () => {
     if (!buzz.started) buzz.muted = false;
     else buzz.muted = !buzz.muted;
@@ -122,6 +132,26 @@ if (buzz) {
   saySound = say;
   say();
   document.body.append(sound);
+  if (!buzz.muted && !query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
+    const card = document.createElement('div');
+    card.className = 'soundcard';
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Bees make sound</b><i lang="ja">サウンドオンで体験</i></div>`;
+    const lift = () => {
+      card.classList.add('gone');
+      window.removeEventListener('keydown', lift);
+      window.setTimeout(() => card.remove(), 500);
+      // (being a press, it starts the hum; it does nothing else)
+      buzz.muted = false;
+      if (demo) buzz.song();
+      buzz.start();
+      say();
+    };
+    card.addEventListener('pointerdown', (e) => e.stopPropagation());
+    card.addEventListener('pointerup', (e) => e.stopPropagation());
+    card.addEventListener('click', lift, { once: true });
+    window.addEventListener('keydown', lift);
+    document.body.append(card);
+  }
   const first = (e: Event) => {
     if ((e.target as Element | null)?.closest?.('.sound')) return;
     window.removeEventListener('pointerdown', first);
@@ -2036,8 +2066,35 @@ const WHITE = ROOM === 'white';
 if (WHITE) document.body.classList.add('white');
 const warm = { sun: new THREE.Color(0xffb870), fill: new THREE.Color(0xffa050), room: new THREE.Color(0x0e0703) };
 const cold = { sun: new THREE.Color(0x6f8cc8), fill: new THREE.Color(0x3c5a9a), room: new THREE.Color(0x05070c) };
+// In a crowd the lights go round with the camera: the lamp, the sun and the fill stand where they stood for a camera
+// in front of the ball, turned to wherever the camera is about it (its way out from the ball's middle, so from the
+// flowers' sphere, not a lamp on the camera; the picture's up and right about that way), eased (LIGHT_FOLLOW a
+// second) so a camera close in, turning fast, does not swing them. Lit the same from any side.
+const LIGHT_FOLLOW = 1.5;
+const RIG = { under: new THREE.Vector3(0, -1.5, 4), sun: sun.position.clone(), fill: fill.position.clone() }; // (right, up, towards the camera)
+const rigOut = new THREE.Vector3(0, 0, 1), rigUp = new THREE.Vector3(0, 1, 0), rigRight = new THREE.Vector3(), rigWant = new THREE.Vector3(), rigBall = new THREE.Vector3();
+const rigPlace = (light: THREE.DirectionalLight, at: THREE.Vector3) =>
+  light.position.copy(rigBall).addScaledVector(rigRight, at.x).addScaledVector(rigUp, at.y).addScaledVector(rigOut, at.z);
+function aimLights(dt: number) {
+  rigBall.setFromMatrixPosition(hive!.group.matrixWorld);
+  const k = 1 - Math.exp(-dt * LIGHT_FOLLOW);
+  rigWant.subVectors(camera.position, rigBall).normalize();
+  if (rigWant.lengthSq() > 0.5) rigOut.lerp(rigWant, k).normalize();
+  rigWant.set(0, 1, 0).applyQuaternion(camera.quaternion); // (the picture's up)
+  rigUp.lerp(rigWant, k);
+  rigUp.addScaledVector(rigOut, -rigUp.dot(rigOut));
+  if (rigUp.lengthSq() < 1e-4) rigUp.set(0, 1, 0).addScaledVector(rigOut, -rigOut.y);
+  rigUp.normalize();
+  rigRight.crossVectors(rigUp, rigOut);
+  rigPlace(under, RIG.under);
+  rigPlace(sun, RIG.sun);
+  rigPlace(fill, RIG.fill);
+  under.target.position.copy(rigBall), sun.target.position.copy(rigBall), fill.target.position.copy(rigBall);
+  under.target.updateMatrixWorld(), sun.target.updateMatrixWorld(), fill.target.updateMatrixWorld();
+}
 function lighting(dt: number) {
   under.visible = true;
+  if (hive) aimLights(dt);
   lightOn.value += (lightGoal - lightOn.value) * (1 - Math.exp(-dt * 4));
   const l = lightOn.value;
   under.intensity = 3.2 * l;
@@ -2278,9 +2335,17 @@ function choreograph() {
     if (performance.now() < choreLeft) endOpening(false); // (a hand on it: the opening is over)
     else return opening();
   }
+  if (riding && rideUntil >= 0 && performance.now() / 1000 > rideUntil) {
+    // (the tap's while is up: let go, the drift eases out from there)
+    riding = false;
+    rider = -1;
+    rideUntil = -1;
+    idleOn = false;
+    idleHandoff = true;
+  }
   if (riding && hive && !paused && !demo) return ride();
-  if (!CHORE || !hive || paused || performance.now() < choreLeft) return (idleOn = false), undefined;
-  if (!demo) return drift();
+  if (!CHORE || !hive || paused || performance.now() < choreLeft) return (idleOn = false), (scanFrom = -1), undefined;
+  if (!demo) return scanning ? closeScan() : drift();
   const bpm = Number(query.get('bpm') ?? 120) || 120;
   // (a step of the dance is a bar, four beats: ?step=2 for twice as many moves)
   const heard = buzz?.beats();
@@ -2536,6 +2601,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyF' || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || !crowd || demo) return;
   riding = !riding;
   rider = -1;
+  rideUntil = -1;
+  scanning = false;
   if (openOn) endOpening(false);
 });
 const nearLocal = new THREE.Vector3(), nearAt = new THREE.Vector3();
@@ -2644,22 +2711,23 @@ function ridePlace(out: THREE.Vector3) {
 }
 
 // ---- the opening ----------------------------------------------------------------------------------------------------------
-// The page opens close over the hole at the top of the ball (the one that stays where it is as the ball turns), looking
-// straight down into it: a dozen bees down it come up one by one, each off the mouth before the next. Once the first
-// is up out of it (3 s at least, 6 at most), the camera goes on the way that one went: along over the backs, from
-// straight above a good while, scanning, its way wandering left and right and its height breathing, then down to a
-// couple of cm over them, looking ahead over them; then the bee
+// The page opens close over the backs a little short of the hole at the top of the ball (the one that stays where it
+// is as the ball turns), looking straight down, and scans slowly over: the hole comes up the picture and passes under
+// it (OPEN.before s in), a dozen bees down it coming up one by one, each off the mouth before the next. On past it the
+// scan quickens: along over the backs, from straight above a good while, its way wandering left and right and its
+// height breathing, then down to a couple of cm over them, looking ahead over them; then the bee
 // nearest where it looks takes off and the camera goes with it (riding it, as f does), into slow motion as it gets out
 // to its round, and after a while lets it go and eases out to the drift. A hand on it, or f, ends it. ?far (or ?out=,
 // ?scale=) opens out there instead.
 const OPENING = !DRIFT.out && !query.has('far') && !query.has('scale') && !!crowd;
-// (s over the hole at most, and at least; s skimming, the first of them from straight above; radians a second along the ball, at most; radians a second it turns, at most;
-// radians looked ahead; cm over the backs, at the hole and skimming, and cm the height breathes from straight above; how slow the slow motion, for how long, s; s after it
-// till it lets go)
-const OPEN = { hole: 6, least: 3, scan: 17, above: 10, speed: 0.12, turn: 0.35, ahead: 0.3, high: 4.5, low: 2.1, breathe: 1, slow: 0.25, slowFor: 3.5, after: 5 };
-let openOn = OPENING, openFirst = -1, openHeld = -1, openFrom = -1, openLast = 0, openBee = -1, openSlowAt = -1;
+// (s till it is over the hole, and radians a second it crawls till then; s it quickens over after; s from the start
+// it scans, the first of them from straight above; radians a second along the ball, at most; radians a second it
+// turns, at most; radians looked ahead; cm over the backs, from above and skimming, and cm the height breathes from
+// above; how slow the slow motion, for how long, s; s after it till it lets go)
+const OPEN = { before: 4, crawl: 0.05, quicken: 4, scan: 20, above: 13, speed: 0.12, turn: 0.35, ahead: 0.3, high: 4.5, low: 2.1, breathe: 1, slow: 0.25, slowFor: 3.5, after: 5 };
+let openOn = OPENING, openFirst = -1, openFrom = -1, openLast = 0, openBee = -1, openSlowAt = -1;
 // (where over the ball it is, the way it goes, and their cross: it goes along the ball, turning about where it is)
-const openDir = new THREE.Vector3(0, 1, 0), openFwd = new THREE.Vector3(0.3, 0, 1).normalize(), openSide = new THREE.Vector3(), openAt = new THREE.Vector3();
+const openDir = new THREE.Vector3(0, 1, 0), openFwd = new THREE.Vector3(0.3, 0, 1).normalize(), openSide = new THREE.Vector3();
 function endOpening(handoff: boolean) {
   openOn = false;
   riding = false;
@@ -2667,41 +2735,152 @@ function endOpening(handoff: boolean) {
   idleOn = false;
   idleHandoff = handoff;
 }
+const backsPos = new THREE.Vector3(), backsLook = new THREE.Vector3(), backsUp = new THREE.Vector3();
+/** the scan over the backs, a step on: openDir along the ball towards openFwd by `a` radians, openFwd turned `turn`
+ * about it; the camera `h` cm over the backs, looking `ahead` radians on, the way it goes up the picture (by `k` the
+ * ball's up), shaking a little as a hand holds it (by `t`): into backsPos, backsLook, backsUp */
+function overBacks(a: number, turn: number, h: number, ahead: number, k: number, t: number) {
+  const R = hive!.radius;
+  openSide.crossVectors(openDir, openFwd).normalize();
+  openDir.applyAxisAngle(openSide, a);
+  openFwd.applyAxisAngle(openSide, a);
+  openFwd.applyAxisAngle(openDir, turn);
+  openFwd.addScaledVector(openDir.normalize(), -openFwd.dot(openDir)).normalize();
+  // (a hand holding it: a little shake, never twice the same)
+  const n = (f: number, q: number) => wobble(t, f, q);
+  sB.crossVectors(openFwd, openDir);
+  backsPos.copy(openDir).multiplyScalar(R + h).addScaledVector(sB, 0.06 * n(0.9, 1.1)).addScaledVector(openFwd, 0.06 * n(0.7, 2.3));
+  backsLook.copy(openDir).multiplyScalar(Math.cos(ahead)).addScaledVector(openFwd, Math.sin(ahead)).multiplyScalar(R);
+  backsUp.copy(openFwd).multiplyScalar(1 - k).addScaledVector(openDir, k).normalize(); // (the way it goes up the picture, then the ball's up)
+}
+
+// ---- a tap: on a bee, the camera rides it a while (TAP.follow s, then the drift); on the ball, it goes in close over
+// the backs from where it was tapped and scans on over them as the opening does (from straight above, its way
+// wandering, eased into over TAP.into s), till the ball is tapped again: then the drift eases out from there. A bee
+// is hit within TAP.px css pixels of where it is drawn (or as large as it is drawn, close up), the nearest; none
+// behind the ball (nor in it); from out there only one in the air (the ones on it are the ball), close in any. A drag
+// is the camera's, not a tap.
+const TAP = { px: 16, bee: 0.8, follow: 20, into: 3, high: 4.5 }; // (css px; cm round a bee that hit it; s riding; s into the scan; cm over the backs)
+let scanning = false, scanFrom = -1, scanLast = 0, rideUntil = -1;
+const scanCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3(), focus: 0 };
+const tapRay = new THREE.Raycaster(), tapNdc = new THREE.Vector2(), tapAt = new THREE.Vector3(), tapScreen = new THREE.Vector3(), tapBall = new THREE.Sphere();
+/** the bee drawn nearest the point (css px in the canvas) and close enough to it, -1 none */
+function tapBee(x: number, y: number, w: number, h: number) {
+  const R = hive!.radius;
+  tapBall.set(tapAt.setFromMatrixPosition(hive!.group.matrixWorld), R * 0.97);
+  const perCm = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))); // (css px a cm at a cm out)
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < hive!.count; i++) {
+    if (hive!.lofi(i) || (!scanning && hive!.info(i).air !== 1)) continue; // (from out there the ones on the ball are the ball)
+    toWorld(hive!.where(i, tapAt));
+    const far = tapAt.distanceTo(camera.position);
+    tapScreen.copy(tapAt).project(camera);
+    if (tapScreen.z < -1 || tapScreen.z > 1) continue;
+    const d = Math.hypot((tapScreen.x * 0.5 + 0.5) * w - x, (0.5 - tapScreen.y * 0.5) * h - y);
+    if (!(d <= Math.max(TAP.px, (TAP.bee * perCm) / far)) || d >= bestD) continue; // (not a number: a bee not out, none)
+    // (not behind the ball, nor in it: the ray to it meets the ball first)
+    tapRay.ray.origin.copy(camera.position);
+    tapRay.ray.direction.subVectors(tapAt, camera.position).normalize();
+    const into = tapRay.ray.intersectSphere(tapBall, tapScreen);
+    if (into && into.distanceTo(camera.position) < far) continue;
+    (best = i), (bestD = d);
+  }
+  return best;
+}
+/** where the ray through the point meets the ball and the bees on it (a little out from it), or null */
+function tapGlobe(x: number, y: number, w: number, h: number) {
+  tapNdc.set((x / w) * 2 - 1, 1 - (y / h) * 2);
+  tapRay.setFromCamera(tapNdc, camera);
+  tapBall.set(tapAt.setFromMatrixPosition(hive!.group.matrixWorld), hive!.radius * 1.15);
+  return tapRay.ray.intersectSphere(tapBall, tapAt);
+}
+function tap(e: PointerEvent) {
+  if (!hive || !crowd || demo || e.button !== 0) return;
+  if (Math.hypot(e.clientX - clickFrom.x, e.clientY - clickFrom.y) > 6) return; // (a drag)
+  const box = canvas.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+  const bee = tapBee(x, y, box.width, box.height);
+  if (bee >= 0) {
+    if (openOn) endOpening(false);
+    scanning = false;
+    choreLeft = 0;
+    startRide(bee, true);
+    riding = true;
+    rideUntil = performance.now() / 1000 + TAP.follow;
+    return;
+  }
+  const at = tapGlobe(x, y, box.width, box.height);
+  if (!at) return;
+  if (openOn) endOpening(false);
+  choreLeft = 0;
+  if (scanning || riding) {
+    // out again: the drift, from here
+    scanning = riding = false;
+    rider = -1;
+    rideUntil = -1;
+    idleOn = false;
+    idleHandoff = true;
+    return;
+  }
+  // in close where it was tapped, going up the picture
+  scanning = true;
+  scanFrom = -1;
+  openDir.copy(at).sub(tapBall.center).normalize();
+  openFwd.set(0, 1, 0).applyQuaternion(camera.quaternion); // (the picture's up)
+  openFwd.addScaledVector(openDir, -openFwd.dot(openDir));
+  if (openFwd.lengthSq() < 1e-4) openFwd.set(1, 0, 0).addScaledVector(openDir, -openDir.x);
+  openFwd.normalize();
+}
+canvas.addEventListener('pointerup', tap);
+/** the scan the tap asked for: eased into from where the camera was, then on over the backs */
+function closeScan() {
+  const now = performance.now() / 1000;
+  if (scanFrom < 0) {
+    (scanFrom = now), (scanLast = now);
+    scanCaught.pos.copy(camera.position);
+    scanCaught.look.copy(controls.target);
+    scanCaught.up.copy(camera.up);
+    scanCaught.focus = choreFocus ?? camera.position.distanceTo(controls.target);
+  }
+  const dt = Math.min(0.1, now - scanLast), t = now - scanFrom;
+  scanLast = now;
+  idleOn = false;
+  idleHandoff = true; // (after it, the drift eases out slowly from where it was)
+  const go = smooth(THREE.MathUtils.clamp((t - TAP.into * 0.5) / 3, 0, 1)); // (it sets off as it gets there)
+  const a = OPEN.speed * go * (1 + 0.3 * wobble(t, 0.31, 0.4)) * dt;
+  overBacks(a, OPEN.turn * go * wobble(t, 0.5, 1.9) * dt, TAP.high + OPEN.breathe * wobble(t, 0.4, 0.7) * go, 0, 0, t);
+  const w = smooth(THREE.MathUtils.clamp(t / TAP.into, 0, 1));
+  camera.position.lerpVectors(scanCaught.pos, backsPos, w);
+  choreLook.lerpVectors(scanCaught.look, backsLook, w);
+  choreUp.lerpVectors(scanCaught.up, backsUp, w).normalize();
+  if (choreUp.lengthSq() < 0.5) choreUp.copy(backsUp);
+  choreHead.copy(openFwd);
+  choreFocus = THREE.MathUtils.lerp(scanCaught.focus, backsPos.distanceTo(backsLook), w);
+  choreOn = true;
+}
 function opening() {
   const now = performance.now() / 1000, R = hive!.radius;
-  if (openFrom < 0) (openFrom = now), (openLast = now);
+  if (openFrom < 0) {
+    (openFrom = now), (openLast = now);
+    // (from short of the hole, back along the way it goes, as far as the crawl takes it till it is over it)
+    openSide.crossVectors(openDir, openFwd).normalize();
+    openDir.applyAxisAngle(openSide, -OPEN.crawl * OPEN.before);
+    openFwd.applyAxisAngle(openSide, -OPEN.crawl * OPEN.before);
+  }
   const dt = Math.min(0.1, now - openLast), s = now - openFrom;
   openLast = now;
   idleOn = false;
   if (openBee < 0) {
-    // over the hole till the first one up is out of the ring round it (or a while at most), and then on, the way it
-    // went; along over the backs, from straight above first; then lower, looking ahead more and more
-    if (openHeld < 0) {
-      const first = openFirst >= 0 ? hive!.info(openFirst) : null;
-      const near = first && !first.mode && !first.air ? hive!.where(openFirst, openAt) : null;
-      if (near && s > OPEN.least) { // (up out of the hole: one seen come up is enough)
-        openHeld = s;
-        const at = toWorld(near); // (its way out from the hole, in the world: the ball turns)
-        if (Math.hypot(at.x, at.z) > 1e-3) openFwd.set(at.x, 0, at.z).normalize();
-      } else if (s > OPEN.hole) openHeld = s;
-      if (openHeld >= 0) openHeld = Math.max(openHeld, OPEN.least);
-    }
-    const scan = openHeld < 0 ? 0 : Math.max(0, s - openHeld), k = smooth(THREE.MathUtils.clamp((scan - OPEN.above) / 3, 0, 1));
-    // along the ball (turning dir towards fwd about their cross), its way wandering left and right from straight above
-    const go = smooth(THREE.MathUtils.clamp((scan - 0.5) / 3, 0, 1)), a = OPEN.speed * go * (1 + 0.3 * wobble(scan, 0.31, 0.4)) * dt;
-    openSide.crossVectors(openDir, openFwd).normalize();
-    openDir.applyAxisAngle(openSide, a);
-    openFwd.applyAxisAngle(openSide, a);
-    openFwd.applyAxisAngle(openDir, OPEN.turn * go * (1 - k) * wobble(scan, 0.5, 1.9) * dt);
-    openFwd.addScaledVector(openDir.normalize(), -openFwd.dot(openDir)).normalize();
+    // over the hole slowly and straight, and on: quicker, its way wandering left and right, along over the backs,
+    // from straight above first; then lower, looking ahead more and more
+    const scan = s, k = smooth(THREE.MathUtils.clamp((scan - OPEN.above) / 3, 0, 1));
+    // along the ball (turning dir towards fwd about their cross)
+    const go = smooth(THREE.MathUtils.clamp((scan - OPEN.before) / OPEN.quicken, 0, 1));
+    const a = THREE.MathUtils.lerp(OPEN.crawl, OPEN.speed * (1 + 0.3 * wobble(scan, 0.31, 0.4)), go) * dt;
     const above = OPEN.high + OPEN.breathe * wobble(scan, 0.4, 0.7) * go;
-    const h = THREE.MathUtils.lerp(above, OPEN.low, k), ahead = OPEN.ahead * k;
-    // (a hand holding it: a little shake, never twice the same)
-    const n = (f: number, q: number) => wobble(s, f, q);
-    sB.crossVectors(openFwd, openDir);
-    camera.position.copy(openDir).multiplyScalar(R + h).addScaledVector(sB, 0.06 * n(0.9, 1.1)).addScaledVector(openFwd, 0.06 * n(0.7, 2.3));
-    choreLook.copy(openDir).multiplyScalar(Math.cos(ahead)).addScaledVector(openFwd, Math.sin(ahead)).multiplyScalar(R);
-    choreUp.copy(openFwd).multiplyScalar(1 - k).addScaledVector(openDir, k).normalize(); // (the way it goes up the picture, then the ball's up)
+    overBacks(a, OPEN.turn * go * (1 - k) * wobble(scan, 0.5, 1.9) * dt, THREE.MathUtils.lerp(above, OPEN.low, k), OPEN.ahead * k, k, s);
+    camera.position.copy(backsPos);
+    choreLook.copy(backsLook);
+    choreUp.copy(backsUp);
     choreHead.copy(openFwd);
     choreFocus = camera.position.distanceTo(choreLook);
     choreOn = true;
@@ -2860,7 +3039,7 @@ function snapTick() {
   v.airWeight = steer ? 1 : 0;
   v.airLock = steer; // (no one lands or leaves while it is made)
 }
-// where a press began (a drag is the camera's). A click does nothing: the moment of order is window.bee.order() only.
+// where a press began (a drag is the camera's, a click a tap: see tap)
 const clickFrom = { x: 0, y: 0 };
 canvas.addEventListener('pointerdown', (e) => Object.assign(clickFrom, { x: e.clientX, y: e.clientY }));
 
@@ -4045,9 +4224,20 @@ if (import.meta.env.DEV) {
       overlaps: () => hive?.overlaps(),
       lens: () => void (lensClock = lensNext), // (a bee onto the lens now)
       order: () => hive && !demo && flashOrder(), // (a moment of order, 5 s from now)
-      opening: () => ({ openOn, openFirst, openHeld, first: hive && openFirst >= 0 ? { ...hive.info(openFirst), at: hive.where(openFirst, new THREE.Vector3()).toArray() } : null }), // (where the opening is)
+      opening: () => ({ openOn, openFirst, first: hive && openFirst >= 0 ? { ...hive.info(openFirst), at: hive.where(openFirst, new THREE.Vector3()).toArray() } : null }), // (where the opening is)
       hive: () => hive,
       cam: () => [...camera.position.toArray(), riding ? 1 : 0], // (where the camera is, and whether it rides)
+      shown: () => { // (a bee in the air drawn near the middle of the picture: css px, for a tap)
+        const box = canvas.getBoundingClientRect(), v = new THREE.Vector3();
+        for (let i = 0; i < hive!.count; i++) {
+          if (hive!.lofi(i) || hive!.info(i).air !== 1) continue;
+          toWorld(hive!.where(i, v)).project(camera);
+          const px = (v.x * 0.5 + 0.5) * box.width, py = (0.5 - v.y * 0.5) * box.height;
+          if (Math.hypot(px - box.width / 2, py - box.height / 2) < box.height * 0.4 && tapBee(px, py, box.width, box.height) === i) return [px, py, i];
+        }
+        return null;
+      },
+      tapping: () => ({ scanning, riding, rider, rideUntil }),
       riderOff: () => (hive && rider >= 0 ? toWorld(hive.where(rider, new THREE.Vector3())).distanceTo(camera.position) : -1), // (cm from the bee it rides)
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {

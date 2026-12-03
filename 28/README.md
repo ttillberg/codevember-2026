@@ -110,6 +110,11 @@ pnpm -C 28 dev                                                             # htt
   its floor, moved up it: empty, honey to some height, or wax at the mouth. A rough wax grain, orange at the mouth of a
   wall and dark down in it. The camera is outside the ball, and its lamp is in the middle.
 - The room is dark and brown, with a warm lamp under the bees and the cells themselves glowing.
+  The lamp, the sun and the fill go round with the camera (`aimLights`): they stand where they stood for a camera
+  in front of the ball (the lamp a little under the camera's way, the sun up to the right, the fill low left), turned
+  to wherever the camera is about the ball: its way out from the ball's middle (from the flowers' sphere, not a
+  lamp on the camera), the picture's up and right about that, eased (`LIGHT_FOLLOW`) so a camera close in turning
+  fast does not swing them. The ball is lit the same from any side.
   Light off (the bench's button, `?light=0`) it eases to dim and cold: blue grey cells, a cold sun, the fur's own
   glow gone to a third and its colour to grey and dark, as in the third reference. The fur's rim glow, its self
   glow and its grade all follow one number (`lightOn`).
@@ -206,12 +211,12 @@ pnpm -C 28 dev                                                             # htt
   take the same turn: a round is no circle (it breathes in and out and leans, each bee at its own rates), each bee
   wanders about the point it chases (sums of sines at its own rates, less as it nears its place or flower), turns
   quicker or slower than the next, and comes home down a glide of its own. The inner ball's bees stay.
-- The opening: the page opens close over the hole at the top of the ball (the one that stays put as the ball turns),
-  looking straight down it, and a dozen bees put down it come up one by one, each off the mouth before the next.
-  Once the first one is up out of it (3 s at least, 6 at most: one seen come up is enough), the camera goes on the way
-  that one went, along over the backs, scanning them from straight above for some 10 s, its way wandering left and
-  right and its height breathing (`OPEN.turn`, `OPEN.breathe`), then lower, a couple of cm over them, looking ahead
-  (17 s in all); then the bee nearest where it looks takes off and the camera rides it, getting onto it over 2.5 s
+- The opening: the page opens close over the backs a little short of the hole at the top of the ball (the one that
+  stays put as the ball turns), looking straight down, and scans slowly over it: the hole comes up the picture and
+  passes under the camera 4 s in (`OPEN.before`, `OPEN.crawl`, half a cm a second), a dozen bees put down it coming up
+  one by one, each off the mouth before the next. Past it the scan quickens over 4 s, along over the backs from
+  straight above till 13 s in, its way wandering left and right and its height breathing (`OPEN.turn`,
+  `OPEN.breathe`), then lower, a couple of cm over them, looking ahead (20 s in all); then the bee nearest where it looks takes off and the camera rides it, getting onto it over 2.5 s
   from where it was (a soft spring firming up, its look turning slowly to the bee, the focus going over to it, and
   3 cm a second at most at first: `RIDE.into`, `gentle`, `lookInto`, `fastInto`), into slow motion
   (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift.
@@ -229,6 +234,12 @@ pnpm -C 28 dev                                                             # htt
   `RIDE.fastest`, so it falls behind a bee in full flight and catches it up as it slows), the look a touch behind that,
   banks a little into a turn and sways a touch; its up is the way out of the ball, so it is never upside down. A bee
   that goes into a hole is left for another. `f` again lets go to the drift.
+- A tap (a press that does not drag, `TAP` and `tap` in `main.ts`): on a bee, the camera rides it as `f` does, for
+  20 s, then the drift; on the ball, it goes in close where it was tapped, 4.5 cm over the backs, and scans on over
+  them as the opening does (from straight above, the way it goes up the picture, wandering, its height breathing),
+  eased into over 3 s, till the ball is tapped again: then the drift eases out from there (6 s). A bee counts within
+  16 css px of where it is drawn, or as large as it is drawn close up, the nearest, never one behind the ball or in
+  it; from out there only one in the air (the ones on the ball are the ball), close in any.
 - `g` (or `?field`): the field, the meadow unwrapped (`src/field.ts`). The same species in the same patches, as thick,
   laid flat on the ground, and grass between them all over (16000 tufts of a dozen blades a hand tall, scattered, in
   no patches: `GRASS`, the `grass` form no species of the meadow has; deep green, each tuft a green of its own, olive,
@@ -291,8 +302,11 @@ pnpm -C 28 dev                                                             # htt
 - The hive hums (`src/buzz.ts`, made with Web Audio, no sample): eight sawtooth voices around 230 Hz, the wing beat, each
   swelling at its own rate, through a low pass, a bass note under them (G at 98 and 49 Hz, so the buzz has a ground),
   and a rustle of noise. Louder and brighter the nearer the
-  camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch: the
-  first touch on the scene (or the `sound` button bottom left, or the m key) starts it; `?mute` starts it off. Not
+  camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch, so
+  the page opens on a frosted card in the middle, a speaker and BEES MAKE SOUND (day 25's, in the ink on a light
+  frost in the white room), and the tap that takes it away starts it; any other first touch on the scene does too.
+  The round button top right (a speaker, struck through when off) and the m key switch it. `?mute` starts it off
+  with no card; `?clean`, `?nocard` and a script driving the page get none. Not
   heard by the one who wrote it: the levels are a guess to be set by ear.
 - The demo, a three-minute dance of camera and swarm to the song (`about/script.md`, `public/hive-music.mp3`), is
   hidden: ↑ ↑ ↓ ↓ ← → ← → B A starts it from the top with its song, and the hum gives way. Without it the page is
