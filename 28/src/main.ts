@@ -10,7 +10,8 @@ import { makeHive, lightOn, type Hive } from './hive';
 import { makePost, gpuMs } from './post';
 import { noiseTexture } from './noise';
 import { makeBuzz } from './buzz';
-import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
+import { makeFloaters } from './floaters';
+import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerCam, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
 
 const query = new URLSearchParams(location.search);
 // The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
@@ -21,7 +22,7 @@ const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, 
 const tune = {
   dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
   ssao: Number(query.get('ssao') ?? (crowd ? 1.8 : 0)), // dark in creases
-  look: Number(query.get('look') ?? (crowd ? 0.4 : 0)), // the colour grade, bloom and vignette
+  look: Number(query.get('look') ?? (crowd ? 0.2 : 0)), // the colour grade, bloom and vignette (half what it was: less is more)
   focus: 0, // cm, moved from where it is (the bees' backs on the ball): plus further from the camera (the hive too: the ball and its bees always sharp)
   dim: crowd > 1 && query.has('dark') ? 1 : 0, // how dark what is far from the hive goes (only in the warm dark room)
   debug: Number(query.get('debug')) || 0, // 0 the picture, 1 how much each pixel blurs, 2 how far it is
@@ -152,6 +153,7 @@ controls.maxDistance = 100; // far enough to see the coat thin out (the level of
 // the bench's slider, which goes in these steps so two sizes are easily held against each other.
 let HOME = camera.position.distanceTo(controls.target);
 const SCALES = [1, 0.75, 0.5, 0.35, 0.25, 0.15, 0.1, 0.05];
+let nearest = 0; // (the nearest the wheel takes the camera to the hive, cm; a camera put nearer by a script stays there)
 let home = HOME; // the distance that is scale 1: as the page opens, or where a reference's photographer stood
 function seen(scale: number) {
   camera.position.sub(controls.target).setLength(home / scale).add(controls.target);
@@ -1268,6 +1270,11 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
       if (import.meta.env.DEV) try { meadowSaved = JSON.parse(localStorage.getItem(SAVED) ?? 'null') ?? undefined; } catch { /* none */ }
       if (meadowSaved?.v !== SAVED_V) meadowSaved = undefined; // (kept with other species: not these)
       plantMeadow(meadowRadii);
+      // petals and clover leaves loose in the air round it (?nofloat for none)
+      if (!query.has('nofloat') && !query.has('clean')) {
+        floaters = makeFloaters(hive.radius, meadow?.colours ?? []);
+        hive.group.add(floaters.group);
+      }
     }
     // From outside the ball, a little above it, so near that it fills the viewport: its edge is a little past the top and
     // the bottom of the picture (the sides, the picture being wider, are left for the bees in the air). With the 90
@@ -1280,8 +1287,11 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     camera.position.set(0.3, 0.5, 4.2).normalize().multiplyScalar(away);
     home = camera.position.distanceTo(controls.target);
     controls.maxDistance = home / SCALES[SCALES.length - 1] + 1;
-    controls.minDistance = hive.radius + 0.9; // (no nearer than a bee's height and a little over the bees' backs)
+    // (the wheel no nearer than seen four times as large: closer the bees only fill the picture; nothing ever under a
+    // bee's height and a little over the bees' backs: frame())
+    nearest = home / 4;
     if (query.has('scale')) seen(Number(query.get('scale')) || 1);
+    if (OPENING) openFirst = hive.fillHole(2, 12, 0.6, 1.4)[0] ?? -1; // (the page opens over the hole at the top: a dozen down it, to come up one after another)
     camera.far = Math.max(controls.maxDistance * 1.5, home + hive.radius * 7); // (and past the bees out on their rounds)
     camera.updateProjectionMatrix();
     await refsReady;
@@ -1393,8 +1403,8 @@ function setLens(wanted: number) {
     camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
     home *= k;
     HOME *= k;
-    controls.minDistance *= k;
     controls.maxDistance *= k;
+    nearest *= k;
     camera.far = Math.max(camera.far, controls.maxDistance * 1.5);
   }
   camera.fov = fov;
@@ -1878,6 +1888,10 @@ function placeHeroes(dt: number) {
   }
 }
 
+let floaters: ReturnType<typeof makeFloaters> | null = null;
+const hiveCam = new THREE.Vector3(), hiveInv = new THREE.Matrix4();
+let sceneT = 0; // (s of the hive's own time: the dance's bullet time slows it, a pause holds it)
+
 // ---- a bee on the lens -------------------------------------------------------------------------------------------------------
 // Now and then (every 25 to 70 s; ?lens one every few seconds, ?nolens never) a bee walks across the camera, on its
 // glass: seen from under, its belly and its feet to us, a third of the picture long. It comes in at an edge, wanders
@@ -1895,7 +1909,7 @@ const lensDistance = () => (1.85 * 1.05) / (LENS.tall * 2 * Math.tan(THREE.MathU
 function lens(dt: number) {
   if (!LENS_ON || !hive || !heroBase) return;
   if (!paused) lensClock += dt;
-  if (!lensBee && lensClock > lensNext && !riding) {
+  if (!lensBee && lensClock > lensNext && !riding && !openOn) {
     // in at an edge, a bee's length outside it, heading in towards somewhere near the middle
     const w = camera.aspect / 2 + LENS.tall * 0.7, h = 0.5 + LENS.tall * 0.7, side = Math.floor(Math.random() * 4);
     const x = side < 2 ? (side ? w : -w) : (Math.random() - 0.5) * camera.aspect, y = side < 2 ? (Math.random() - 0.5) * 0.8 : side === 2 ? h : -h;
@@ -1953,7 +1967,7 @@ function lens(dt: number) {
   row[0] = 1;
   const c = Math.cos(b.phase), sw = Math.sin(b.phase), g = b.gait, tt = lensClock;
   for (const leg of LEGS) {
-    const tri = leg === 'fl' || leg === 'mr' || leg === 'hl', cs = tri ? c : -c, sn = tri ? sw : -sw;
+    const tri = TRIPOD.has(leg), cs = tri ? c : -c, sn = tri ? sw : -sw;
     set(`leg_${leg}_fwd`, Math.max(0, cs) * 0.8 * g);
     set(`leg_${leg}_back`, Math.max(0, -cs) * 0.8 * g);
     set(`leg_${leg}_lift`, Math.max(0, -sn) * 0.8 * g);
@@ -2041,7 +2055,6 @@ function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
     const focus = hiveFocus();
-    flowerTime.value = performance.now() / 1000; // (the wind in the meadow)
     if (meadow?.group.visible) meadow.lod(camera, renderer.domElement.height, performance.now() / 1000); // (far plants in fewer triangles)
     const done = post.render(scene, camera, { focus, dof: tune.dof * lensOpen, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
     drew.tris = done.tris;
@@ -2121,7 +2134,7 @@ function frame(t: number) {
     if (heroTick++ % 6 === 0) chooseHeroes();
     snapTick();
     if (paused) hive.refresh();
-    else hive.step(dt * slowNow); // (slowed, or held, in the dance's bullet time)
+    else hive.step(dt * slowNow), (sceneT += dt * slowNow); // (slowed, or held, in the dance's bullet time)
     lighting(dt);
     buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.06) / 1.4, 0, 1), lightOn.value, paused);
     placeHeroes(dt);
@@ -2131,11 +2144,20 @@ function frame(t: number) {
   if (hive && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt * slowNow * ballTurn;
   slowNow += (choreSlow - slowNow) * (1 - Math.exp(-dt * 10)); // (into and out of it in a tenth of a second or so)
   choreograph();
+  if (hive) controls.minDistance = Math.max(hive.radius + 0.9, Math.min(nearest, camera.position.distanceTo(controls.target))); // (in no further, never pushed out)
   controls.update();
   choreLookAt();
   if (hive) cost(t);
   else detail();
   lens(dt);
+  if (hive) {
+    // the camera in the hive's frame (the meadow's too: it is in it as it is): the plants lean out of its way, the
+    // floaters shrink from it; and the wind and the floaters on the hive's clock (slowed, held, with the bees)
+    hiveCam.copy(camera.position).applyMatrix4(hiveInv.copy(hive.group.matrixWorld).invert());
+    flowerCam.value.copy(hiveCam);
+    flowerTime.value = sceneT;
+    if (floaters?.group.visible) floaters.update(sceneT, hiveCam);
+  }
   anatomy();
   refZoom();
   scaleFollows();
@@ -2188,7 +2210,7 @@ const hash = (n: number, k: number) => (((Math.sin(n * k + 4.1) * 43758.5453) % 
 const shotOf = (beat: number) => SHOTS[Math.floor(hash(beat, 12.9898) * SHOTS.length)];
 const moveOf = (round: number) => MOVES[Math.floor(hash(round, 39.346) * MOVES.length)];
 let choreLeft = 0;
-// (a drag, not a click: a click on the ball is for the bees, and leaves the camera be)
+// (a drag, not a click, takes the camera)
 canvas.addEventListener('pointermove', (e) => {
   if (e.buttons && Math.hypot(e.clientX - clickFrom.x, e.clientY - clickFrom.y) > 6) choreLeft = performance.now() + 8000;
 });
@@ -2201,6 +2223,8 @@ const choreFrom = new THREE.Vector3(), choreLookFrom = new THREE.Vector3(), chor
 const choreDir = new THREE.Vector3(), choreAt = new THREE.Vector3(), choreTo = new THREE.Vector3(), choreToLook = new THREE.Vector3(), choreWay = new THREE.Vector3();
 const moveFrom = new THREE.Vector3(), moveAxis = new THREE.Vector3(), flyerWas = new THREE.Vector3(), flyerWay = new THREE.Vector3(0, 0, 1);
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** a hand's shake, -1 to 1, at time t, rate f and phase k: sums of sines at frequencies that do not meet, never twice the same */
+const wobble = (t: number, f: number, k: number) => Math.sin(t * f + k) * 0.6 + Math.sin(t * f * 2.17 + k * 3.1) * 0.4;
 const choreHead = new THREE.Vector3(0, 0, 1), shake = new THREE.Vector3();
 const WORLD_UP = new THREE.Vector3(0, 1, 0), choreUp = new THREE.Vector3(0, 1, 0), choreUpFrom = new THREE.Vector3(0, 1, 0);
 function choreograph() {
@@ -2208,6 +2232,10 @@ function choreograph() {
   choreFocus = undefined;
   choreSlow = 1;
   if (hive) (hive.view.hideAir = false), (hive.view.letter = null);
+  if (openOn && hive && !paused && !demo) {
+    if (performance.now() < choreLeft) endOpening(false); // (a hand on it: the opening is over)
+    else return opening();
+  }
   if (riding && hive && !paused && !demo) return ride();
   if (!CHORE || !hive || paused || performance.now() < choreLeft) return (idleOn = false), undefined;
   if (!demo) return drift();
@@ -2368,15 +2396,16 @@ function choreograph() {
 // ---- without the demo: a slow drift ------------------------------------------------------------------------------------
 // The camera over the ball, looking straight down at its middle, turning slowly about its own axis; it glides (by the
 // ball's polar coordinates, a great circle) to another place on the ball, and another, as far out as scale 0.72: the
-// ball, the bees in the air and the meadow round them in the picture, from the first frame. With ?out=N it starts
-// instead a bee's length over their backs and rises out there in N s. A hand on it takes over; let go, it eases back
-// into the drift from where it was left.
+// ball, the bees in the air and the meadow round them in the picture. (The page opens closer: see the opening, after
+// which it eases out into this.) ?out=N starts a bee's length over the backs and rises out there in N s (the clip). A
+// hand on it takes over; let go, it eases back into the drift from where it was left.
 const DRIFT = { scale: 0.72, from: 2.2, out: Number(query.get('out')) || 0, glide: 12, roll: 0.05 }; // (how far out, as a scale; with ?out=, cm over the backs at first and s to get out; s a glide; radians a second)
 /** how far over the bees' backs the drift has the camera now, cm */
 const driftHeight = () => {
   const far = home / DRIFT.scale - hive!.radius;
   return DRIFT.out ? THREE.MathUtils.lerp(DRIFT.from, far, smooth(Math.min(1, idleT / DRIFT.out))) : far;
 };
+let idleHandoff = false, idleBlendFor = 2; // (the opening hands the camera over: eased out to the drift, slowly)
 let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1, idleBias = 0; // (idleBias: cm nearer or further than the drift, where a hand left it)
 const idleA = new THREE.Vector3(), idleB = new THREE.Vector3(0, 0, 1), idleDir = new THREE.Vector3(), idleUp = new THREE.Vector3(0, 1, 0);
 const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
@@ -2385,13 +2414,15 @@ function drift() {
   if (!idleOn) {
     // (re)starting: from where the camera is; the first time at once, after a hand on it over two seconds
     idleOn = true;
-    idleBlend = idleLast ? 0 : 1;
+    idleBlend = idleLast || idleHandoff ? 0 : 1;
+    idleBlendFor = idleHandoff ? 6 : 2;
     idleA.copy(camera.position).normalize();
     idleB.copy(idleA);
     idleGlide = 0;
     if (!idleLast) idleUp.copy(camera.up); // (after a hand on it, the roll it had)
     // (and as far out as the hand left it: the drift never pulls it in or out to where the rise had got to)
-    else idleBias = camera.position.length() - hive!.radius - driftHeight();
+    else idleBias = idleHandoff ? 0 : camera.position.length() - hive!.radius - driftHeight();
+    idleHandoff = false;
     idleCaught.pos.copy(camera.position);
     idleCaught.look.copy(controls.target);
     idleCaught.up.copy(camera.up);
@@ -2400,7 +2431,7 @@ function drift() {
   const dt = Math.min(0.1, now - idleLast);
   idleLast = now;
   idleT += dt;
-  idleBlend = Math.min(1, idleBlend + dt / 2);
+  idleBlend = Math.min(1, idleBlend + dt / idleBlendFor);
   // the glide: from one place to the next, easing in and out, then on to another, 35 to 70 degrees off
   idleGlide += dt / DRIFT.glide;
   if (idleGlide >= 1) {
@@ -2422,7 +2453,7 @@ function drift() {
   idleUp.normalize().applyAxisAngle(idleDir, DRIFT.roll * dt);
   // a hand holding it: a little shake, and the distance breathing in and out a tiny bit, never twice the same
   // (sums of sines at frequencies that do not meet), each by how far out it is
-  const n = (f: number, k: number) => Math.sin(idleT * f + k) * 0.6 + Math.sin(idleT * f * 2.17 + k * 3.1) * 0.4;
+  const n = (f: number, k: number) => wobble(idleT, f, k);
   const zoom = 1 + 0.05 * n(0.21, 1.3);
   sB.crossVectors(idleDir, idleUp); // (its right)
   sPos.copy(idleDir).multiplyScalar(R + h * zoom).addScaledVector(sB, h * 0.012 * n(1.1, 4.2)).addScaledVector(idleUp, h * 0.012 * n(0.93, 7.7));
@@ -2437,54 +2468,75 @@ function drift() {
 }
 
 // ---- riding a bee: f, or ?ride (=N: cm behind it) ---------------------------------------------------------------------
-// The camera a little way behind one bee in the air and a little over it, going where it goes: out to a flower, back to
-// the comb, round again. Its way is where it has been moving (its heading when it hovers or walks), eased; the camera
-// hangs after it on a loose spring (it falls behind when the bee speeds off, swings past a little when it stops), banks
-// into a turn, and sways a touch, as a hand holding it would. Its up is carried along
-// (the way out of the ball at first, then kept square to the look), as a bee flying straight out has no other. A bee
-// that goes into a hole, or under the outer ball, is left for another in the air. f again lets go: the drift takes it.
-let riding = query.has('ride'), rider = -1, rideLast = 0, rideT = 0, rideRoll = 0;
-// (cm behind, over, looked ahead of it; how fast its way eases, a second; the spring: how stiff, how damped (under
-// 2·stiff it swings past); the look's ease; radians of bank to a radian a second of turn, and at most; cm of sway)
-const RIDE = { back: Number(query.get('ride')) || 6, over: 1.6, ahead: 1.2, way: 1.6, stiff: 3.5, damp: 4.2, look: 3, bank: 0.5, most: 0.45, sway: 0.25 };
+// The camera a little way off one bee in the air and always over it (over as the ball has it: out from the ball), going
+// where it goes: out to a flower, back to the comb, round again, and as it lands its back is what is seen. Its way is
+// where it has been moving (its heading when it hovers or walks), eased; where the camera is about it, every few
+// seconds a new place at random (straight behind, off to a side, higher, lower, nearer, further, but over it), eased
+// into over a few seconds; it hangs after that on a loose spring (it falls behind when the bee speeds off, swings past a
+// little when it stops), banks a little into a turn, and sways a touch, as a hand holding it would. Its up is the way
+// out of the ball, so it is never upside down. A bee that goes into a hole, or under the outer ball, is left for another
+// in the air. f again lets go: the drift takes it.
+let riding = query.has('ride'), rider = -1, rideLast = 0, rideT = 0, rideRoll = 0, rideNext = 0;
+// (cm off it; looked ahead of it; how fast its way eases, a second; the spring: how stiff, how damped (under 2·stiff it
+// swings past); the look's ease; radians of bank to a radian a second of turn, and at most; cm of sway. Where it is
+// about it: radians round from straight behind, at most either way; radians over the level, least and most; times
+// the distance, least and most; seconds to the next place, least and most; how fast it eases there, a second)
+const RIDE = { back: Number(query.get('ride')) || 6, ahead: 1.2, way: 1.6, stiff: 6.5, damp: 9, look: 6, bank: 0.5, most: 0.3, sway: 0.25,
+  round: 0.95, over: [0.45, 1.1], far: [0.8, 1.35], every: [3.5, 7.5], ease: 0.7 };
+const rideAim = { round: 0, over: 0.6, far: 1 }, rideNow = { round: 0, over: 0.6, far: 1 };
+const rideFlat = new THREE.Vector3(0, 0, 1), rideRight = new THREE.Vector3();
 const rideAt = new THREE.Vector3(), rideWas = new THREE.Vector3(), rideWay = new THREE.Vector3(0, 0, 1), rideGo = new THREE.Vector3(), rideM = new THREE.Matrix4();
 const rideCam = new THREE.Vector3(), rideVel = new THREE.Vector3(), rideLook = new THREE.Vector3(), rideUp = new THREE.Vector3(0, 1, 0), rideTurn = new THREE.Vector3();
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyF' || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || !crowd || demo) return;
   riding = !riding;
   rider = -1;
+  if (openOn) endOpening(false);
 });
-/** the bee in the air nearest the camera (on its way somewhere, not one lifted for a figure), or -1 */
-function pickRider() {
+const nearLocal = new THREE.Vector3(), nearAt = new THREE.Vector3();
+/** the bee nearest `to` (in the world) of those `ok` says, or -1 (compared in the hive's frame: one matrix, not one a bee) */
+function nearestBee(to: THREE.Vector3, ok: (i: number) => boolean) {
+  nearLocal.copy(to).applyMatrix4(hiveInv.copy(hive!.group.matrixWorld).invert());
   let best = -1, near = Infinity;
   for (let i = 0; i < hive!.count; i++) {
-    if (hive!.info(i).air !== 1 || hive!.lofi(i)) continue;
-    const d = hive!.where(i, rideAt).applyMatrix4(hive!.group.matrixWorld).distanceToSquared(camera.position);
+    if (!ok(i)) continue;
+    const d = hive!.where(i, nearAt).distanceToSquared(nearLocal);
     if (d < near) (near = d), (best = i);
   }
   return best;
+}
+/** in the air, on its way somewhere (not one lifted for a figure) */
+const inFlight = (i: number) => hive!.info(i).air === 1 && !hive!.lofi(i);
+/** onto bee i: from behind its heading, straight away; or (`fromCamera`, handed a bee) from where the camera is, sprung to it */
+function startRide(i: number, fromCamera: boolean) {
+  rider = i;
+  toWorld(hive!.where(rider, rideAt));
+  hive!.matrix(rider, rideM);
+  rideWay.setFromMatrixColumn(rideM, 2).normalize();
+  rideUp.copy(rideAt).normalize();
+  rideFlat.copy(rideWay).addScaledVector(rideUp, -rideWay.dot(rideUp));
+  if (rideFlat.lengthSq() < 1e-4) rideFlat.set(1, 0, 0).addScaledVector(rideUp, -rideUp.x); // (flying straight out: any way)
+  rideFlat.normalize();
+  rideWas.copy(rideAt);
+  Object.assign(rideAim, { round: 0, over: 0.6, far: 1 });
+  Object.assign(rideNow, rideAim);
+  rideNext = rideT + RIDE.every[0];
+  rideCam.copy(rideAt).add(ridePlace(sPos));
+  rideVel.set(0, 0, 0);
+  rideLook.copy(rideAt);
+  rideRoll = 0;
+  if (fromCamera) rideCam.copy(camera.position), rideLook.copy(choreLook);
 }
 function ride() {
   const now = performance.now() / 1000, dt = Math.min(0.1, now - rideLast || 0);
   rideLast = now;
   idleOn = false; // (let go, the drift eases out of wherever this left it)
-  const fresh = rider < 0 || hive!.lofi(rider);
-  if (fresh) {
-    rider = pickRider();
-    if (rider < 0) return drift();
+  if (rider < 0 || hive!.lofi(rider)) {
+    const i = nearestBee(camera.position, inFlight);
+    if (i < 0) return drift();
+    startRide(i, false);
   }
-  hive!.where(rider, rideAt).applyMatrix4(hive!.group.matrixWorld);
-  if (fresh) {
-    // from behind its heading, straight away
-    hive!.matrix(rider, rideM);
-    rideWay.setFromMatrixColumn(rideM, 2).normalize();
-    rideUp.copy(rideAt).normalize();
-    rideWas.copy(rideAt);
-    rideCam.copy(rideAt).addScaledVector(rideWay, -RIDE.back).addScaledVector(rideUp, RIDE.over);
-    rideVel.set(0, 0, 0);
-    rideLook.copy(rideAt);
-    rideRoll = 0;
-  }
+  toWorld(hive!.where(rider, rideAt));
   rideT += dt;
   // its way: where it moved, if it moved (a bee's length a second or more), else where it faces
   const speed = dt > 0 ? rideGo.subVectors(rideAt, rideWas).length() / dt : 0;
@@ -2496,21 +2548,34 @@ function ride() {
   // the bank: by how fast its way turns, and which way about its up (into the turn)
   const turn = dt > 0 ? rideTurn.cross(rideWay).dot(rideUp) / dt : 0;
   rideRoll += (THREE.MathUtils.clamp(-turn * RIDE.bank, -RIDE.most, RIDE.most) - rideRoll) * (1 - Math.exp(-dt * 2));
-  // up: kept square to its way (at first the way out of the ball)
-  rideUp.addScaledVector(rideWay, -rideUp.dot(rideWay));
-  if (rideUp.lengthSq() < 1e-6) rideUp.copy(rideAt).normalize().addScaledVector(rideWay, -rideAt.clone().normalize().dot(rideWay));
-  rideUp.normalize();
-  // the camera on its spring to its place behind (stepped in halves: a long frame does not fling it)
-  sPos.copy(rideAt).addScaledVector(rideWay, -RIDE.back).addScaledVector(rideUp, RIDE.over);
+  // up: out of the ball, where it is; its way along the ball (flying straight in or out it keeps the last)
+  rideUp.copy(rideAt).normalize();
+  sN.copy(rideWay).addScaledVector(rideUp, -rideWay.dot(rideUp));
+  if (sN.lengthSq() > 0.09) rideFlat.lerp(sN.normalize(), 1 - Math.exp(-dt * 3));
+  rideFlat.addScaledVector(rideUp, -rideFlat.dot(rideUp)).normalize();
+  // now and then a new place about it, eased into
+  if (rideT > rideNext) {
+    const r = (a: number[]) => a[0] + Math.random() * (a[1] - a[0]);
+    rideAim.round = (Math.random() * 2 - 1) * RIDE.round;
+    rideAim.over = r(RIDE.over);
+    rideAim.far = r(RIDE.far);
+    rideNext = rideT + r(RIDE.every);
+  }
+  const k = 1 - Math.exp(-dt * RIDE.ease);
+  rideNow.round += (rideAim.round - rideNow.round) * k;
+  rideNow.over += (rideAim.over - rideNow.over) * k;
+  rideNow.far += (rideAim.far - rideNow.far) * k;
+  // the camera on its spring to that place (stepped in halves: a long frame does not fling it)
+  sPos.copy(rideAt).add(ridePlace(sF));
   for (let h = 0; h < 2; h++) {
     rideVel.addScaledVector(sN.subVectors(sPos, rideCam), RIDE.stiff * RIDE.stiff * dt * 0.5).multiplyScalar(Math.exp(-RIDE.damp * dt * 0.5));
     rideCam.addScaledVector(rideVel, dt * 0.5);
   }
   if (rideCam.length() < hive!.radius + 0.8) rideCam.setLength(hive!.radius + 0.8); // (never into the ball)
-  rideLook.lerp(sLook.copy(rideAt).addScaledVector(rideWay, RIDE.ahead), 1 - Math.exp(-dt * RIDE.look));
+  rideLook.lerp(sLook.copy(rideAt).addScaledVector(rideFlat, RIDE.ahead), 1 - Math.exp(-dt * RIDE.look));
   // the sway: sums of sines at frequencies that do not meet, never twice the same
-  const n = (f: number, k: number) => Math.sin(rideT * f + k) * 0.6 + Math.sin(rideT * f * 2.17 + k * 3.1) * 0.4;
-  sB.crossVectors(rideWay, rideUp); // (its right)
+  const n = (f: number, k: number) => wobble(rideT, f, k);
+  sB.crossVectors(rideFlat, rideUp); // (its right)
   camera.position.copy(rideCam).addScaledVector(sB, RIDE.sway * n(0.7, 1.3)).addScaledVector(rideUp, RIDE.sway * n(0.55, 4.2));
   choreLook.copy(rideLook);
   sL.subVectors(rideLook, camera.position).normalize();
@@ -2519,16 +2584,100 @@ function ride() {
   choreFocus = camera.position.distanceTo(rideAt); // (sharp on it)
   choreOn = true;
 }
+/** where the camera is to be from the bee, by rideNow: round from straight behind, up over the level, so far */
+function ridePlace(out: THREE.Vector3) {
+  rideRight.crossVectors(rideFlat, rideUp);
+  const flat = Math.cos(rideNow.over), up = Math.sin(rideNow.over);
+  out.copy(rideFlat).multiplyScalar(-Math.cos(rideNow.round) * flat).addScaledVector(rideRight, Math.sin(rideNow.round) * flat).addScaledVector(rideUp, up);
+  return out.multiplyScalar(RIDE.back * rideNow.far);
+}
 
-// ---- a click on the ball: a moment of order ------------------------------------------------------------------------------
-// The swarm goes on buzzing and, as if by chance, exactly SNAP_AT seconds after the click it is a figure, for SNAP_HOLD,
+// ---- the opening ----------------------------------------------------------------------------------------------------------
+// The page opens close over the hole at the top of the ball (the one that stays where it is as the ball turns), looking
+// straight down into it: a dozen bees down it come up one by one, each off the mouth before the next. Once the first
+// is out of the ring round it, the camera goes on the way that one went: along over the backs, from straight above at first, then down to a couple of cm over them, looking ahead
+// over them; then the bee
+// nearest where it looks takes off and the camera goes with it (riding it, as f does), into slow motion as it gets out
+// to its round, and after a while lets it go and eases out to the drift. A hand on it, or f, ends it. ?far (or ?out=,
+// ?scale=) opens out there instead.
+const OPENING = !DRIFT.out && !query.has('far') && !query.has('scale') && !!crowd;
+// (s over the hole at most, and at least; s skimming, the first of them from straight above; radians a second along the ball, at most; radians looked ahead; cm over the backs, at
+// the hole and skimming; how slow the slow motion, for how long, s; s after it till it lets go)
+const OPEN = { hole: 16, least: 4, scan: 14, above: 6, speed: 0.12, ahead: 0.3, high: 4.5, low: 2.1, slow: 0.25, slowFor: 3.5, after: 5 };
+let openOn = OPENING, openFirst = -1, openHeld = -1, openFrom = -1, openLast = 0, openPhi = 0, openBee = -1, openSlowAt = -1;
+const openPole = new THREE.Vector3(0, 1, 0), openAcross = new THREE.Vector3(0.3, 0, 1).normalize(), openDir = new THREE.Vector3(), openFwd = new THREE.Vector3(), openAt = new THREE.Vector3();
+/** the point on the unit ball phi along the opening's way down from the top */
+const openPoint = (phi: number, out: THREE.Vector3) => out.copy(openPole).multiplyScalar(Math.cos(phi)).addScaledVector(openAcross, Math.sin(phi));
+function endOpening(handoff: boolean) {
+  openOn = false;
+  riding = false;
+  rider = -1;
+  idleOn = false;
+  idleHandoff = handoff;
+}
+function opening() {
+  const now = performance.now() / 1000, R = hive!.radius;
+  if (openFrom < 0) (openFrom = now), (openLast = now);
+  const dt = Math.min(0.1, now - openLast), s = now - openFrom;
+  openLast = now;
+  idleOn = false;
+  if (openBee < 0) {
+    // over the hole till the first one up is out of the ring round it (or a while at most), and then on, the way it
+    // went; along over the backs, from straight above first; then lower, looking ahead more and more
+    if (openHeld < 0) {
+      const first = openFirst >= 0 ? hive!.info(openFirst) : null;
+      const near = first && !first.mode && !first.air ? hive!.where(openFirst, openAt) : null;
+      if (near && Math.hypot(near.x, near.z) > 2.6) { // (out of the ring round the hole at the top: HOLE_CLEAR)
+        openHeld = s;
+        const at = toWorld(near); // (its way out from the hole, in the world: the ball turns)
+        if (Math.hypot(at.x, at.z) > 1e-3) openAcross.set(at.x, 0, at.z).normalize();
+      } else if (s > OPEN.hole) openHeld = s;
+      if (openHeld >= 0) openHeld = Math.max(openHeld, OPEN.least);
+    }
+    const scan = openHeld < 0 ? 0 : Math.max(0, s - openHeld), k = smooth(THREE.MathUtils.clamp((scan - OPEN.above) / 3, 0, 1));
+    openPhi += OPEN.speed * smooth(THREE.MathUtils.clamp((scan - 0.5) / 3, 0, 1)) * dt;
+    const h = THREE.MathUtils.lerp(OPEN.high, OPEN.low, smooth(THREE.MathUtils.clamp(scan / (OPEN.above + 3), 0, 1))), ahead = OPEN.ahead * k;
+    openPoint(openPhi, openDir);
+    openFwd.copy(openAcross).multiplyScalar(Math.cos(openPhi)).addScaledVector(openPole, -Math.sin(openPhi));
+    // (a hand holding it: a little shake, never twice the same)
+    const n = (f: number, q: number) => wobble(s, f, q);
+    sB.crossVectors(openFwd, openDir);
+    camera.position.copy(openDir).multiplyScalar(R + h).addScaledVector(sB, 0.06 * n(0.9, 1.1)).addScaledVector(openFwd, 0.06 * n(0.7, 2.3));
+    openPoint(openPhi + ahead, choreLook).multiplyScalar(R);
+    choreUp.copy(openFwd).multiplyScalar(1 - k).addScaledVector(openDir, k).normalize(); // (the way it goes up the picture, then the ball's up)
+    choreHead.copy(openFwd);
+    choreFocus = camera.position.distanceTo(choreLook);
+    choreOn = true;
+    if (scan < OPEN.scan) return;
+    // the bee on the ground nearest where it looks takes off, and the camera goes with it
+    const best = nearestBee(choreLook, onGround); // (onGround: not in a hole, nor on an inner ball)
+    if (best < 0) return endOpening(true);
+    hive!.lift(best);
+    startRide(best, true);
+    openBee = best;
+    riding = true;
+    return;
+  }
+  // with it; slow as it gets out to its round, a while (eased into and out of), then let go
+  ride();
+  if (rider !== openBee || s > 120) return endOpening(true); // (lost: into a hole, or gone)
+  const high = toWorld(hive!.where(openBee, sPos)).length() - R;
+  if (openSlowAt < 0 && hive!.info(openBee).air === 1 && high > R * 0.45) openSlowAt = now;
+  if (openSlowAt < 0) return;
+  const into = now - openSlowAt, env = smooth(THREE.MathUtils.clamp(into / 0.6, 0, 1)) * (1 - smooth(THREE.MathUtils.clamp((into - OPEN.slowFor) / 0.8, 0, 1)));
+  choreSlow = 1 - (1 - OPEN.slow) * env;
+  if (into > OPEN.slowFor + OPEN.after) endOpening(true);
+}
+
+// ---- a moment of order (window.bee.order(), in dev) ------------------------------------------------------------------------------
+// The swarm goes on buzzing and, as if by chance, exactly SNAP_AT seconds after it is asked for it is a figure, for SNAP_HOLD,
 // and goes on. Each bee walks or flies to its place as it would anywhere (the script's hands: groundAt, airAt), setting
 // off only when it must to be there on time; what is left of the way in the last SNAP_TRUE is made up in how it is
 // drawn (snapWeight), so that for the hold the figure is exact; then they are let go from where they are, and the
 // drawing eases back onto them.
 // ?snap=N: N times slower, for a look. Seen from close up it is easy to miss. The ones on the ball stand on the walls
 // of a comb, alveoli, a bee to a wall, along it; the ones in the air on the edges of a prism round the ball (six-sided,
-// three, four: a click each, in turn). Each takes the free place nearest to it, so the order comes out of the swarm.
+// three, four: one each time, in turn). Each takes the free place nearest to it, so the order comes out of the swarm.
 const SNAP_SLOW = Number(query.get('snap')) || 1, SNAP_AT = 5 * SNAP_SLOW, SNAP_HOLD = 0.2 * SNAP_SLOW, SNAP_OUT = 0.5 * SNAP_SLOW, SNAP_TRUE = 0.35 * SNAP_SLOW;
 // (each sets off when it must to be there on time, by how far it has to go: a walker at a centimetre a second, a flyer at
 // ten; until then it goes about as before, so the order does not show before it is due. It does not turn at once but is
@@ -2654,17 +2803,9 @@ function snapTick() {
   v.airWeight = steer ? 1 : 0;
   v.airLock = steer; // (no one lands or leaves while it is made)
 }
-// a click (not a drag) that falls on the ball
-const clickFrom = { x: 0, y: 0, t: 0 }, clickRay = new THREE.Raycaster(), clickAt = new THREE.Vector2(), clickHit = new THREE.Vector3();
-canvas.addEventListener('pointerdown', (e) => Object.assign(clickFrom, { x: e.clientX, y: e.clientY, t: performance.now() }));
-canvas.addEventListener('pointerup', (e) => {
-  if (!hive || demo || Math.hypot(e.clientX - clickFrom.x, e.clientY - clickFrom.y) > 6 || performance.now() - clickFrom.t > 400) return;
-  const r = canvas.getBoundingClientRect();
-  clickAt.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  clickRay.setFromCamera(clickAt, camera);
-  if (!clickRay.ray.intersectSphere(new THREE.Sphere(hive.group.position, hive.radius), clickHit)) return;
-  flashOrder(); // (the camera is left as it is)
-});
+// where a press began (a drag is the camera's). A click does nothing: the moment of order is window.bee.order() only.
+const clickFrom = { x: 0, y: 0 };
+canvas.addEventListener('pointerdown', (e) => Object.assign(clickFrom, { x: e.clientX, y: e.clientY }));
 
 function choreLookAt() {
   if (!choreOn) return;
@@ -3845,6 +3986,8 @@ if (import.meta.env.DEV) {
       heroes: () => heroes.size,
       overlaps: () => hive?.overlaps(),
       lens: () => void (lensClock = lensNext), // (a bee onto the lens now)
+      order: () => hive && !demo && flashOrder(), // (a moment of order, 5 s from now)
+      opening: () => ({ openOn, openFirst, openHeld, first: hive && openFirst >= 0 ? { ...hive.info(openFirst), at: hive.where(openFirst, new THREE.Vector3()).toArray() } : null }), // (where the opening is)
       hive: () => hive,
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {

@@ -86,7 +86,8 @@ pnpm -C 28 dev                                                             # htt
   looks about, or cleans its face; puts its head down as into a cell (its wings stay folded: only the demo's bar of open wings fans them). Its legs turn by the
   ground it has covered, not by the clock. They are on white, with no floor to see and no shadows, as a
   photograph on a light table, and seen from straight above as the page opens. The bench has the same scale slider
-  as the one bee's, and says how many pixels a cm of the bee in the middle is.
+  as the one bee's, and says how many pixels a cm of the bee in the middle is. On the hive it goes in no further
+  than four times (nearer, a few bees fill the picture and it is no longer a hive).
 - A second ball inside the first (`?balls=1` for one): half its radius, its own bees (dealt out by how much surface
   each ball has, 160 and 40 of two hundred), neighbours found on the same ball only, its own cells. The outer ball's
   cells are tubes with no floor (a state of their own: the floor is discarded), so the inner shows through them.
@@ -129,7 +130,7 @@ pnpm -C 28 dev                                                             # htt
     a little bloom; a colour grade in display space (an S curve, shadows to blue or, with the light on, to brown,
     highlights to amber, saturation, a vignette, grain), which follows the room's light.
   In a crowd all of it, `?dof=`, `?ssao=` and `?look=` are how much (0 off, 1 as it is; the hive starts at dof 1,
-  ssao 1.8, grade 0.4: a little blur, a light grade); on the one bee, on its paper (which may not be graded), only
+  ssao 1.8, grade 0.2: a little blur, a lighter grade); on the one bee, on its paper (which may not be graded), only
   the fluff unless asked. The focus is the target, and on a ball the near side of it: the hive's ball and the bees on it always sharp. `?debug=1` shows each pixel's blur, `?debug=2` its distance.
 - Each bee in the crowd wears the body its own distance from the camera asks for: low, tiny or speck, by how many
   pixels to a cm it is, times the quality over four, against the same 90 and 28 as the one bee, with eight per cent
@@ -201,18 +202,28 @@ pnpm -C 28 dev                                                             # htt
   trailing, nose up. A flying bee has the heading a walking one has (along the ground, a vector in the tangent plane,
   eased toward where it goes and kept when it goes straight down or up) and is then pitched by how it climbs or sinks,
   levelling out as it gets down: so one that comes straight down lands without a spin, as one that comes across.
-  On its round it chases a point a little ahead of itself and goes as fast as the point does once near it. The inner
-  ball's bees stay.
+  On its round it chases a point a little ahead of itself and goes as fast as the point does once near it. No two
+  take the same turn: a round is no circle (it breathes in and out and leans, each bee at its own rates), each bee
+  wanders about the point it chases (sums of sines at its own rates, less as it nears its place or flower), turns
+  quicker or slower than the next, and comes home down a glide of its own. The inner ball's bees stay.
+- The opening: the page opens close over the hole at the top of the ball (the one that stays put as the ball turns),
+  looking straight down it, and a dozen bees put down it come up one by one, each off the mouth before the next.
+  Once the first one up is out of the ring round it (some 10 s; 16 at most), the camera goes on the way that one went,
+  along over the backs, from straight above at first, then lower, a couple of cm over them, looking ahead (14 s); then the bee nearest where it looks takes off and the camera rides it, into slow motion
+  (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift.
+  A hand on it, or `f`, ends it; `?far` (or `?out=`, `?scale=`) opens out there instead.
 - Left alone, the camera drifts: it looks at the ball's middle, turning slowly about its own axis, gliding over the
   ball from one place to another, as far out as scale 0.72 (the ball, the bees in the air and the meadow round them in
-  the picture) from the first frame. `?out=N`: it opens instead a bee's length over their backs and rises out there in
-  N s. A hand on it takes over; let go, it eases back into the drift from where it was left.
-- `f` (or `?ride`, `?ride=N` for N cm back): ride a bee. The camera goes six centimetres behind the bee in the air
-  nearest it, a little over it, out to a flower, back to the comb and round again. Its way (where it moved, or its
-  heading when it hovers or walks) is eased; the camera hangs after it on a loose spring (it falls behind when the bee
-  speeds off and swings past a little when it stops), banks into a turn and sways a touch; its up kept square to the
-  look. A bee that goes
-  into a hole is left for another. `f` again lets go to the drift.
+  the picture). `?out=N`: it opens instead a bee's length over their backs and rises out there in N s. A hand on it
+  takes over; let go, it eases back into the drift from where it was left.
+- `f` (or `?ride&far`, `?ride=N` for N cm off): ride a bee. The camera goes some six centimetres off the bee in the
+  air nearest it, and always over it (over as the ball has it: out from the ball), out to a flower, back to the comb
+  and round again; as it lands its back is what is seen. Every 3.5 to 7.5 s it takes a new place about it at random
+  (straight behind, off to a side, higher, lower, nearer, further, but over it) and eases into it over a few seconds.
+  Its way (where it moved, or its heading when it hovers or walks) is eased; the camera follows on a stiff spring
+  (it lags a touch when the bee speeds off and swings past a little when it stops), the look a touch behind that,
+  banks a little into a turn and sways a touch; its up is the way out of the ball, so it is never upside down. A bee
+  that goes into a hole is left for another. `f` again lets go to the drift.
 - Now and then (every 25 to 70 s; `?lens` every few, `?nolens` or `?clean` never, `bee.lens()` one now) a bee walks
   across the camera, as on its glass: seen from under, its feet to us, a third of the picture long. It comes in at an
   edge, wanders over (some stop once to wipe their face) and goes out at another. The focus stays on the hive, so
@@ -254,14 +265,14 @@ pnpm -C 28 dev                                                             # htt
   middle is in): jagged hexagons, each a shade of its own. All in the ball's fragment shader: each point taken
   onto its icosahedron face's plane and there to the nearest point of a triangular lattice. A cell sits on each axis,
   so the six holes are hexagons set as the cells are, and the tunnels under them hexagonal shafts.
-- A click on the ball (not a drag) is a moment of order: the swarm goes on buzzing and, as if by chance, exactly 5 s
+- A moment of order (no longer on a click, which now does nothing: `window.bee.order()` in the console): the swarm goes on buzzing and, as if by chance, exactly 5 s
   later it is a figure for 0.2 s, and goes on. Each bee walks or flies to its place as it would anywhere (the script's
   hands, `groundAt` and `airAt`), setting off only when it must to be there on time (by how far it has to go, a walker
   at a centimetre a second, a flyer at ten) and drawn to it more and more over 1.6 s (the hooks may return a pull, 0 to
   1, per bee), so it bends off its way rather than turning, and the order does not show before it is due; what is left of the way in
   the last 0.35 s is made up in how it is drawn (`view.snapWeight`), so the figure is exact; then they are let go from
   where they are. On the ball they stand on the walls of a comb of cells a bee and a half across, a bee to a wall,
-  along it; in the air on the edges of a prism round the ball (six-sided, three, four: a click each in turn). Each takes
+  along it; in the air on the edges of a prism round the ball (six-sided, three, four: one each in turn). Each takes
   the free place nearest to it. `?snap=N` N times slower, to look at. From close up it is easy to miss.
 - The hive at work (`view.forage`, off in the demo). Seven in ten bees on the outer ball forage: one flies out to a
   flower (one on its side of the ball, more likely), hovers at its face 3 to 6 s filling its pollen baskets, flies home
@@ -286,13 +297,22 @@ pnpm -C 28 dev                                                             # htt
   anywhere, and with none anywhere goes up and round again for a while (waiting over a full place, they made heaps
   in the air: some 500 to 900 pairs of bees in each other, now under a hundred). `bee.overlaps()` (dev) counts
   pairs in each other: from a fraction of a centimetre deep on every landing to none.
-- Round each hole the ground is kept clear (`HOLE_CLEAR`, 2.2 cm from its middle; no comb there either): a bee in
+- Round each hole the ground is kept clear (`HOLE_CLEAR`, 2.6 cm from its middle; no comb there either): a bee in
   the ring that is not going in walks out of it the shortest way, none lands in it, and one on the mouth is put off
-  it. One at a time: the first into the ring has the hole (`holeClaim`), the others wait outside; one comes up only
-  when the mouth is free and nobody is in the tunnel. In the tunnel it goes by pulls of its legs, not as a lift, its
-  abdomen wriggling it along and its wings flat; going in it feels ahead and down; coming up it stops with its head
-  out at the lip (`TIP`) for a moment, its antennae over the edge and its head turning, then climbs over it, its legs
-  pulling it forward off the mouth, and walks off out of the ring. The halo goes as it tips.
+  it. A hole is 2 cm across its flats (`HOLE_R` 1), its tunnel a hexagonal shaft 4 cm deep (`SINK`, short of the inner
+  ball), and a bee in it climbs on one of its six walls, its feet on it and its back to the middle: up to three in a
+  tunnel at once, never on walls side by side (`WALLS`, `holeWall`, `freeWall`). One at a time into the ring: the
+  first there has the hole (`holeClaim`) and goes down the wall on its side. Up, one at a time and in turn (the one
+  due first, `holeNext`), up a free wall, when nobody is coming up and nobody is on the mouth itself; and the one up
+  walks off, pushing through the crowd, a centimetre on past the ring before it does anything else. In the tunnel it goes by pulls of its legs, not as a lift, a step of its legs for each stride
+  it climbs, each bee at its own speed (up out of it quicker than down into it, gone into the dark before it is
+  hidden), its abdomen wriggling it along and its wings flat; going in it feels ahead and down; coming up it stops
+  with its head out at the lip (`TIP`) for a moment, its antennae over the edge and its head turning, then climbs over
+  it, its legs pulling it forward off the mouth, and walks off out of the ring. The halo goes as it tips.
+- Petals and clover leaves float in the air round the ball (`src/floaters.ts`; `?nofloat` none): 140 petals in the
+  meadow's colours (a few white) and 28 three-leaved clovers, each going slowly round the ball on a way of its own
+  (a great circle that leans as it goes, its distance breathing in and out), over and over, fluttering, and drawn
+  smaller, to nothing, close to the camera.
 - The comb's cells are the seams' net's own (30 to an icosahedron's edge, some nine thousand), thirty patches of them
   full from the start; its state, full and worked, in a small float texture, a row a face, that the ball's shader
   reads by face and lattice point, sent again only when a cell's honey has moved. The chalk's grey is kept off them.
@@ -328,16 +348,20 @@ pnpm -C 28 dev                                                             # htt
   camera's side of the meadow's middle (seen from outside, it would stand between the camera and the hive), or rooted
   behind the camera or just in front of it (it would reach in big from the edge of the view). It sinks into its root
   as it comes to be hidden, in the vertex shader, so none pops (`flowerCull`, a uniform all flower materials share,
-  turns it off). The wind sways every plant, in the vertex shader too: one way across the world, gusting, in waves
-  that run over the meadow (the phase by where the plant is rooted), a plant bending across its own up the more the
-  higher along it, as the height squared, so the tall ones sway most (`flowerTime`, seconds, moved by the page on each
-  frame; `SWAY` how far). The meadow has no floor: a plant fades into the paper over its lowest 5 cm, so no stem ends
+  turns it off). The wind sways every plant, in the vertex shader too: one way across the meadow, gusting slowly, in
+  waves that run over it (the phase by where the plant is rooted), a plant leaning with it about its root, an angle
+  (pushed sideways it only shook), bending over its lowest 4 cm, and each leaning across it on its own, slowly, at a
+  rate and a phase of its own (`flowerTime`, seconds of the hive's own time, so the slow motion slows it too; `WIND`
+  how much, and the shape of it, the shader's and the CPU's from the one place). And a plant
+  leans out of the camera's way as it comes by, up to 0.7 radians from 7 cm off its stem, all of it at 2 (`flowerCam`,
+  the camera in the meadow's frame; `PUSH`). The same sums on the CPU (`swayed`, `headNow`) tell a bee at a flower
+  where its head is now, so it hovers with it. The meadow has no floor: a plant fades into the paper over its lowest 5 cm, so no stem ends
   cut off (`FADE`; in the hive by alpha, which the post chain lays over the paper, in the lab into its grey:
   `flowerPaper`, `flowerPaperDrawn`). Levels of detail: each species is made twice, whole and far (a coarser stem
   and leaves, a flower alone in 3 by 2 strips a petal, the small flowers of many-flowered heads a dot each, a flat
   pentagon halfway between its petals' base and tip colours, or a bead, the twigs flat strips, an umbellet's own twigs
   gone), five to eight times fewer triangles. Every 0.2 s the page sorts the plants: those the vertex shader would hide
-  whole (with a margin, as the camera moves on) not drawn at all, the rest whole from 300 px tall on the screen, far
+  whole, or off the picture (with a margin, as the camera moves on and turns) not drawn at all, the rest whole from 300 px tall on the screen, far
   below (a margin either way, so none flickers). The hive's flowers from some 1.9M triangles to 0.8M (`FLOWER_LOD`;
   `?flowerlod=N` whole from N px, 0 all whole; the lab's `?far` shows the row and the one in their far detail).
   Tried and off by default: a lawn, the sphere the meadow is rooted in, green all

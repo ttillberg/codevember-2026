@@ -28,7 +28,7 @@ export type Hive = {
     airAt: ((i: number, place: THREE.Vector3) => boolean | number) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
     snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
     order: number; groundOrder: number; motif: number;
-    forage: { heads: THREE.Vector3[]; faces: THREE.Vector3[]; colours?: THREE.Color[] } | null;
+    forage: { heads: THREE.Vector3[]; headNow?: (j: number, out: THREE.Vector3) => THREE.Vector3; faces: THREE.Vector3[]; colours?: THREE.Color[] } | null;
     letter: { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null;
   };
   /** how many bees wear each body: low, tiny, speck, and how many are heroes */
@@ -51,7 +51,10 @@ export type Hive = {
   lift(i: number): void;
   recall(i: number): void;
   overlaps(): { ground: number; air: number; mixed: number; worst: number; pairs: number[][] }; // (a test: bees in each other now)
-  info(i: number): { lv: number; layer: number; hero: boolean; air: number; mP: THREE.Vector3; f: THREE.Vector3; size: number }; // (for looking: its level, ball, whether a hero, whether in the air)
+  /** n bees from the ground down hole k at once, to come up out of it one after another from `from` s, `every` s apart or so */
+  fillHole(k: number, n: number, from: number, every: number): number[]; // (who, in the order they are due up)
+  raw(i: number): unknown;
+  info(i: number): { lv: number; layer: number; hero: boolean; air: number; mode: number; leave: boolean; mP: THREE.Vector3; f: THREE.Vector3; size: number }; // (for looking: its level, ball, whether a hero, whether in the air)
 };
 type State = 'walk' | 'pause' | 'inspect';
 
@@ -60,10 +63,10 @@ const TRIPOD = new Set(['fl', 'mr', 'hl']); // the three feet that move together
 const STRIDE = 0.95; // cm a bee covers in one turn of its legs
 const BALL_ROOM = 1.6; // cm2 of a ball to a bee: closer still, they climb over one another
 const LOOK = 0.8; // cm: closer than this to another (the gap between their bodies, not their middles), a bee gives way
-// Six small holes in the ball, one on each axis, to crawl into: a hole is HOLE_R cm across from its middle (a bee's width), and
+// Six small holes in the ball, one on each axis, to crawl into: a hole is HOLE_R cm across from its middle (a bee lies on its wall), and
 // a bee within HOLE_PULL of one may be drawn to it (some are). It sinks in, the ball being thick it is gone, and some while
 // later it comes up out of the same hole.
-const HOLE_R = 0.6, HOLE_PULL = 6, SINK = 2.2;
+const HOLE_R = 1.0, HOLE_PULL = 6, SINK = 3.6; // (deep enough that a bee is gone into the dark of it before it is hidden, and short of the inner ball)
 // Round a hole the ground is kept clear (HOLE_CLEAR cm from its middle), so one coming up has room: a bee in it, not
 // going in, walks out of it, and none lands in it. In and out a bee tips over the lip in the first TIP cm of the tunnel,
 // and coming up it stops there a moment, its head out, and looks about.
@@ -91,6 +94,9 @@ const FAR_OFF = 9; // cm: a bee in the air keeps this far from the camera; none 
 const MIDDLE = 0.45; // cm behind where a bee is said to be (its thorax) is the middle of it
 
 const clamp = THREE.MathUtils.clamp;
+const frac = (x: number) => x - Math.floor(x);
+/** a slow wobble, -1 to 1, at rate f and phase k: two sines, not quite in step */
+const wander = (t: number, f: number, k: number) => Math.sin(t * f + k) * 0.65 + Math.sin(t * f * 2.31 + k * 1.7) * 0.35;
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -391,9 +397,8 @@ export function makeHive(
   // the outer ball is as crowded as one alone would be with its share of the bees
   const R = radius ? Math.max(radius, 2.5) : Math.sqrt((count * share[0] * BALL_ROOM) / (4 * Math.PI));
   const radiusOf = (k: number) => R * RATIO[k]; // (the radius of the ball a layer is)
-  // A polished ball under the bees, amber like them (?ball=): what they stand on, now that there is no comb (their feet are at R). Its six holes
+  // A polished ball under the bees, amber like them (?ball=): what they stand on (their feet are at R). Its six holes
   // are tunnels, as in a bowling ball: a wall of the same dark, lit, and a floor at the bottom, deeper than a bee goes.
-  const holeCos = Math.cos(HOLE_R / R);
   const lightBall = BALL.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
   const shell = lightBall
     ? (() => {
@@ -427,7 +432,7 @@ export function makeHive(
       .replace('#include <common>', `#include <common>
         uniform float uHoleR, uHex, uHexBig, uSeam, uCombN;
         uniform sampler2D uComb, uCombCol;
-        float honeyAmt = 0.0, waxAmt = 0.0;
+        float honeyAmt = 0.0;
         vec3 honeyCol = vec3(0.0);
         uniform vec3 uFaceA[20], uFaceE1[20], uFaceE2[20];
         varying vec3 vDir;
@@ -525,7 +530,7 @@ export function makeHive(
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         #ifdef CHALK
-        gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114))), gl_FragColor.rgb, max(honeyAmt, waxAmt)); // (grey, but the comb)
+        gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114))), gl_FragColor.rgb, honeyAmt); // (grey, but the comb)
         #endif
         gl_FragColor.rgb = mix(gl_FragColor.rgb, honeyCol, honeyAmt); // (flat: no light, no shade on it)`);
   };
@@ -568,7 +573,7 @@ export function makeHive(
       state: 'walk' as State, until: rand() * 6,
       size: 0.9 + 0.2 * rand(), seed: rand() * 100, pace: 0.9 + 1.3 * rand(),
       fold: 0.8 + 0.2 * rand(), askew: (rand() - 0.5) * 0.2, pollen: rand() < 0.15 ? 1 : 0, groomer: rand() < 0.4,
-      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, cool: 0, peek: 0, inbound: false, leave: false, held: false, pin: false, moved: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
+      gait: 0, still: 0, stuck: 0, mode: 0, sink: 0, hole: 0, wall: 0, cool: 0, peek: 0, inbound: false, leave: false, held: false, pin: false, moved: false, curious: rand() < 0.5, down: 0, fan: 0, hero: false, coat: 1, lv: 0, local: new THREE.Matrix4(),
       P: new THREE.Vector3(), f: new THREE.Vector3(), mP: new THREE.Vector3(), wp: new THREE.Vector3(), // (on its ball, the middle of it, and where it is in the world)
       task: 'idle' as 'idle' | 'forage' | 'nurse', job: 0, jobT: 0, cell: -1, flower: -1, atFlower: false, // (its work: see the hive at work)
       air: 0, fly: 0, rest: 0, away: 0, om: 0, orad: 0, ph0: 0, fsp: 0, app: false, // (in the air: 0 no, 1 out on its round, 2 coming home; how much of it, and for how long)
@@ -683,7 +688,7 @@ export function makeHive(
   }
   for (let c = 0; c < CELLS; c++) {
     honey[c] = full[c]; // (the comb there already, in the texture from the start: combTick sends only what moves)
-    for (const x of combTexels[c]) (combData[x * 4] = honey[c]), (combData[x * 4 + 1] = work[c]);
+    for (const x of combTexels[c]) combData[x * 4] = honey[c];
   }
   const cv = new THREE.Vector3(), lv = new THREE.Vector3();
   const combTick = (dt: number) => {
@@ -697,7 +702,7 @@ export function makeHive(
       if (Math.abs(honey[c] - full[c]) < 1e-3) honey[c] = full[c];
       if (honey[c] === was) continue;
       changed = true;
-      for (const x of combTexels[c]) (combData[x * 4] = honey[c]), (combData[x * 4 + 1] = work[c]);
+      for (const x of combTexels[c]) combData[x * 4] = honey[c];
     }
     if (changed) combTex.needsUpdate = true;
   };
@@ -743,11 +748,49 @@ export function makeHive(
 
   let t = 0;
   const cells = new Map<number, number[]>();
-  const holeBusy = new Int32Array(6), holeClaim = new Int32Array(6).fill(-1); // (how many are in each hole's tunnel, going in or coming up)
+  const holeClaim = new Int32Array(6).fill(-1); // (who has each hole's ring, going in: one at a time)
+  const holeUp = new Int32Array(6); // (how many are coming up it: one at a time, each off the mouth before the next)
+  const holeNext = new Int32Array(6).fill(-1); // (who is next up it: of those in, the one due first, so they come in turn)
+  // A tunnel is a hexagonal shaft, and a bee in it climbs on one of its six walls, its feet on it and its back to the
+  // middle: up to three in a tunnel at once, never two on walls side by side (the walls' outward ways, as the shaft is
+  // turned: its corners at the axis after the hole's, the flats between). holeWall: who is on each wall, -1 none.
+  const WALLS = HOLES.map((h) => {
+    const along = new THREE.Vector3(Math.abs(h.z) > 0.5 ? 1 : 0, Math.abs(h.x) > 0.5 ? 1 : 0, Math.abs(h.y) > 0.5 ? 1 : 0), side = new THREE.Vector3().crossVectors(h, along);
+    return Array.from({ length: 6 }, (_, k) => {
+      const a = Math.PI / 6 + (k * Math.PI) / 3;
+      return side.clone().multiplyScalar(Math.sin(a)).addScaledVector(along, Math.cos(a));
+    });
+  });
+  const holeWall = new Int32Array(36).fill(-1);
+  /** a free wall in hole h (its neighbours free too): the one most the way of `towards`, or any; -1 none */
+  function freeWall(h: number, towards: THREE.Vector3 | null) {
+    let best = -1, most = -9;
+    for (let k = 0; k < 6; k++) {
+      if (holeWall[h * 6 + k] >= 0 || holeWall[h * 6 + ((k + 1) % 6)] >= 0 || holeWall[h * 6 + ((k + 5) % 6)] >= 0) continue;
+      const d = towards ? WALLS[h][k].dot(towards) : rand();
+      if (d > most) (most = d), (best = k);
+    }
+    return best;
+  }
+  /** where on the ball a bee on wall k of hole h stands (its feet at the top of that wall), into out */
+  const onWall = (h: number, k: number, out: THREE.Vector3) => out.copy(HOLES[h]).multiplyScalar(R).addScaledVector(WALLS[h][k], HOLE_R).normalize().multiplyScalar(R);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), s = new THREE.Vector3();
 
   // ---- on its ball
   const ballCell = (x: number, y: number, z: number, k: number) => (((k * 512 + Math.floor(x / CROWD + 256)) * 512 + Math.floor(y / CROWD + 256)) * 512) + Math.floor(z / CROWD + 256);
+  /** the grid's lists of the bees on ball `layer` in the 27 cells round p, into nearBuf (shared: used up before it is
+   * asked again); how many */
+  const nearBuf: number[][] = [];
+  function nearLists(p: THREE.Vector3, layer: number) {
+    let n = 0;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dz = -1; dz <= 1; dz++) {
+          const list = cells.get(ballCell(p.x + dx * CROWD, p.y + dy * CROWD, p.z + dz * CROWD, layer));
+          if (list) nearBuf[n++] = list;
+        }
+    return n;
+  }
   const bn = new THREE.Vector3(), bleft = new THREE.Vector3(), bd = new THREE.Vector3(), baway = new THREE.Vector3();
   const basis = new THREE.Matrix4(), tilt = new THREE.Matrix4();
   const dvUp = new THREE.Vector3(), dvF = new THREE.Vector3(); // (a bee tipped into a hole: its up and its forward)
@@ -814,17 +857,19 @@ export function makeHive(
         slow = Math.min(1, 0.3 + far / 1.5); // (slower as it gets there, or it circles it)
       }
     }
+    // the nearest hole
+    let best = 0, bestDot = -1;
+    for (let k = 0; k < 6; k++) {
+      const dk = n.dot(HOLES[k]);
+      if (dk > bestDot) (bestDot = dk), (best = k);
+    }
+    const holeAt = Math.acos(Math.min(1, bestDot)) * rk;
     if (spare && b.mode === 0) {
       // one of the spare: to the nearest hole, and in
-      let best = 0, bestDot = -1;
-      for (let k = 0; k < 6; k++) {
-        const dk = n.dot(HOLES[k]);
-        if (dk > bestDot) (bestDot = dk), (best = k);
-      }
       bd.copy(HOLES[best]).addScaledVector(n, -bestDot);
       if (bd.lengthSq() > 1e-8) toPlace = 2.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
       walking = true;
-      if (Math.acos(Math.min(1, bestDot)) * rk < HOLE_R * 1.6) {
+      if (holeAt < HOLE_R * 1.6) {
         b.mode = 1;
         b.hole = best;
         b.spare = true;
@@ -835,37 +880,31 @@ export function makeHive(
     }
     let blocked = 0;
     baway.set(0, 0, 0);
-    const ix = Math.floor(b.mP.x / CROWD + 256), iy = Math.floor(b.mP.y / CROWD + 256), iz = Math.floor(b.mP.z / CROWD + 256);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          const near = cells.get((((b.layer * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
-          if (!near) continue;
-          for (const j of near) {
-            const o = bees[j];
-            if (o === b) continue;
-            bd.subVectors(o.mP, b.mP);
-            bd.addScaledVector(n, -bd.dot(n)); // along the ground, not through the ball
-            const d = bd.length();
-            if (d < 1e-4) continue;
-            if (d < CROWD) baway.addScaledVector(bd, -(1 - d / CROWD) / d);
-            if (d > 2 * HALF_LENGTH * 1.2 + LOOK) continue;
-            // the gap between them, body to body (a bee is long: middle to middle says little head on; not through
-            // each other is seen to after they have all moved, in part)
-            between(b.P, b.f, b.size, o.P, o.f, o.size, bg).addScaledVector(n, -bg.dot(n));
-            const gap = bg.length() - HALF_WIDTH * (b.size + o.size);
-            if (gap > LOOK) continue;
-            const ahead = bd.dot(b.f) / d;
-            if (ahead < 0.1) continue;
-            // one walking off as fast as I come is followed, not given way to
-            const closing = b.speed * ahead - o.speed * (o.f.dot(bd) / d);
-            if (closing < 0.05 && gap > 0.15) continue;
-            // before they touch: slowing down to a stop, and turning off (it is on my left: I go right)
-            const push = 1 - Math.max(0, gap) / LOOK;
-            blocked += push * ahead * 1.5;
-            steer += (bd.dot(left) > 0 ? -1 : 1) * push * 2.2;
-          }
-        }
+    const nNear = nearLists(b.mP, b.layer);
+    for (let c = 0; c < nNear; c++) {
+      for (const j of nearBuf[c]) {
+        const o = bees[j];
+        if (o === b) continue;
+        bd.subVectors(o.mP, b.mP);
+        bd.addScaledVector(n, -bd.dot(n)); // along the ground, not through the ball
+        const d = bd.length();
+        if (d < 1e-4) continue;
+        if (d < CROWD) baway.addScaledVector(bd, -(1 - d / CROWD) / d);
+        if (d > 2 * HALF_LENGTH * 1.2 + LOOK) continue;
+        // the gap between them, body to body (a bee is long: middle to middle says little head on; not through
+        // each other is seen to after they have all moved, in part)
+        between(b.P, b.f, b.size, o.P, o.f, o.size, bg).addScaledVector(n, -bg.dot(n));
+        const gap = bg.length() - HALF_WIDTH * (b.size + o.size);
+        if (gap > LOOK) continue;
+        const ahead = bd.dot(b.f) / d;
+        if (ahead < 0.1) continue;
+        // one walking off as fast as I come is followed, not given way to
+        const closing = b.speed * ahead - o.speed * (o.f.dot(bd) / d);
+        if (closing < 0.05 && gap > 0.15) continue;
+        // before they touch: slowing down to a stop, and turning off (it is on my left: I go right)
+        const push = 1 - Math.max(0, gap) / LOOK;
+        blocked += push * ahead * 1.5;
+        steer += (bd.dot(left) > 0 ? -1 : 1) * push * 2.2;
       }
     }
     // on the ground in the kaleidoscope, when the page asks: to its place, and there it stays
@@ -879,30 +918,28 @@ export function makeHive(
         if (b.state !== 'walk' && view.groundOrder > 0.5) b.state = 'walk';
       }
     }
-    // the nearest hole
-    let best = 0, bestDot = -1;
-    for (let k = 0; k < 6; k++) {
-      const dk = n.dot(HOLES[k]);
-      if (dk > bestDot) (bestDot = dk), (best = k);
-    }
-    const holeAt = Math.acos(Math.min(1, bestDot)) * rk;
-    // some are drawn to a hole near them, and go in (one at a time: a hole someone is in or coming out of, it waits)
-    b.inbound = spare || ((view.forage ? b.task === 'nurse' : b.curious) && walking && t > b.cool && !b.held && view.groundOrder < 0.3 && holeAt < HOLE_PULL);
-    // one at a time into the ring: the first there has the hole; busy, or another's, it waits outside
+    // some are drawn to a hole near them, and go in
+    b.inbound = spare || ((view.forage ? b.task === 'nurse' : b.curious) && walking && t > b.cool && !b.leave && !b.held && view.groundOrder < 0.3 && holeAt < HOLE_PULL);
+    // one at a time into the ring: the first there has the hole; full (no free wall), or another's, it waits outside
     if (b.inbound && !spare && holeAt < HOLE_CLEAR + 0.3) {
       const c = holeClaim[best], o = c >= 0 ? bees[c] : null;
       if (o && o !== b && (o.mode || !o.inbound || o.air || o.P.distanceTo(b.P) > 2 * HOLE_CLEAR + 1)) holeClaim[best] = -1; // (gone in, or off)
-      if (holeClaim[best] < 0 && !holeBusy[best]) holeClaim[best] = b.id;
+      if (holeClaim[best] < 0 && freeWall(best, null) >= 0) holeClaim[best] = b.id;
       if (holeClaim[best] !== b.id) b.inbound = false;
     }
     if (b.inbound && !spare) {
       bd.copy(HOLES[best]).addScaledVector(n, -bestDot);
       if (bd.lengthSq() > 1e-8) steer += 1.4 * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
       if (holeAt < HOLE_R * 1.6) {
-        {
+        // on the wall on its side of the hole
+        bd.copy(n).addScaledVector(HOLES[best], -bestDot);
+        if (bd.lengthSq() < 1e-8) bd.copy(b.f).negate();
+        const k = freeWall(best, bd.normalize());
+        if (k >= 0) {
           b.mode = 1; // sinking into it
           b.hole = best;
-          holeBusy[best]++;
+          b.wall = k;
+          holeWall[best * 6 + k] = b.id;
           b.speed = 0;
           b.turn = 0;
         }
@@ -910,8 +947,8 @@ export function makeHive(
     }
     // Not going in: out of the ring round it (the one just up from it, walking off; any other, getting up and going),
     // by the shortest way out (the script's places are its own).
-    if (b.leave && holeAt > HOLE_CLEAR) b.leave = false;
-    if (!b.inbound && holeAt < HOLE_CLEAR && !view.groundAt && view.groundOrder <= 0 && !b.held) {
+    if (b.leave && holeAt > HOLE_CLEAR + 1) b.leave = false; // (a centimetre on past the ring: well away)
+    if (!b.inbound && (holeAt < HOLE_CLEAR || b.leave) && !view.groundAt && view.groundOrder <= 0 && !b.held) {
       bd.copy(HOLES[best]).addScaledVector(n, -bestDot).negate(); // (away from its middle, along the ground)
       if (bd.lengthSq() > 1e-8) steer += (2 + 2 * (1 - holeAt / HOLE_CLEAR)) * wrap(Math.atan2(bd.dot(left), bd.dot(b.f)));
       walking = true;
@@ -923,13 +960,13 @@ export function makeHive(
     // Not getting through, for a little while: it stops and waits, and does not turn right round
     if (walking && blocked > 0.3) b.stuck += dt;
     else b.stuck = Math.max(0, b.stuck - dt * 2);
-    if (walking && b.stuck > 0.6 && b.job !== 1) { // (a forager with its load pushes on)
+    if (walking && b.stuck > 0.6 && b.job !== 1 && !b.leave) { // (a forager with its load pushes on, and one just up out of a hole)
       b.stuck = 0;
       b.state = 'pause';
       b.until = t + 1 + 2 * rand();
       walking = false;
     }
-    b.speed += ((walking ? b.pace * slow * (1 - Math.min(b.job === 1 ? 0.6 : 1, blocked)) : 0) - b.speed) * ease(6);
+    b.speed += ((walking ? b.pace * slow * (1 - Math.min(b.job === 1 || b.leave ? 0.6 : 1, blocked)) : 0) - b.speed) * ease(6);
     b.turn += ((walking ? steer : 0) - b.turn) * ease(5);
     const a = b.turn * dt;
     b.f.multiplyScalar(Math.cos(a)).addScaledVector(left, Math.sin(a));
@@ -982,9 +1019,12 @@ export function makeHive(
     kaleido((b.seed * 0.6180339887) % 1, view.motif, pa).applyAxisAngle(fb.set(0, 1, 0), at * 0.35).multiplyScalar(R * (1.55 + 0.25 * ((b.seed * 0.414) % 1)));
     return out.lerp(pa, view.order);
   }
+  // (a round is no circle: it breathes in and out, and leans, each bee at its own rates)
   const orbitAt = (b: (typeof bees)[number], at: number, out: THREE.Vector3) => {
-    const a = b.om * at + b.ph0;
-    return out.copy(b.ou).multiplyScalar(Math.cos(a)).addScaledVector(b.ow, Math.sin(a)).multiplyScalar(b.orad);
+    const a = b.om * at + b.ph0, s = b.seed;
+    const breathe = 1 + 0.14 * Math.sin(at * (0.21 + 0.17 * frac(s * 0.37)) + s) + 0.06 * Math.sin(at * (0.53 + 0.3 * frac(s * 0.91)) + s * 2);
+    out.copy(b.ou).multiplyScalar(Math.cos(a)).addScaledVector(b.ow, Math.sin(a)).multiplyScalar(b.orad * breathe);
+    return out.addScaledVector(cv.crossVectors(b.ou, b.ow), b.orad * 0.18 * Math.sin(at * (0.17 + 0.2 * frac(s * 0.53)) + s * 3));
   };
   function launch(b: (typeof bees)[number], fromGround: boolean) {
     b.air = 1;
@@ -1030,13 +1070,8 @@ export function makeHive(
           const b = bees[i];
           if (b.air || b.mode) continue;
           if (r === 0) offMouth(b);
-          const ix = Math.floor(b.mP.x / CROWD + 256), iy = Math.floor(b.mP.y / CROWD + 256), iz = Math.floor(b.mP.z / CROWD + 256);
-          for (let dx = -1; dx <= 1; dx++)
-            for (let dy = -1; dy <= 1; dy++)
-              for (let dz = -1; dz <= 1; dz++) {
-                const near = cells.get((((b.layer * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
-                if (near) for (const j of near) if (j > i) apart(b, bees[j]);
-              }
+          const nNear = nearLists(b.mP, b.layer);
+          for (let c = 0; c < nNear; c++) for (const j of nearBuf[c]) if (j > i) apart(b, bees[j]);
         }
     }
   }
@@ -1063,6 +1098,10 @@ export function makeHive(
   }
   function apart(b: (typeof bees)[number], o: (typeof bees)[number]) {
     if (o.air || o.mode || (b.pin && o.pin)) return;
+    // too far apart, middle to middle, for their bodies to touch (the middle of a body is MIDDLE behind where it is said to be)
+    const ms = MIDDLE * b.size, mo = MIDDLE * o.size, reach = HALF_LENGTH * (b.size + o.size) + 0.1;
+    const mx = b.P.x - b.f.x * ms - o.P.x + o.f.x * mo, my = b.P.y - b.f.y * ms - o.P.y + o.f.y * mo, mz = b.P.z - b.f.z * ms - o.P.z + o.f.z * mo;
+    if (mx * mx + my * my + mz * mz > reach * reach) return;
     const rk = radiusOf(b.layer), n = bn.copy(b.P).add(o.P).normalize();
     between(b.P, b.f, b.size, o.P, o.f, o.size, bg).addScaledVector(n, -bg.dot(n));
     let d = bg.length();
@@ -1076,11 +1115,27 @@ export function makeHive(
     const kb = o.pin ? 1 : b.pin ? 0 : 0.5;
     b.P.addScaledVector(bg, (gap / d) * kb).normalize().multiplyScalar(rk);
     o.P.addScaledVector(bg, (-gap / d) * (1 - kb)).normalize().multiplyScalar(rk);
-    for (const x of [b, o]) x.f.addScaledVector(fup.copy(x.P).normalize(), -x.f.dot(fup)).normalize(), (x.moved = true);
+    b.f.addScaledVector(fup.copy(b.P).normalize(), -b.f.dot(fup)).normalize();
+    o.f.addScaledVector(fup.copy(o.P).normalize(), -o.f.dot(fup)).normalize();
+    b.moved = o.moved = true;
+  }
+  /** n bees put down hole k (the nurses first), to come up one by one from `from` s on, some `every` s apart; their ids */
+  function fillHole(k: number, n: number, from: number, every: number) {
+    // the nurses first (they go in and out anyway), then any on the outer ball's ground
+    const pick = bees.filter((b) => b.layer === 0 && !b.air && !b.mode && !b.hero).sort((a, b) => +(b.task === 'nurse') - +(a.task === 'nurse')).slice(0, n);
+    pick.forEach((b, i) => {
+      b.mode = 2;
+      b.hole = k;
+      b.sink = SINK;
+      b.until = t + from + i * every * (0.6 + 0.8 * rand());
+      b.inbound = b.leave = false;
+      b.job = 0;
+    });
+    return pick.map((b) => b.id);
   }
   /** pairs of bees in each other now (a test): on the ground, in the air, one of each; and the deepest, cm */
   function overlaps() {
-    const seen = bees.filter((b) => !b.mode && b.layer === 0 && true);
+    const seen = bees.filter((b) => !b.mode && b.layer === 0);
     const pos = seen.map((b) => new THREE.Vector3().setFromMatrixPosition(b.local));
     const fwd = seen.map((b) => new THREE.Vector3().setFromMatrixColumn(b.local, 2));
     const out = { ground: 0, air: 0, mixed: 0, worst: 0, pairs: [] as number[][] };
@@ -1101,34 +1156,29 @@ export function makeHive(
       }
     return out;
   }
-  /** whether b, put down at p (on the outer ball, facing as it does), would be clear of every bee on the ground there */
   const fr = new THREE.Vector3(), fq = new THREE.Vector3();
+  /** whether b, put down at p (on the outer ball, facing as it does), would be clear of every bee on the ground there */
   function clearAt(b: (typeof bees)[number], p: THREE.Vector3) {
     for (const h of HOLES) if (h.dot(p) > 0 && Math.acos(Math.min(1, h.dot(p) / p.length())) * R < HOLE_CLEAR) return false; // (the ring round a hole)
-    const ix = Math.floor(p.x / CROWD + 256), iy = Math.floor(p.y / CROWD + 256), iz = Math.floor(p.z / CROWD + 256);
     fq.copy(p).normalize();
     fr.copy(b.f).addScaledVector(fq, -b.f.dot(fq));
     if (fr.lengthSq() < 1e-6) return !occupied(p);
     fr.normalize();
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const list = cells.get((((0 * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
-          if (list)
-            for (const j of list) {
-              const o = bees[j];
-              if (o === b || o.P.distanceToSquared(p) > 9) continue;
-              if (between(p, fr, b.size, o.P, o.f, o.size, bg).length() < HALF_WIDTH * (b.size + o.size) + 0.15) return false;
-            }
-        }
+    const nNear = nearLists(p, 0);
+    for (let c = 0; c < nNear; c++)
+      for (const j of nearBuf[c]) {
+        const o = bees[j];
+        if (o === b || o.P.distanceToSquared(p) > 9) continue;
+        if (between(p, fr, b.size, o.P, o.f, o.size, bg).length() < HALF_WIDTH * (b.size + o.size) + 0.15) return false;
+      }
     for (const o of landed) // (and those down since the grid was made)
       if (o !== b && o.P.distanceToSquared(p) < 9 && between(p, fr, b.size, o.P, o.f, o.size, bg).length() < HALF_WIDTH * (b.size + o.size) + 0.15) return false;
     return true;
   }
   const wasBack = new THREE.Vector3(), landed: (typeof bees)[number][] = []; // (down this frame: not in the grid yet)
+  const rc = new THREE.Vector3();
   /** Coming in, its place taken (someone has walked onto it): the nearest free one round it instead, or, the ground
    * there full, one anywhere (it goes on round to it). Whether it has a free place to come down on. */
-  const rc = new THREE.Vector3();
   function reroom(b: (typeof bees)[number]) {
     if (clearAt(b, b.back)) return true;
     rc.copy(b.back).normalize();
@@ -1147,34 +1197,24 @@ export function makeHive(
   }
   /** whether a bee on the ground is where a bee would land (on the outer ball) */
   function occupied(p: THREE.Vector3) {
-    const ix = Math.floor(p.x / CROWD + 256), iy = Math.floor(p.y / CROWD + 256), iz = Math.floor(p.z / CROWD + 256);
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const list = cells.get((((0 * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
-          if (list) for (const j of list) if (bees[j].P.distanceTo(p) < 1.5) return true;
-        }
+    const nNear = nearLists(p, 0);
+    for (let c = 0; c < nNear; c++) for (const j of nearBuf[c]) if (bees[j].P.distanceToSquared(p) < 1.5 * 1.5) return true;
     return false;
   }
   /** whether the mouth of hole k is free of bees on the ground (one may come up) */
   function mouthClear(k: number) {
     fc.copy(HOLES[k]).multiplyScalar(R);
-    const ix = Math.floor(fc.x / CROWD + 256), iy = Math.floor(fc.y / CROWD + 256), iz = Math.floor(fc.z / CROWD + 256);
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const list = cells.get((((0 * 512 + ix + dx) * 512 + iy + dy) * 512) + iz + dz);
-          if (list) for (const j of list) if (bees[j].P.distanceTo(fc) < HOLE_R + 1.2) return false;
-        }
+    const nNear = nearLists(fc, 0);
+    for (let c = 0; c < nNear; c++) for (const j of nearBuf[c]) if (bees[j].P.distanceTo(fc) < HOLE_R + 0.4) return false; // (on the mouth itself: the ring round it may be crowded)
     return true;
   }
   /** up out of the hole it went in at, facing some way along the ground */
-  function emerge(b: (typeof bees)[number]) {
-    const h = HOLES[b.hole];
-    fb.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
-    fb.addScaledVector(h, -fb.dot(h)).normalize();
-    b.P.copy(h).multiplyScalar(R);
-    b.f.copy(fb);
+  function emerge(b: (typeof bees)[number], k: number) {
+    // up a free wall, its back to the middle, and off the mouth over that wall's lip
+    b.wall = k;
+    holeWall[b.hole * 6 + k] = b.id;
+    onWall(b.hole, k, b.P);
+    b.f.copy(WALLS[b.hole][k]);
     b.mode = 3; // rising
     b.speed = 0;
     b.turn = 0;
@@ -1215,7 +1255,8 @@ export function makeHive(
     const bloom = view.forage && b.flower >= 0 && !view.airAt && view.order <= 0 && !view.letter ? b.flower : -1;
     if (b.air === 1 && bloom >= 0) {
       // at a flower: hovering in front of its face, a little this way and that, filling its baskets
-      fa.copy(view.forage!.heads[bloom]).addScaledVector(view.forage!.faces[bloom], 0.75 + 0.15 * Math.sin(t * 3 + b.seed));
+      const F = view.forage!;
+      (F.headNow ? F.headNow(bloom, fa) : fa.copy(F.heads[bloom])).addScaledVector(F.faces[bloom], 0.75 + 0.15 * Math.sin(t * 3 + b.seed)); // (with its head, as it sways)
       fa.x += 0.25 * Math.sin(t * 2.3 + b.seed);
       fa.y += 0.25 * Math.sin(t * 1.7 + b.seed * 2);
       fa.z += 0.25 * Math.sin(t * 2.9 + b.seed * 3);
@@ -1231,7 +1272,7 @@ export function makeHive(
       fd.copy(b.back).normalize();
       const ang = Math.acos(clamp(fc.dot(fd), -1, 1)), height = r - R, GLIDE = 0.45;
       if (ang > 0.06 || height > 0.8) {
-        const step = 0.45, ground = step * R; // the point it follows: this far ahead, round the ball
+        const step = 0.3 + 0.35 * frac(b.seed * 0.73), ground = step * R; // the point it follows: this far ahead, round the ball (each its own)
         if (ang * R >= height / GLIDE) fax.crossVectors(fc, fd); // low enough: for its place
         else fax.crossVectors(fc, fb.copy(b.V).addScaledVector(fc, -b.V.dot(fc))); // too high: on round, the way it goes
         if (fax.lengthSq() < 1e-8) fax.crossVectors(fc, fd);
@@ -1240,6 +1281,17 @@ export function makeHive(
         const high = Math.max(0.25, height - GLIDE * ground);
         fa.copy(fc).applyAxisAngle(fax, ang * R >= height / GLIDE ? Math.min(ang, step) : step).multiplyScalar(R + high);
       } else fa.copy(b.back).multiplyScalar(1.02);
+    }
+    // a wander of its own on top, at its own rates, never twice the same (sums of sines that do not meet); less as it
+    // nears its place or its flower, none in the script's figures
+    if (bloom < 0 && !view.airLock && !view.letter) {
+      const s = b.seed, near = b.air === 2 ? clamp((b.F.distanceTo(b.back) - 1.5) / 6, 0, 1) : 1, amp = (1.2 + 1.6 * frac(s * 0.29)) * near;
+      if (amp > 0) {
+        const f0 = 0.35 + 0.6 * frac(s * 0.61);
+        fa.x += amp * wander(t, f0, s);
+        fa.y += amp * wander(t, f0 * 1.13, s * 2.1);
+        fa.z += amp * wander(t, f0 * 0.87, s * 3.3);
+      }
     }
     fb.subVectors(fa, b.F);
     const dist = fb.length();
@@ -1255,7 +1307,7 @@ export function makeHive(
       const d = fa.length();
       if (d < FAR_OFF) fb.addScaledVector(fa, ((FAR_OFF - d) / Math.max(d, 1e-3)) * speed * (view.airLock ? 0.5 : 1.2)); // (the script's figures: as they were)
     }
-    b.V.addScaledVector(fb.sub(b.V), ease(5)); // (quicker to turn, as quick as it flies)
+    b.V.addScaledVector(fb.sub(b.V), ease(3 + ((b.id * 7) % 5))); // (quicker to turn, as quick as it flies; some quicker than others)
     b.F.addScaledVector(b.V, dt);
     if (b.F.length() < R * 1.0) b.F.setLength(R);
     // its heading: along the ground, where it is going. Kept as it was when it goes straight down or up (there is no
@@ -1452,7 +1504,7 @@ export function makeHive(
     const dtA = dt * view.airTime;
     ta += dtA;
     for (const k of [3, 4, 5, 6, 8]) airEaseAt[k] = 1 - Math.exp(-dtA * k);
-    for (const k of [3, 4, 5, 6, 8]) easeAt[k] = 1 - Math.exp(-dt * k);
+    for (let k = 3; k <= 8; k++) easeAt[k] = 1 - Math.exp(-dt * k);
     cells.clear();
     let lists = 0;
     if (view.forage) combTick(dt);
@@ -1476,8 +1528,13 @@ export function makeHive(
         }
       }
     }
-    holeBusy.fill(0);
-    for (const b of bees) if (b.mode === 1 || b.mode === 3) holeBusy[b.hole]++;
+    holeUp.fill(0);
+    holeNext.fill(-1);
+    holeWall.fill(-1);
+    for (const b of bees) {
+      if (b.mode === 1 || b.mode === 3) (holeWall[b.hole * 6 + b.wall] = b.id), b.mode === 3 && holeUp[b.hole]++;
+      else if (b.mode === 2 && (holeNext[b.hole] < 0 || b.until < bees[holeNext[b.hole]].until)) holeNext[b.hole] = b.id;
+    }
     for (let i = 0; i < bees.length; i++) {
       const b = bees[i];
       if (b.air || b.mode) continue;
@@ -1497,11 +1554,13 @@ export function makeHive(
       const b = bees[i];
       b.fly += ((b.air ? 1 : 0) - b.fly) * ease(6);
       if (b.mode) {
-        const down = SINK / 1.3, pull = 0.45 + 1.1 * Math.max(0, Math.sin(b.phase)); // cm a second; by pulls of its legs, not a lift
+        // cm a second, each its own: up out of it quicker than down into it; by pulls of its legs, not a lift (some 0.8 of it on the whole)
+        const own = frac(b.seed * 0.43), down = b.mode === 3 ? 2 + 1.4 * own : 1.2 + 0.6 * own, pull = 0.45 + 1.1 * Math.max(0, Math.sin(b.phase));
         if (b.mode === 1) {
           b.sink += down * pull * dt;
-          fb.copy(HOLES[b.hole]).multiplyScalar(R); // creeping to the middle of the hole as it goes down
-          b.P.lerp(fb, Math.min(1, dt * 2)).normalize().multiplyScalar(R);
+          // onto its wall as it goes down, turning to face into the hole across it
+          b.P.lerp(onWall(b.hole, b.wall, fb), Math.min(1, dt * 3)).normalize().multiplyScalar(R);
+          b.f.lerp(fc.copy(WALLS[b.hole][b.wall]).negate(), Math.min(1, dt * 4)).normalize();
           if (b.sink >= SINK) {
             b.mode = 2;
             b.until = t + (view.forage && b.task === 'nurse' ? 12 + 20 * rand() : 4 + 8 * rand()); // (a nurse stays with the brood)
@@ -1509,15 +1568,15 @@ export function makeHive(
         } else if (b.mode === 2) {
           if (b.spare && view.groundSpare) b.until = t + 1; // (a spare one: in until the script lets it go)
           else if (b.spare) (b.spare = false), (b.until = t + Math.random() * 6);
-          if (t > b.until && !holeBusy[b.hole] && mouthClear(b.hole)) emerge(b), holeBusy[b.hole]++;
-          else if (t > b.until) b.until = t + 0.3; // (someone in the way, or in the tunnel: a moment)
+          const k = t > b.until && holeNext[b.hole] === b.id && !holeUp[b.hole] && mouthClear(b.hole) ? freeWall(b.hole, null) : -1;
+          if (k >= 0) emerge(b, k), holeUp[b.hole]++;
         } else {
           // its head out at the lip, a moment, looking; then up and over it, its legs pulling it forward off the mouth
           if (!b.peek && b.sink <= TIP) b.peek = t + 0.6 + 1.2 * rand();
           if (!b.peek || t > b.peek) b.sink -= down * pull * dt;
           const over = 1 - clamp(b.sink / TIP, 0, 1);
           fb.copy(HOLES[b.hole]);
-          b.P.copy(fb).addScaledVector(b.f, (HOLE_R + 0.2) * over * over / R).normalize().multiplyScalar(R);
+          b.P.copy(fb).addScaledVector(b.f, (HOLE_R + 0.2 * over * over) / R).normalize().multiplyScalar(R);
           if (b.sink <= 0) {
             b.sink = 0;
             b.mode = 0;
@@ -1535,7 +1594,7 @@ export function makeHive(
         b.speed = 0;
         b.turn = 0;
         const peeking = b.mode === 3 && b.peek > t;
-        b.phase += (peeking ? 0 : 3) * 6.2832 * dt; // the legs scrabbling (still, looking out)
+        b.phase += (peeking ? 0 : (down * 0.8) / STRIDE) * 6.2832 * dt; // the legs scrabbling, a step for each STRIDE it climbs (still, looking out)
         b.gait += ((peeking ? 0 : 0.8) - b.gait) * ease(8);
         b.still += ((peeking ? 1 : 0) - b.still) * ease(6);
         if (withPose) pose(b);
@@ -1602,7 +1661,7 @@ export function makeHive(
     snapWeight: 0,
     snapGround: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
     snapAir: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null,
-    order: 0, groundOrder: 0, motif: 0, forage: null as { heads: THREE.Vector3[]; faces: THREE.Vector3[]; colours?: THREE.Color[] } | null, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
+    order: 0, groundOrder: 0, motif: 0, forage: null as { heads: THREE.Vector3[]; headNow?: (j: number, out: THREE.Vector3) => THREE.Vector3; faces: THREE.Vector3[]; colours?: THREE.Color[] } | null, letter: null as { points: Float32Array; centre: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; size: number } | null,
   };
   const counts = [0, 0, 0, 0];
   const BOUND = [90, Number(new URLSearchParams(location.search).get("lod2") ?? 38)]; // pixels to a cm (spent) under which the next sparser body is enough (main.ts: BODY_LOD)
@@ -1795,6 +1854,8 @@ export function makeHive(
       if (i >= 0) bees[i].held = true;
     },
     overlaps,
-    info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air, mode: bees[i].mode, fly: bees[i].fly, mP: bees[i].mP, f: bees[i].f, size: bees[i].size }),
+    fillHole,
+    raw: (i) => bees[i], // (dev: a bee's whole record)
+    info: (i) => ({ lv: bees[i].lv, layer: bees[i].layer, hero: bees[i].hero, air: bees[i].air, mode: bees[i].mode, leave: bees[i].leave, mP: bees[i].mP, f: bees[i].f, size: bees[i].size }),
   };
 }

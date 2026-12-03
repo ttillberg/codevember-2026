@@ -409,8 +409,49 @@ const glsl = (x: number) => x.toFixed(2);
 export const flowerCull = { value: 1 };
 /** the wind: seconds, for the sway (every flower material shares it; the page moves it on each frame) */
 export const flowerTime = { value: 0 };
-/** how far a plant sways, cm at its top for each cm squared of height (the taller, the more: as its height squared) */
-const SWAY = 0.0022;
+/** where the camera is, in the meadow's own frame (the page moves it on each frame): a plant leans out of its way */
+export const flowerCam = { value: new THREE.Vector3(1e6, 1e6, 1e6) };
+/** how a plant sways: the waves' rate (radians a second); radians of lean to a gust (about 1.3 at most) and of its own
+ * lean; cm up the stem it bends over (above that it leans as one) */
+const WIND = {
+  rate: 0.9, gust: 0.13, own: 0.07, bend: 4,
+  // and the shapes of it, the same in the shader and on the CPU (swayed): the way the waves run over the meadow (per
+  // cm), a plant's own number (from where it stands), the wind's way and the way across it, a second slower gust
+  // (rate, phase, how much of it), and the rate of a plant's own lean (and how much its own number adds)
+  wave: [0.06, 0.035, 0.045], hash: [0.137, 0.311, 0.173], way: [1, 0.25, 0.6], across: [-0.6, 0, 1], second: [0.53, 1.7, 0.3], lean: [0.55, 0.45],
+};
+const vec3 = (v: number[]) => `vec3(${v.map((x) => x.toFixed(3)).join(', ')})`;
+/** how a plant leans out of the camera's way: radians at most; from how near (cm from its stem) to how near it is all
+ * of that; how tall a stem is taken to be (cm) */
+const PUSH = { most: 0.7, from: 7, full: 2, tall: 40 };
+const tp = new THREE.Vector3();
+const tv = new THREE.Vector3(), tw = new THREE.Vector3(), tc = new THREE.Vector3(), tax = new THREE.Vector3(), tm = new THREE.Matrix3();
+/** where the head of a plant is now, swayed by the wind as the shader has it: its tip in its own frame, its matrix */
+export function swayed(tip: THREE.Vector3, m: THREE.Matrix4, out: THREE.Vector3) {
+  const t = flowerTime.value, e = m.elements, rx = e[12], ry = e[13], rz = e[14];
+  const [wx, wy, wz] = WIND.wave, [hx, hy, hz] = WIND.hash, [r2, p2, k2] = WIND.second;
+  const wave = t * WIND.rate - (rx * wx + ry * wy + rz * wz);
+  const gust = Math.sin(wave) + k2 * Math.sin(wave * r2 + p2);
+  const own = THREE.MathUtils.euclideanModulo(rx * hx + ry * hy + rz * hz, 1);
+  const lean = Math.sin(t * (WIND.lean[0] + WIND.lean[1] * own) + own * 6.2832);
+  tm.setFromMatrix4(m).transpose();
+  tw.fromArray(WIND.way).applyMatrix3(tm);
+  tc.fromArray(WIND.across).applyMatrix3(tm);
+  const wl = Math.sqrt(tw.x * tw.x + tw.z * tw.z) || 1, cl = Math.sqrt(tc.x * tc.x + tc.z * tc.z) || 1;
+  let x = (tw.x / wl) * gust * WIND.gust + (tc.x / cl) * lean * WIND.own, z = (tw.z / wl) * gust * WIND.gust + (tc.z / cl) * lean * WIND.own;
+  // out of the camera's way
+  const s2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+  tp.set(flowerCam.value.x - rx, flowerCam.value.y - ry, flowerCam.value.z - rz).applyMatrix3(tm).multiplyScalar(1 / s2);
+  const up = tp.y - THREE.MathUtils.clamp(tp.y, 0, PUSH.tall), pd = Math.sqrt(tp.x * tp.x + up * up + tp.z * tp.z), pl = Math.sqrt(tp.x * tp.x + tp.z * tp.z);
+  if (pd < PUSH.from && pl > 1e-6) {
+    const k = (1 - THREE.MathUtils.smoothstep(pd, PUSH.full, PUSH.from)) * PUSH.most; // (three's smoothstep: x first)
+    (x -= (tp.x / pl) * k), (z -= (tp.z / pl) * k);
+  }
+  const ang = Math.sqrt(x * x + z * z) * THREE.MathUtils.clamp(tip.y / WIND.bend, 0, 1);
+  tv.copy(tip);
+  if (ang > 1e-5) tv.applyAxisAngle(tax.set(z, 0, -x).normalize(), ang);
+  return out.copy(tv).applyMatrix4(m);
+}
 /** a plant fades into the paper towards its root, over so many cm up from it, so a stem has no cut end: what it fades
  * into (the page sets it: its paper, linear), and how (1: into that colour, drawn; 0: into nothing, transparent, for a
  * page whose post chain lays the picture over its paper by alpha) */
@@ -423,28 +464,47 @@ export function flowerMaterial(turf = false) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uCull = flowerCull;
     shader.uniforms.uTime = flowerTime;
+    shader.uniforms.uCam = flowerCam;
     shader.uniforms.uPaper = flowerPaper;
     shader.uniforms.uPaperDrawn = flowerPaperDrawn;
-    shader.vertexShader = 'uniform float uCull, uTime;\nvarying float vUp;\n#ifdef TURF\nvarying vec3 vTurf;\n#endif\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    shader.vertexShader = 'uniform float uCull, uTime;\nuniform vec3 uCam;\nvarying float vUp;\n#ifdef TURF\nvarying vec3 vTurf;\n#endif\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
   vUp = position.y; // (how far up the plant, before the wind)
 #ifdef TURF
   vTurf = position; // (where in the tuft, before the wind)
 #endif
-  // the wind: one way across the world, gusting, in waves that run over the meadow (the phase by where the plant
-  // stands); a plant bends with it across its own up, the more the higher along it (as the height squared)
+  // the wind: one way across the meadow, gusting slowly, in waves that run over it (the phase by where the plant
+  // stands); a plant leans with it about its root, an angle (not pushed sideways: that shakes), bending a little at the
+  // foot of it; and each leans across it on its own, slowly, at a rate and a phase of its own. In the meadow's own
+  // frame, so the bees at a flower can follow its head (swayed(), the same sums)
 #ifdef USE_INSTANCING
-  mat4 plantM = modelMatrix * instanceMatrix;
+  mat4 plantM = instanceMatrix;
 #else
-  mat4 plantM = modelMatrix;
+  mat4 plantM = mat4(1.0);
 #endif
-  vec3 rootW = plantM[3].xyz;
-  float wave = uTime * 1.1 - dot(rootW, vec3(0.06, 0.035, 0.045));
-  float gust = sin(wave) + 0.35 * sin(wave * 2.3 + 1.7) + 0.2 * sin(uTime * 0.37 + rootW.x * 0.02);
-  vec3 windL = transpose(mat3(plantM)) * normalize(vec3(1.0, 0.25, 0.6)) / max(dot(plantM[0].xyz, plantM[0].xyz), 1e-4); // (the wind in the plant's own frame)
-  windL.y = 0.0;
-  transformed += windL * gust * ${SWAY.toFixed(4)} * transformed.y * max(transformed.y, 0.0);
+  vec3 root = plantM[3].xyz;
+  float wave = uTime * ${glsl(WIND.rate)} - dot(root, ${vec3(WIND.wave)});
+  float gust = sin(wave) + ${WIND.second[2].toFixed(3)} * sin(wave * ${WIND.second[0].toFixed(3)} + ${WIND.second[1].toFixed(3)});
+  float own = fract(dot(root, ${vec3(WIND.hash)}));
+  float lean = sin(uTime * (${WIND.lean[0].toFixed(3)} + ${WIND.lean[1].toFixed(3)} * own) + own * 6.2832);
+  mat3 toLocal = transpose(mat3(plantM)); // (rotation and scale: only the way is used)
+  vec3 windL = toLocal * ${vec3(WIND.way)}, crossL = toLocal * ${vec3(WIND.across)};
+  vec2 tilt = normalize(windL.xz + 1e-6) * gust * ${WIND.gust.toFixed(3)} + normalize(crossL.xz + 1e-6) * lean * ${WIND.own.toFixed(3)};
+  // and out of the camera's way, as it comes by (by how near it is to the stem; only worked out for a plant near it,
+  // the same for all of its vertices)
+  float plantS2 = max(dot(plantM[0].xyz, plantM[0].xyz), 1e-4);
+  vec3 toCam = uCam - root;
+  if (dot(toCam, toCam) < ${glsl((PUSH.from + PUSH.tall) ** 2)} * plantS2) {
+    vec3 camL = toLocal * toCam / plantS2;
+    float pushD = length(camL - vec3(0.0, clamp(camL.y, 0.0, ${glsl(PUSH.tall)}), 0.0));
+    if (pushD < ${glsl(PUSH.from)} && length(camL.xz) > 1e-6) tilt -= normalize(camL.xz) * (1.0 - smoothstep(${glsl(PUSH.full)}, ${glsl(PUSH.from)}, pushD)) * ${glsl(PUSH.most)};
+  }
+  float ang = length(tilt) * clamp(transformed.y / ${glsl(WIND.bend)}, 0.0, 1.0);
+  if (ang > 1e-5) {
+    vec3 ax = normalize(vec3(tilt.y, 0.0, -tilt.x)); // (its up turned towards the tilt)
+    transformed = transformed * cos(ang) + cross(ax, transformed) * sin(ang) + ax * dot(ax, transformed) * (1.0 - cos(ang));
+  }
 #ifdef USE_INSTANCING
-  vec3 rootV = (modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, middleV = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 rootV = (modelViewMatrix * vec4(root, 1.0)).xyz, middleV = modelViewMatrix[3].xyz;
   float toCamera = (rootV.z - middleV.z) / max(length(rootV - middleV), 0.001); // (1: right in front of the middle, between it and the camera)
   transformed *= mix(1.0, (1.0 - smoothstep(${glsl(HIDE.side[0])}, ${glsl(HIDE.side[1])}, toCamera)) * (1.0 - smoothstep(${glsl(HIDE.behind[0])}, ${glsl(HIDE.behind[1])}, rootV.z)), uCull);
 #endif`);
@@ -558,6 +618,7 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
   };
   // patches: a species leading each, a couple of dozen plants in it
   const heads: THREE.Vector3[] = [], faces: THREE.Vector3[] = [], colours: THREE.Color[] = [];
+  const tips: { tip: THREE.Vector3; m: THREE.Matrix4 }[] = []; // (to follow a head as it sways)
   // a flower's colour, as the comb is filled with it: the most coloured of its petal, base, inner ring and middle (a
   // daisy's is its yellow middle, not its white)
   const hsl = { h: 0, s: 0, l: 0 };
@@ -590,6 +651,7 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     places.push({ kind, m, tint: new THREE.Color().setScalar(0.85 + 0.3 * rand()) });
     if (species[kind].form === 'grass') return; // (no flower for a bee to fly to)
     heads.push(kinds[kind].tip.clone().applyMatrix4(m));
+    tips.push({ tip: kinds[kind].tip, m });
     colours.push(colourOf[kind]);
     faces.push(kinds[kind].look.clone().transformDirection(m));
   }
@@ -613,6 +675,9 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     return { mine, near, far, roots, scales, whole: new Uint8Array(mine.length).fill(1) };
   });
   const eye = new THREE.Vector3(), view = new THREE.Matrix4(), local = new THREE.Matrix4(), root = new THREE.Vector3(), middle = new THREE.Vector3();
+  // and not drawn off the picture: a frustum wider than the camera's, and each plant a ball as big as it is tall and
+  // more, so none comes in late as the camera turns or goes on between two sorts
+  const wide = new THREE.PerspectiveCamera(), frustum = new THREE.Frustum(), seen = new THREE.Sphere(), clip = new THREE.Matrix4();
   let last = -Infinity;
   /** sort the plants: not drawn at all where the vertex shader would hide them whole (flowerCull: on the camera's side
    * of the middle, or behind the camera, with a margin, as the camera moves on between two sorts), else whole or in
@@ -627,24 +692,27 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     eye.set(0, 0, 0).applyMatrix4(local.copy(view).invert()); // (the camera, where the plants are)
     middle.set(0, 0, 0).applyMatrix4(view);
     const k = heightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)), px = FLOWER_LOD.px, cull = flowerCull.value > 0;
+    Object.assign(wide, { fov: Math.min(150, camera.fov * 1.4 + 20), aspect: camera.aspect, near: camera.near, far: camera.far }).updateProjectionMatrix();
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(wide.projectionMatrix, view));
     for (const set of sets) {
       let changed = false;
       for (let j = 0; j < set.mine.length; j++) {
         root.copy(set.roots[j]).applyMatrix4(view);
         const toCamera = (root.z - middle.z) / Math.max(0.001, root.distanceTo(middle));
-        const gone = cull && (toCamera > HIDE.side[1] + 0.12 || root.z > HIDE.behind[1] + 3);
+        const gone = (cull && (toCamera > HIDE.side[1] + 0.12 || root.z > HIDE.behind[1] + 3)) || !frustum.intersectsSphere(seen.set(set.roots[j], set.scales[j] * 1.2 + 3));
         const big = px <= 0 ? Infinity : (k * set.scales[j]) / Math.max(0.01, set.roots[j].distanceTo(eye));
         const was = set.whole[j], on = gone ? 2 : (was === 1 ? big > px * 0.85 : big > px * 1.15) ? 1 : 0;
         if (on !== was) (set.whole[j] = on), (changed = true);
       }
       if (!changed) continue;
       let n = 0, f = 0;
-      set.mine.forEach((p, j) => {
-        if (set.whole[j] === 2) return; // (hidden: not drawn)
-        const [mesh, at] = set.whole[j] ? [set.near, n++] : [set.far, f++];
+      for (let j = 0; j < set.mine.length; j++) {
+        const w = set.whole[j], p = set.mine[j];
+        if (w === 2) continue; // (hidden: not drawn)
+        const mesh = w ? set.near : set.far, at = w ? n++ : f++;
         mesh.setMatrixAt(at, p.m);
         mesh.setColorAt(at, p.tint);
-      });
+      }
       set.near.count = n;
       set.far.count = f;
       for (const mesh of [set.near, set.far]) {
@@ -663,5 +731,7 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     sod.name = 'turf';
     group.add(sod);
   }
-  return { group, heads, faces, colours, species, lod };
+  /** head j where it is now, in the wind */
+  const headNow = (j: number, out: THREE.Vector3) => swayed(tips[j].tip, tips[j].m, out);
+  return { group, heads, headNow, faces, colours, species, lod };
 }
