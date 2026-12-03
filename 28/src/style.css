@@ -79,7 +79,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .ref canvas { width: 50vw; margin-left: 50vw; }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .bench, .clean .sound, .clean .soundcard, .clean .notes { display: none; }
+.clean .plate, .clean .bench, .clean .sound, .clean .soundcard, .clean .notes, .clean .gear, .clean .settings { display: none; }
 
 /* the anatomy: what the pointer is over, seen large */
 .anatomy {
@@ -94,7 +94,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 }
 
 /* the hum's switch, top right: round, frosted, a speaker (struck through when off), as day 25's */
-.sound, .notes {
+.sound, .notes, .gear {
   position: fixed; z-index: 2;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
   width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
@@ -103,11 +103,32 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
 }
 .sound.off svg, .notes.off svg { opacity: 0.5; }
-/* the field notes' switch, left of it */
+/* the field notes' switch, left of it; the settings wheel left of that, its panel under it */
 .notes { right: calc(max(24px, env(safe-area-inset-right)) + 42px); }
+.gear { right: calc(max(24px, env(safe-area-inset-right)) + 84px); }
+.gear svg { transition: transform 0.3s ease-out; }
+.gear.on svg { transform: rotate(60deg); }
+.settings {
+  position: fixed; z-index: 2;
+  top: calc(max(24px, env(safe-area-inset-top)) + 42px); right: max(24px, env(safe-area-inset-right));
+  display: grid; gap: 7px; padding: 10px 12px 12px; border-radius: 14px;
+  color: #e8e3d6; background: rgba(20, 19, 16, 0.55);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  font: 600 10px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.settings[hidden] { display: none; }
+.settings > span { opacity: 0.6; }
+.settings .pick { display: flex; gap: 4px; }
+.settings .pick button {
+  min-width: 44px; padding: 7px 0; border: 0; border-radius: 8px; cursor: pointer;
+  font: inherit; letter-spacing: 0.02em; text-transform: none; color: inherit; background: rgba(232, 227, 214, 0.1);
+}
+.settings .pick button[aria-pressed="true"] { color: #0b0b0c; background: #e8e3d6; }
 @media (max-width: 640px) {
-  .sound, .notes { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .sound, .notes, .gear { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
   .notes { right: calc(max(16px, env(safe-area-inset-right)) + 42px); }
+  .gear { right: calc(max(16px, env(safe-area-inset-right)) + 84px); }
+  .settings { top: calc(max(16px, env(safe-area-inset-top)) + 42px); right: max(16px, env(safe-area-inset-right)); }
 }
 /* the field notes on the bees (labels.ts): over the picture, under the title and the buttons, no pointer */
 .beenotes { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
@@ -142,7 +163,10 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .soundcard.gone .card { transform: scale(0.94); }
 @keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
 /* in the white room: the ink, on a light frost */
-.white .sound, .white .notes { color: #1c1a16; background: rgba(28, 26, 22, 0.07); }
+.white .sound, .white .notes, .white .gear { color: #1c1a16; background: rgba(28, 26, 22, 0.07); }
+.white .settings { color: #1c1a16; background: rgba(255, 255, 255, 0.6); box-shadow: 0 12px 32px rgba(28, 26, 22, 0.14); }
+.white .settings .pick button { background: rgba(28, 26, 22, 0.07); }
+.white .settings .pick button[aria-pressed="true"] { color: #fff; background: #1c1a16; }
 .white .soundcard .card { color: #1c1a16; background: rgba(255, 255, 255, 0.45); box-shadow: 0 24px 60px rgba(28, 26, 22, 0.18); }
 
 /* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */

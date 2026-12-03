@@ -2175,14 +2175,47 @@ function draw() {
 }
 
 // ---- the frame -------------------------------------------------------------------------------------------------------------
-// the hive is drawn at 1.25 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel;
-// = switches it between 2 and 1 (the key, whatever the layout puts it on); never over 2
-let dprCap = Math.min(Number(query.get('dpr')) || (crowd ? 1.25 : 2), 2);
+// The hive is drawn at 1.5 pixels to a pixel at most: every pass of the post chain is paid for per pixel. The settings
+// wheel top right (or =, the key whatever the layout puts it on) picks 1, 1.5 or 2, kept for the next visit; ?dpr= sets
+// it for the one; never over 2, nor over what the screen has
+const DPRS = [1, 1.5, 2];
+const dprKept = (() => { try { return Number(localStorage.getItem('hive-dpr')); } catch { return 0; } })();
+let dprCap = Math.min(Number(query.get('dpr')) || (DPRS.includes(dprKept) ? dprKept : crowd ? 1.5 : 2), 2);
+let sayDpr = () => {};
+function setDpr(to: number) {
+  dprCap = to;
+  try { localStorage.setItem('hive-dpr', String(to)); } catch { /* (a private window: for this visit only) */ }
+  resize();
+  sayDpr();
+}
 window.addEventListener('keydown', (e) => {
   if (e.key !== '=' || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
-  dprCap = dprCap >= 2 ? 1 : 2;
-  resize();
+  setDpr(DPRS[(DPRS.indexOf(dprCap) + 1) % DPRS.length]);
 });
+{
+  // the wheel, left of the notes' button; its panel drops under it
+  const wheel = document.createElement('button');
+  wheel.type = 'button';
+  wheel.className = 'gear';
+  wheel.title = 'Settings';
+  wheel.setAttribute('aria-expanded', 'false');
+  wheel.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+  const panel = document.createElement('div');
+  panel.className = 'settings';
+  panel.hidden = true;
+  panel.innerHTML = `<span>Resolution</span><div class="pick">${DPRS.map((d) => `<button type="button" data-dpr="${d}">${d}x</button>`).join('')}</div>`;
+  sayDpr = () => panel.querySelectorAll<HTMLButtonElement>('[data-dpr]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.dpr) === dprCap)));
+  sayDpr();
+  const open = (on: boolean) => ((panel.hidden = !on), wheel.setAttribute('aria-expanded', String(on)), wheel.classList.toggle('on', on));
+  wheel.onclick = () => open(panel.hidden);
+  panel.onclick = (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('[data-dpr]');
+    if (b) setDpr(Number(b.dataset.dpr));
+  };
+  // (a press anywhere else closes it)
+  window.addEventListener('pointerdown', (e) => !panel.hidden && !panel.contains(e.target as Node) && !wheel.contains(e.target as Node) && open(false));
+  document.body.append(wheel, panel);
+}
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight; // the canvas is half the window beside a reference
   if (!w || !h) return; // a window not shown yet has no size, and a camera with no aspect is lost for good
