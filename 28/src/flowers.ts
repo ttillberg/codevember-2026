@@ -557,7 +557,20 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     return anyKind();
   };
   // patches: a species leading each, a couple of dozen plants in it
-  const heads: THREE.Vector3[] = [], faces: THREE.Vector3[] = [];
+  const heads: THREE.Vector3[] = [], faces: THREE.Vector3[] = [], colours: THREE.Color[] = [];
+  // a flower's colour, as the comb is filled with it: the most coloured of its petal, base, inner ring and middle (a
+  // daisy's is its yellow middle, not its white)
+  const hsl = { h: 0, s: 0, l: 0 };
+  const colourOf = species.map((sp) => {
+    let best = new THREE.Color(0xffc21a), most = -1;
+    for (const hex of [sp.petal, sp.base, sp.inner, sp.middle]) {
+      const c = new THREE.Color(hex);
+      c.getHSL(hsl);
+      const vivid = hsl.s * (1 - Math.abs(2 * hsl.l - 1)); // (chroma: grey and white and black are none)
+      if (vivid > most) (most = vivid), (best = c);
+    }
+    return best;
+  });
   const places: { kind: number; m: THREE.Matrix4; tint: THREE.Color }[] = [];
   const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   for (let p = 0; p < layout.patches; p++) {
@@ -577,6 +590,7 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     places.push({ kind, m, tint: new THREE.Color().setScalar(0.85 + 0.3 * rand()) });
     if (species[kind].form === 'grass') return; // (no flower for a bee to fly to)
     heads.push(kinds[kind].tip.clone().applyMatrix4(m));
+    colours.push(colourOf[kind]);
     faces.push(kinds[kind].look.clone().transformDirection(m));
   }
   // each species twice, whole and in fewer triangles, every plant in one or the other by how big it is on the screen
@@ -649,5 +663,5 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     sod.name = 'turf';
     group.add(sod);
   }
-  return { group, heads, faces, species, lod };
+  return { group, heads, faces, colours, species, lod };
 }

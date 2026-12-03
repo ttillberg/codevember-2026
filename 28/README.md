@@ -262,11 +262,31 @@ pnpm -C 28 dev                                                             # htt
   flower (one on its side of the ball, more likely), hovers at its face 3 to 6 s filling its pollen baskets, flies home
   and lands a centimetre or so from a cell of the comb, walks to it (slowing as it gets there, or it circles it;
   pushing through a crowd rather than stopping), works on it head down 2 to 4 s and goes again. One such load fills
-  a cell, and a full one is covered flat yellow, as printed (no light, no shade on it), up to the seam round it,
-  coming in over a second. Full cells are emptied after one to three minutes and half-done ones fall back, so the comb never
+  a cell, and a full one is covered flat, as printed (no light, no shade on it), up to the seam round it, coming in
+  over a second, in the colour of the flower the pollen came from (`colours` from the meadow: the most coloured of a
+  species' petal, base, inner ring and middle, so a daisy's is its yellow middle): deepest in the middle of the cell,
+  paler out to its wall, drawn four tenths of the way to the full cells round it, and a breath lighter or darker of
+  its own, so a patch filled from two meadows runs from one colour into the other. The comb there from the start is
+  coloured a patch at a time once the meadow is there, one flower's colour turning to another's across it (honey
+  yellow with no meadow). Full cells are emptied after one to three minutes and half-done ones fall back, so the comb never
   fills: some three in ten cells at a time. A forager picks a cell begun or next to full ones, more likely, so the
   comb grows in patches; none near the lens. One in seven is a nurse: it goes in at a hole to the brood, stays 12 to
   32 s, comes out, and goes in again soon. The rest wander as before.
+- Bees are never in each other. A bee's body is a capsule (a segment from sting to head along its heading, its half
+  width round it: `between`, `CAP_FRONT`, `CAP_BACK`); an ellipse round its middle, as before, pinched to nothing at
+  the ends, and two heads side by side went through each other. Walking, the gap between capsules is what a bee gives
+  way by; after all have moved, each pair that overlaps is pushed apart along the ground, each half of it (one held to
+  its place gives nothing), twice over (`part`). One coming in to land looks at its place now and then on the way
+  down and once more at the last (`clearAt`, `reroom`): taken, it goes to the nearest free place round it, or one
+  anywhere (the ground is nearly full: it goes on round), and waits over it with none. `bee.overlaps()` (dev) counts
+  pairs in each other: from a fraction of a centimetre deep on every landing to none.
+- Round each hole the ground is kept clear (`HOLE_CLEAR`, 2.2 cm from its middle; no comb there either): a bee in
+  the ring that is not going in walks out of it the shortest way, none lands in it, and one on the mouth is put off
+  it. One at a time: the first into the ring has the hole (`holeClaim`), the others wait outside; one comes up only
+  when the mouth is free and nobody is in the tunnel. In the tunnel it goes by pulls of its legs, not as a lift, its
+  abdomen wriggling it along and its wings flat; going in it feels ahead and down; coming up it stops with its head
+  out at the lip (`TIP`) for a moment, its antennae over the edge and its head turning, then climbs over it, its legs
+  pulling it forward off the mouth, and walks off out of the ring. The halo goes as it tips.
 - The comb's cells are the seams' net's own (30 to an icosahedron's edge, some nine thousand), thirty patches of them
   full from the start; its state, full and worked, in a small float texture, a row a face, that the ball's shader
   reads by face and lattice point, sent again only when a cell's honey has moved. The chalk's grey is kept off them.

@@ -3741,6 +3741,7 @@ if (import.meta.env.DEV) {
       },
       /** how many bees are heroes now (the nearest, with hair) */
       heroes: () => heroes.size,
+      overlaps: () => hive?.overlaps(),
       hive: () => hive,
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {
