@@ -106,7 +106,7 @@ const VIEWS: View[] = [
 ];
 const START = 1;
 // stacked, for a screen that stands on end, it opens on a view of its own, framed on a phone
-const STACKED: View = { azimuth: 19.95, polar: 63.64, zoom: 0.81, target: [0.611, -0.995, -0.282] };
+const STACKED: View = { azimuth: 19.95, polar: 63.64, zoom: 0.904, target: [0.611, -0.995, -0.282] };
 const OPENING = STACK ? STACKED : VIEWS[START];
 FRAME.getCenter(controls.target);
 camera.position.copy(controls.target).add(V3(1, 1, 1).setLength(20));
@@ -656,7 +656,7 @@ if (PARK) {
   // the room is dark: a black back wall and a black ceiling, each with one face, and everything else in it charcoal
   const gloom = new THREE.MeshStandardNodeMaterial({ color: 0x1d1e25, roughness: 0.75 });
   // open where the slide comes in through the back wall and the long tube leaves by the outer one
-  const night = opened(new THREE.MeshStandardNodeMaterial({ color: 0x08080b, roughness: 0.9 }), [[tubes[0].to, tubes[0].radius], [tubes[1].from, tubes[1].radius]]);
+  const night = opened(new THREE.MeshStandardNodeMaterial({ color: 0x08080b, roughness: 0.9 }), [[tubes[0].to, tubes[0].radius], [tubes[1].from, tubes[1].funnel?.wide ?? tubes[1].radius]]);
   night.emissiveNode = sparkle(positionWorld).add(flash.mul(0.1));
   const backWall = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF, HALF - DECK), night);
   backWall.position.set(0, (HALF + DECK) / 2, -HALF - 0.003);
@@ -669,7 +669,7 @@ if (PARK) {
   second.add(outerWall);
   // from outside this one is black too, plain, and stands outside its glass: the long tube coils in front of it, and
   // against the room's lights the tube could not be made out
-  const outerFace = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF + 2 * T, HALF - DECK + T), opened(new THREE.MeshStandardNodeMaterial({ color: 0x121215, roughness: 0.45 }), [[tubes[1].from, tubes[1].radius]]));
+  const outerFace = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF + 2 * T, HALF - DECK + T), opened(new THREE.MeshStandardNodeMaterial({ color: 0x121215, roughness: 0.45 }), [[tubes[1].from, tubes[1].funnel?.wide ?? tubes[1].radius]]));
   outerFace.rotation.y = Math.PI / 2;
   outerFace.position.set(HALF + T + 0.003, (HALF + DECK + T) / 2, 0);
   second.add(outerFace);
@@ -1073,6 +1073,20 @@ function strip(path: THREE.Curve<THREE.Vector3>, a: number, b: number, radius: n
         funnel.position.copy(at);
         funnel.quaternion.setFromUnitVectors(up, facing);
         scene.add(funnel);
+        // And the tube does not begin where the funnel ends: it comes out of the cuff as the funnel is, of its colour
+        // and not to be seen through, and is clear a metre and a half on. A skin of the funnel's stuff over the tube's
+        // first stretch, thinning out along it
+        const FADE = 1.5;
+        const reach = high + 0.05 + FADE;
+        class Start extends THREE.Curve<THREE.Vector3> {
+          constructor() { super(); }
+          getPoint(t: number, target = new THREE.Vector3()) { return target.copy(tube.path.getPointAt(from + ((to - from) * t * reach) / length)); }
+        }
+        const stuff = new THREE.MeshPhysicalNodeMaterial({ color: collars[k].lit.clone().multiplyScalar(0.8), roughness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.2, transparent: true, depthWrite: false });
+        stuff.opacityNode = float(1).sub(smoothstep((high + 0.05) / reach, 1, uv().x));
+        const skinned = new THREE.Mesh(new THREE.TubeGeometry(new Start(), Math.ceil(reach * 60), tube.radius + 0.012, 32, false), stuff);
+        skinned.renderOrder = 2.5; // over the tube, under its tape
+        scene.add(skinned);
         continue;
       }
       const ring = new THREE.Mesh(collarShape, collars[k].rim);

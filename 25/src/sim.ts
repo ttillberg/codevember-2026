@@ -221,6 +221,7 @@ export const tubes: Tube[] = !TUBE
           draw: 1.6, // across half the room: what the tub's fan leaves hanging over its middle has to drift to this wall
           to: V(-0.4, 0.3, -HALF), toDir: V(0, 0, 1), toRoom: 0,
           radius: TUBE_RADIUS,
+          funnel: { wide: 0.28, high: 0.16 }, // as the slide has: a funnel on the wall it leaves by
         },
       ];
 // all their lines as one run of points, each tube's cut into pieces about 0.15 long; `joints` are where one tube's
