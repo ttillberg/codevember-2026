@@ -125,8 +125,71 @@ canvas.orbiting { cursor: grabbing; }
 }
 .icon-btn:hover { background: rgba(255, 253, 248, 0.85); }
 .icon-btn:active { transform: scale(0.94); }
-.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn svg { width: 16px; height: 16px; transition: transform 200ms ease; }
 .icon-btn.muted .wave { opacity: 0.22; }
+.icon-btn.open { background: #1c1c1c; color: #f4f2ec; border-color: #1c1c1c; }
+.icon-btn.open svg { transform: rotate(45deg); }
+
+.settings-wrap {
+  position: relative;
+}
+
+.settings-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 5px 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.80);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(28, 28, 28, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.10);
+  white-space: nowrap;
+  z-index: 6;
+}
+.settings-pop[hidden] {
+  display: none;
+}
+
+.settings-label {
+  font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(28, 28, 28, 0.65);
+}
+
+.dpr-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(28, 28, 28, 0.06);
+}
+
+.dpr-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #1c1c1c;
+  font: 600 10px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  letter-spacing: 0.06em;
+  padding: 6px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.dpr-btn:hover:not(.active) {
+  background: rgba(28, 28, 28, 0.08);
+}
+.dpr-btn.active {
+  background: #1c1c1c;
+  color: #f4f2ec;
+}
 
 /* Bottom-center cozy bath bomb tray */
 .tray-wrap {
@@ -509,7 +572,9 @@ canvas.orbiting { cursor: grabbing; }
   .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
   .plate b { font-size: 36px; }
   .plate .head > i { font-size: 10px; }
-  .top-actions { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .top-actions { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); gap: 6px; }
+  .icon-btn { width: 32px; height: 32px; }
+  .settings-pop { top: calc(100% + 24px); }
   .tray { gap: 4px; padding: 5px 6px; }
   .bomb-strip { --bomb-w: 30px; --bomb-gap: 4px; }
   .bomb-btn .orb { width: 20px; height: 20px; }

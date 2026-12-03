@@ -184,6 +184,8 @@ const tipFillEl = document.getElementById('tip-fill') as HTMLButtonElement;
 const tipDrainEl = document.getElementById('tip-drain') as HTMLButtonElement;
 const soundBtn = document.getElementById('btn-sound') as HTMLButtonElement;
 const freshBtn = document.getElementById('btn-fresh') as HTMLButtonElement;
+const settingsBtn = document.getElementById('btn-settings') as HTMLButtonElement;
+const settingsPop = document.getElementById('settings-pop') as HTMLDivElement;
 const dropBtn = document.getElementById('btn-drop') as HTMLButtonElement;
 const viewBtn = document.getElementById('btn-view') as HTMLButtonElement;
 
@@ -323,12 +325,17 @@ async function init() {
   if (!ctx) { fallbackEl.hidden = false; return; }
 
   const format = navigator.gpu.getPreferredCanvasFormat();
-  let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const DPR_OPTIONS = [1, 1.5, 2] as const;
+  type DprOption = (typeof DPR_OPTIONS)[number];
+  let dprMode: DprOption = 1.5;
+  let dpr = Math.min(2, dprMode);
+  let dprToastTimer: number | null = null;
   let depthTex: GPUTexture | null = null;
   let depthView: GPUTextureView | null = null;
+  const dprBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.dpr-btn[data-dpr]'));
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = Math.min(2, dprMode);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (canvas.width === w && canvas.height === h && depthTex) return;
@@ -345,6 +352,52 @@ async function init() {
   }
   resize();
   window.addEventListener('resize', resize);
+
+  function syncDprButtons() {
+    for (const btn of dprBtns) {
+      const active = Number(btn.dataset.dpr) === dprMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+  syncDprButtons();
+
+  function setDprMode(next: number, flashToast = false) {
+    const clamped: DprOption = next >= 1.75 ? 2 : next >= 1.25 ? 1.5 : 1;
+    dprMode = clamped;
+    syncDprButtons();
+    resize();
+    if (flashToast) {
+      bombLabel.textContent = `DPR · ${dprMode}×`;
+      if (dprToastTimer !== null) window.clearTimeout(dprToastTimer);
+      dprToastTimer = window.setTimeout(() => {
+        dprToastTimer = null;
+        bombLabel.textContent = RECIPES[selectedBombIdx].label;
+      }, 1100);
+    }
+  }
+
+  function setSettingsOpen(open: boolean) {
+    settingsPop.hidden = !open;
+    settingsBtn.classList.toggle('open', open);
+    settingsBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setSettingsOpen(settingsPop.hidden);
+  });
+  settingsPop.addEventListener('click', (e) => e.stopPropagation());
+  for (const btn of dprBtns) {
+    btn.addEventListener('click', () => {
+      setDprMode(Number(btn.dataset.dpr));
+    });
+  }
+  window.addEventListener('pointerdown', (e) => {
+    if (!settingsPop.hidden && !settingsPop.contains(e.target as Node) && !settingsBtn.contains(e.target as Node)) {
+      setSettingsOpen(false);
+    }
+  });
 
   // --- GPU Buffers (~35 MB total!) ---
   const velSize = GRID_TOTAL * 16;
@@ -1548,6 +1601,11 @@ async function init() {
       e.preventDefault();
       sound.unlock();
       tossBomb(selectedBombIdx);
+    } else if (e.key === 'Escape' && !settingsPop.hidden) {
+      setSettingsOpen(false);
+    } else if (e.key === '=') {
+      const idx = DPR_OPTIONS.indexOf(dprMode);
+      setDprMode(DPR_OPTIONS[(idx + 1) % DPR_OPTIONS.length], true);
     } else if (e.key === 'd' || e.key === 'D') {
       sound.unlock();
       setDrain(!drainOn);
@@ -1576,6 +1634,7 @@ async function init() {
     toss: (idx = 0, x?: number, z?: number) => tossBomb(idx, x, z),
     setDrain: (on: boolean) => setDrain(on),
     setFill: (on: boolean) => setFill(on),
+    setDpr: (n: 1 | 1.5 | 2) => setDprMode(n),
     setView: (idx: number, snap = false) => setCameraView(idx, snap),
     setCamera: (y: number, p: number, d: number) => { yaw = targetYaw = y; pitch = targetPitch = p; dist = targetDist = d; },
     slosh: (dx = 0.2, dz = 1.0, strength = 1.8) => {
@@ -1691,7 +1750,7 @@ async function init() {
       baseWaterLevel = EMPTY_WATER_Y;
     }
 
-    // Archimedes displacement from submerged bath bombs — scaled by actual standing water so dry bombs never invent water!
+    // Subtle physical Archimedes displacement from submerged bath bombs (smooth immersion, never a sudden jump!)
     const waterFillMask = Math.max(0, Math.min(1, (baseWaterLevel - EMPTY_WATER_Y) / 0.09));
     let bombDisplacement = 0;
     let bombsInTub = 0;
@@ -1699,8 +1758,9 @@ async function init() {
       const b = bombs[i];
       if (!b.onFloor && b.pos[1] - b.radius < baseWaterLevel + 0.08) {
         bombsInTub++;
+        const subFrac = Math.max(0, Math.min(1, (baseWaterLevel - (b.pos[1] - b.radius)) / Math.max(0.01, b.radius * 2)));
         const volRatio = Math.pow(b.radius / 0.069, 3);
-        bombDisplacement += volRatio * 0.032 * waterFillMask;
+        bombDisplacement += volRatio * subFrac * 0.0045 * waterFillMask;
       }
     }
 

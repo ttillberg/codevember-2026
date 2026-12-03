@@ -867,8 +867,8 @@ fn step_puddle(@builtin(global_invocation_id) gid: vec3u) {
   if (dOuter >= -0.05 && dOuter < 0.30) {
     let rimSurf = sampleSurfDye(worldToSurf(rimInXZ));
     let rimPile = max(0.0, rimSurf.a - 1.0);
-    let rimFoamTopY = sim.waterMeta.x + rimPile * 0.072;
-    let foamOver = clamp((rimFoamTopY - (TUB_TOP_Y - 0.045)) * 7.8, 0.0, 1.0);
+    let rimFoamTopY = sim.waterMeta.x + rimPile * 0.044;
+    let foamOver = clamp((rimFoamTopY - (TUB_TOP_Y - 0.028)) * 8.0, 0.0, 1.0);
     if (foamOver > 0.01) {
       let rimBand = smoothstep(0.30, 0.0, dOuter);
       let lobeRaw = valueNoise3(vec3f(outDir.x * 4.8 + time * 0.06, 3.1, outDir.y * 4.8 - time * 0.05));

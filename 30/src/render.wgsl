@@ -184,26 +184,27 @@ fn evalFoamSurface(xz: vec2f, waterY: f32, time: f32) -> FoamSample {
   if (rawThick <= 0.008) {
     return FoamSample(waterY - 0.05, 0.0, 0.0, 0.0, vec3f(0.96));
   }
-  let wallClip = smoothstep(0.006, -0.095, sdPillXZ(xz, TUB_HALF_SEG, TUB_INNER_R));
+  let wallClip = smoothstep(0.006, -0.075, sdPillXZ(xz, TUB_HALF_SEG, TUB_INNER_R));
   let pile = rawThick * wallClip;
   if (pile <= 0.008) {
     return FoamSample(waterY - 0.05, 0.0, 0.0, 0.0, vec3f(0.96));
   }
-  // Gently cradle the floating rubber duckie so foam & bubbles wrap around its body without burying its head!
+  // Gently cradle the floating rubber duckie so the soft foam wraps around its body cleanly
   let dDuck = length(xz - u.duckPos.xz);
-  let duckCradle = mix(0.28, 1.0, smoothstep(0.045, 0.145, dDuck));
+  let duckCradle = mix(0.25, 1.0, smoothstep(0.045, 0.145, dDuck));
 
-  // Soft dense creamy micro-foam pillow underneath (big transparent soap bubbles sit perched on top in pass 3c!)
-  let m1 = 0.46 + 0.54 * valueNoise3(vec3f(xz.x * 5.2, time * 0.09, xz.y * 5.2));
-  let m2 = 0.62 + 0.38 * valueNoise3(vec3f(xz.x * 13.0 + 3.1, 1.7, xz.y * 13.0 - 2.4));
-  let bDrift = xz + vec2f(sin(time * 0.11) * 0.008, cos(time * 0.09) * 0.008);
-  let fineB = voronoiSphereMeters(bDrift, 0.030, 37, 1.00);
+  // Silky, plush, fine-grained micro-foam layer (zero stretched polka-dot domes — pure soft whipped foam!)
+  let drift = vec2f(time * 0.018, -time * 0.014);
+  let m1 = 0.52 + 0.48 * valueNoise3(vec3f((xz.x + drift.x) * 4.6, 1.3, (xz.y + drift.y) * 4.6));
+  let m2 = 0.68 + 0.32 * valueNoise3(vec3f((xz.x - drift.y) * 11.5 + 3.1, 2.7, (xz.y + drift.x) * 11.5 - 2.4));
+  let microSuds = (valueNoise3(vec3f(xz.x * 36.0, 4.1, xz.y * 36.0)) - 0.5) * 0.0032
+                + (valueNoise3(vec3f(xz.x * 74.0, 7.3, xz.y * 74.0)) - 0.5) * 0.0014;
 
-  let bubbleMask = smoothstep(0.02, 0.24, pile) * duckCradle;
-  let basePillow = pile * 0.056 * m1 * m2 * duckCradle;
-  let h = waterY + sampleWaveH(xz) + basePillow + fineB.x * 0.42 * bubbleMask;
+  let edgeEase = smoothstep(0.01, 0.32, pile);
+  let basePillow = pile * 0.032 * m1 * m2 * duckCradle + 0.007 * edgeEase * duckCradle;
+  let h = waterY + sampleWaveH(xz) + basePillow + microSuds * edgeEase;
   let col = sd.rgb / max(sd.a, 0.001);
-  return FoamSample(h, pile, fineB.y, 0.0, col);
+  return FoamSample(h, pile, m1 * m2, 0.0, col);
 }
 
 // Smooth 3D pure-white whipped-foam cloud FBM (organic plump marshmallow/suds lobes — no flat sheets!)
@@ -243,8 +244,8 @@ fn sdOverflowFoam(p: vec3f, waterY: f32, time: f32) -> f32 {
     let outDir = outVec / max(length(outVec), 0.001);
     let rimInXZ = vec2f(spineX, 0.0) + outDir * (TUB_INNER_R - 0.075);
     let rimPile = max(0.0, sampleSurfDye2D(rimInXZ).a - 1.0);
-    let rimTop = waterY + rimPile * 0.072;
-    let overAmt = clamp((rimTop - (TUB_TOP_Y - 0.045)) * 7.2, 0.0, 1.0);
+    let rimTop = waterY + rimPile * 0.044;
+    let overAmt = clamp((rimTop - (TUB_TOP_Y - 0.028)) * 8.0, 0.0, 1.0);
     if (overAmt > 0.015) {
       // Independent organic spill tongues along the true 3D perimeter (varies smoothly along X & Z!)
       let rimP = vec3f(spineX + outDir.x * TUB_OUTER_R, TUB_TOP_Y, outDir.y * TUB_OUTER_R);
@@ -290,52 +291,52 @@ fn shadePureWhiteFoam(p: vec3f, N: vec3f, rd: vec3f) -> vec3f {
   return col;
 }
 
-// Shade a single big crystal-transparent iridescent 3D soap bubble perched atop the creamy foam!
+// Shade a delicate, crystal-transparent iridescent 3D soap bubble perched atop the soft white foam layer!
 fn shadeSoapBubble(ro: vec3f, rd: vec3f, center: vec3f, rad: f32, tNear: f32, tFar: f32, tOpaque: f32, bgCol: vec3f, tintCol: vec3f, time: f32) -> vec3f {
   let pF = ro + rd * tNear;
   let N = normalize(pF - center);
   let ndv = max(dot(N, -rd), 0.0);
 
-  // Crystal-clear center (~95% see-through!) with crisp glassy soap-film rim Fresnel
-  let fres = 0.04 + 0.92 * pow(1.0 - ndv, 2.8);
-  let rimRing = pow(1.0 - ndv, 2.0);
+  // Ultra-transparent glass-thin center (~96% see-through!) with crisp soap-film rim Fresnel
+  let fres = 0.025 + 0.90 * pow(1.0 - ndv, 3.0);
+  let rimRing = pow(1.0 - ndv, 2.15);
 
-  // Delicate Newton-ring thin-film soap iridescence (pastel cyan / rose / gold / violet)
-  let filmThick = 1.55 + 0.52 * sin(pF.x * 20.0 + pF.y * 16.0 - time * 0.55)
-                + 0.32 * cos(pF.z * 24.0 + time * 0.42);
+  // Subtle realistic thin-film soap iridescence along the grazing edge
+  let filmThick = 1.48 + 0.46 * sin(pF.x * 19.0 + pF.y * 15.0 - time * 0.50)
+                + 0.28 * cos(pF.z * 22.0 + time * 0.38);
   let cosThetaT = sqrt(max(0.06, 1.0 - (1.0 - ndv * ndv) * 0.56));
   let phase = 6.28318 * (filmThick * cosThetaT);
-  let soapIri = 0.52 + 0.48 * cos(phase + vec3f(0.0, 2.094, 4.188));
+  let soapIri = 0.54 + 0.46 * cos(phase + vec3f(0.0, 2.094, 4.188));
 
   let envR = sampleJellyEnv(reflect(rd, N));
   let H1 = normalize(SUN_DIR - rd);
   let H2 = normalize(normalize(vec3f(-0.68, 0.56, 0.48)) - rd);
-  let specSharp = pow(max(dot(N, H1), 0.0), 310.0) * 4.2;
-  let specSoft  = pow(max(dot(N, H1), 0.0), 34.0) * 0.26;
-  let specFill  = pow(max(dot(N, H2), 0.0), 150.0) * 1.65;
+  let specSharp = pow(max(dot(N, H1), 0.0), 340.0) * 5.0;
+  let specSoft  = pow(max(dot(N, H1), 0.0), 40.0) * 0.16;
+  let specFill  = pow(max(dot(N, H2), 0.0), 170.0) * 1.65;
 
-  // Crisp glassy rim refraction contrast so clear bubbles pop cleanly right over bright white foam!
-  let rimTint = mix(vec3f(0.76, 0.84, 0.94), clamp(tintCol, vec3f(0.45), vec3f(1.0)), 0.32);
-  var col = bgCol * mix(vec3f(0.992), rimTint, rimRing * 0.58);
+  // Crisp glassy cool-tinted rim outline so clear transparent bubbles read cleanly right over snow-white foam!
+  let rimTint = mix(vec3f(0.56, 0.68, 0.78), clamp(tintCol, vec3f(0.42), vec3f(0.95)), 0.22);
+  var col = bgCol * mix(vec3f(0.996), rimTint, rimRing * 0.68);
 
-  // Subtle back-wall internal reflection when the far hemisphere sits above the opaque foam bed
+  // Subtle back-wall internal glint when the far hemisphere sits above the foam bed
   if (tFar < tOpaque) {
     let pB = ro + rd * tFar;
     let NB = normalize(center - pB);
     let ndvB = max(dot(NB, -rd), 0.0);
-    let backSpec = pow(max(dot(NB, H1), 0.0), 150.0) * 0.62;
-    col += soapIri * pow(1.0 - ndvB, 2.8) * 0.18 + SUN_COL * backSpec * 0.38;
+    let backSpec = pow(max(dot(NB, H1), 0.0), 170.0) * 0.52;
+    col += soapIri * pow(1.0 - ndvB, 3.0) * 0.16 + SUN_COL * backSpec * 0.34;
   }
 
-  // Blend glassy softbox reflection & pastel iridescent soap film cleanly on the bubble shell
-  let shellCol = mix(envR * 0.96, soapIri * 1.15, 0.48);
-  col = mix(col, shellCol, fres * 0.72);
-  col += soapIri * rimRing * 0.36;
-  col += SUN_COL * (specSharp + specSoft) * 0.72 + vec3f(0.97, 0.99, 1.0) * specFill * 0.66;
+  // Feather-light reflective soap film + pinpoint studio softbox catchlights
+  let shellCol = mix(envR * 0.94, soapIri * 1.08, 0.40);
+  col = mix(col, shellCol, fres * 0.62);
+  col += soapIri * rimRing * 0.34;
+  col += SUN_COL * (specSharp + specSoft) * 0.74 + vec3f(0.97, 0.99, 1.0) * specFill * 0.66;
   return col;
 }
 
-// Back-to-front exact 2D DDA sweep over a non-overlapping layer of big transparent 3D soap bubbles!
+// Back-to-front exact 2D DDA sweep over an airy, organically clustered layer of transparent 3D soap bubbles!
 fn compositeBubbleLayer(
   ro: vec3f, rd: vec3f, tStart: f32, tEnd: f32, tOpaque: f32,
   waterY: f32, time: f32,
@@ -363,27 +364,33 @@ fn compositeBubbleLayer(
   var tTrav = 0.0;
   for (var iter = 0; iter < 18; iter = iter + 1) {
     let h = hash33(vec3u(vec3i(cell.x + 2048, cell.y + 2048, seedZ)));
-    if (h.z < density) {
-      let sz = h.z / max(density, 0.01);
+    let margin0 = min(maxR + 0.002, cellSize * 0.45);
+    let span0 = max(0.0, cellSize - 2.0 * margin0);
+    let cx0 = f32(cell.x) * cellSize + margin0 + h.x * span0;
+    let cz0 = f32(cell.y) * cellSize + margin0 + h.y * span0;
+    // Organic patchy cluster mask so transparent bubbles gather naturally with calm smooth foam breathing between them
+    let cluster = smoothstep(0.28, 0.72, valueNoise3(vec3f(cx0 * 3.4, f32(seedZ) * 0.13, cz0 * 3.4)));
+    let localDensity = density * (0.28 + 0.72 * cluster);
+    if (h.z < localDensity) {
+      let sz = h.z / max(localDensity, 0.01);
       var rad = mix(minR, maxR, sz);
-      // Keep sphere strictly inside its cell -> zero boundary clipping!
       let margin = min(rad + 0.002, cellSize * 0.46);
       let span = max(0.0, cellSize - 2.0 * margin);
       let cx = f32(cell.x) * cellSize + margin + h.x * span;
       let cz = f32(cell.y) * cellSize + margin + h.y * span;
 
-      let dPill = sdPillXZ(vec2f(cx, cz), TUB_HALF_SEG, TUB_INNER_R - rad * 0.80);
+      let dPill = sdPillXZ(vec2f(cx, cz), TUB_HALF_SEG, TUB_INNER_R - rad * 0.82);
       let dDuck = length(vec2f(cx, cz) - u.duckPos.xz);
-      if (dPill < 0.0 && dDuck > 0.072) {
+      if (dPill < 0.0 && dDuck > 0.082) {
         let sd = sampleSurfDye2D(vec2f(cx, cz));
         let thick = max(0.0, sd.a - 1.0);
         if (thick > 0.08) {
           rad *= smoothstep(0.06, 0.42, thick);
-          if (rad > 0.014) {
-            let m1 = 0.46 + 0.54 * valueNoise3(vec3f(cx * 5.2, time * 0.09, cz * 5.2));
-            let baseY = waterY + sampleWaveH(vec2f(cx, cz)) + thick * 0.036 * m1 + yLift
-                      + sin(time * 1.45 + h.x * 6.283 + h.y * 3.14) * 0.003;
-            let center = vec3f(cx, baseY + rad * 0.56, cz);
+          if (rad > 0.012) {
+            // Sit snugly right on the exact top crest of the soft white foam layer (never buried or floating!)
+            let foamTop = evalFoamSurface(vec2f(cx, cz), waterY, time).topY;
+            let bob = sin(time * 1.35 + h.x * 6.283 + h.y * 3.14) * 0.0022;
+            let center = vec3f(cx, foamTop + rad * 0.58 + yLift + bob, cz);
 
             let oc = ro - center;
             let b = dot(oc, rd);
@@ -1243,18 +1250,34 @@ fn shadeDarkTub(p: vec3f, gN: vec3f, V: vec3f, waterY: f32, time: f32) -> vec3f 
 
   col += (SUN_COL * (aniso1 * 0.42 + specTight * 0.48) + vec3f(0.92, 0.97, 1.0) * specFill) * steelF0 * bowlAO;
 
-  // Crisp luminous Voronoi water caustics gleaming across the submerged brushed-steel basin!
+  // Crisp luminous Voronoi water caustics gleaming across sunlit open areas of the submerged steel basin!
+  // Bubbles & foam covering the water surface block direct sunlight -> no caustics + soft diffused shade below!
   if (submerge > 0.01) {
     let depth = max(0.0, waterY - p.y);
     let cPos = p.xz + SUN_DIR.xz * (depth / max(SUN_DIR.y, 0.25));
-    let cRGB = calcWaterCausticsRGB(cPos, waterY, time);
-    let dyeSample = sampleDye3D(vec3f(p.x, min(waterY - 0.02, p.y + 0.06), p.z));
-    let dyeNorm = dyeSample.rgb / max(dyeSample.a, 0.001);
-    let dyeTint = pow(clamp(dyeNorm, vec3f(0.0), vec3f(1.0)), vec3f(1.6));
-    let clarity = exp(-dyeSample.a * 0.48);
-    let causticTint = mix(vec3f(0.72, 0.94, 1.0), dyeTint * 1.45, clamp(dyeSample.a * 0.80, 0.0, 0.92));
-    let upMask = 0.28 + 0.72 * clamp(N0.y * 0.8 + 0.2, 0.0, 1.0);
-    col += cRGB * causticTint * (submerge * upMask * (0.16 + 0.30 * clarity));
+    // 5-tap penumbra lookup of surface foam/bubble coverage right where the sun enters the water
+    let s0 = sampleSurfDye2D(cPos).a;
+    let s1 = sampleSurfDye2D(cPos + vec2f(0.045, 0.0)).a;
+    let s2 = sampleSurfDye2D(cPos - vec2f(0.045, 0.0)).a;
+    let s3 = sampleSurfDye2D(cPos + vec2f(0.0, 0.045)).a;
+    let s4 = sampleSurfDye2D(cPos - vec2f(0.0, 0.045)).a;
+    let foamCover = s0 * 0.40 + (s1 + s2 + s3 + s4) * 0.15;
+
+    // Foam & bubble blanket completely blocks direct refracted caustics and casts a soft cozy floor shadow
+    let causticLight = 1.0 - smoothstep(0.24, 0.88, foamCover);
+    let foamFloorShade = mix(1.0, 0.62, smoothstep(0.62, 1.35, foamCover) * submerge);
+    col *= foamFloorShade;
+
+    if (causticLight > 0.005) {
+      let cRGB = calcWaterCausticsRGB(cPos, waterY, time);
+      let dyeSample = sampleDye3D(vec3f(p.x, min(waterY - 0.02, p.y + 0.06), p.z));
+      let dyeNorm = dyeSample.rgb / max(dyeSample.a, 0.001);
+      let dyeTint = pow(clamp(dyeNorm, vec3f(0.0), vec3f(1.0)), vec3f(1.6));
+      let clarity = exp(-dyeSample.a * 0.48);
+      let causticTint = mix(vec3f(0.72, 0.94, 1.0), dyeTint * 1.45, clamp(dyeSample.a * 0.80, 0.0, 0.92));
+      let upMask = 0.28 + 0.72 * clamp(N0.y * 0.8 + 0.2, 0.0, 1.0);
+      col += cRGB * causticTint * (submerge * upMask * causticLight * (0.16 + 0.30 * clarity));
+    }
   }
 
   return col;
@@ -1816,7 +1839,9 @@ fn fs_main(in: VsOut) -> FragOut {
             let cloudScatter = dens * 3.1;
 
             let depthBelow = clamp(wH - p.y, 0.0, 0.65);
-            let sunDepth = exp(-depthBelow * (0.75 + dens * 1.05));
+            let foamAbove = sampleSurfDye2D(p.xz + SUN_DIR.xz * (depthBelow / max(SUN_DIR.y, 0.25))).a;
+            let foamSunBlock = mix(1.0, 0.42, smoothstep(0.65, 1.40, foamAbove));
+            let sunDepth = exp(-depthBelow * (0.75 + dens * 1.05)) * foamSunBlock;
 
             let stepTrans = exp(-(baseExt + colorAbsorb + vec3f(aeration * 0.72)) * dt);
             let inLight = vec3f(0.38, 0.40, 0.44) + SUN_COL * (0.64 * sunDepth);
@@ -1922,30 +1947,20 @@ fn fs_main(in: VsOut) -> FragOut {
         let hF = evalFoamSurface(pf.xz + vec2f(0.0, fe), waterY, time).topY;
         let fN = normalize(vec3f(hL - hR, 2.0 * fe, hB - hF));
 
-        // Sculpted plump glossy bubble-bath shading: true spherical light falloff, deep soft seams & iridescent soap sheen!
-        let tintLin = pow(clamp(fsC.col, vec3f(0.0), vec3f(1.0)), vec3f(1.85));
-        let foamAlbedo = mix(vec3f(0.76, 0.79, 0.84), tintLin * 0.82, 0.40);
-        let ndl = max(dot(fN, SUN_DIR), 0.0);
-        let wrapDiff = max(dot(fN, SUN_DIR) + 0.18, 0.0) / 1.18;
-        let skyFill = mix(vec3f(0.28, 0.34, 0.44), vec3f(0.72, 0.74, 0.79), 0.5 + 0.5 * fN.y);
+        // Silky, velvety pure-white micro-foam layer (clean whipped suds — zero grey polka-dots!)
+        let tintLin = pow(clamp(fsC.col, vec3f(0.0), vec3f(1.0)), vec3f(1.9));
+        let foamAlbedo = mix(vec3f(0.92, 0.94, 0.96), tintLin * 0.96, 0.14);
+        let wrapDiff = max(dot(fN, SUN_DIR) + 0.30, 0.0) / 1.30;
+        let skyFill = mix(vec3f(0.42, 0.49, 0.56), vec3f(0.80, 0.84, 0.88), 0.5 + 0.5 * fN.y);
         let ndv = max(dot(fN, -rd), 0.0);
-        let fres = pow(1.0 - ndv, 2.8);
-        let envRefl = sampleJellyEnv(reflect(rd, fN));
+        let rim = pow(1.0 - ndv, 2.5) * 0.14;
+        // Delicate fine whipped-foam micro-grain & soft waterline depth AO
+        let micro = (valueNoise3(pf * 115.0) - 0.5) * 0.055;
+        let puffAO = mix(0.86, 1.0, clamp(fsC.bubble, 0.0, 1.0));
+        let depthAO = mix(0.84, 1.0, smoothstep(0.0, 0.036, pf.y - waterY));
 
-        let H = normalize(SUN_DIR - rd);
-        let H2 = normalize(normalize(vec3f(-0.68, 0.56, 0.48)) - rd);
-        let specCrown = pow(max(dot(fN, H), 0.0), 140.0) * (0.45 + 1.55 * fsC.hero);
-        let specFill  = pow(max(dot(fN, H2), 0.0), 75.0) * (0.24 + 0.55 * fsC.hero);
-        // Delicate pastel soap-film iridescence along the round bubble rims!
-        let iriPhase = ndv * 5.8 + (pf.x * 7.0 - pf.z * 6.0);
-        let soapIri = vec3f(0.5 + 0.5 * sin(iriPhase), 0.5 + 0.5 * sin(iriPhase + 2.1), 0.5 + 0.5 * sin(iriPhase + 4.2));
-        let seamAO = mix(0.48, 1.0, smoothstep(0.04, 0.62, fsC.bubble));
-        let depthAO = mix(0.74, 1.0, smoothstep(0.0, 0.055, pf.y - waterY));
-
-        var foamCol = foamAlbedo * (skyFill * 0.56 + SUN_COL * (wrapDiff * 0.46 + ndl * 0.14)) * seamAO * depthAO;
-        foamCol = mix(foamCol, envRefl * 0.92, fres * (0.18 + 0.28 * fsC.hero));
-        foamCol += soapIri * fres * (0.28 * fsC.hero);
-        foamCol += SUN_COL * specCrown * 0.72 + vec3f(0.97, 0.99, 1.0) * specFill * 0.52;
+        var foamCol = (foamAlbedo + micro) * (skyFill * 0.58 + SUN_COL * (wrapDiff * 0.48)) * puffAO * depthAO;
+        foamCol += vec3f(0.96, 0.98, 1.0) * rim;
 
         let alpha = smoothstep(0.015, 0.14, fsC.pile);
         finalCol = mix(finalCol, foamCol, alpha);
@@ -1955,16 +1970,16 @@ fn fs_main(in: VsOut) -> FragOut {
       }
     }
 
-    // 3c. BIG CRYSTAL-TRANSPARENT IRIDESCENT 3D SOAP BUBBLES PERCHED ATOP THE FOAM CLOUD!
-    let bubBox = intersectBox(ro, invRd, vec3f(-1.12, waterY, -0.58), vec3f(1.12, max(waterY + 0.38, TUB_TOP_Y + 0.24), 0.58));
+    // 3c. AIRY, DELICATE CRYSTAL-TRANSPARENT 3D SOAP BUBBLES PERCHED LIGHTLY ON THE SOFT FOAM LAYER!
+    let bubBox = intersectBox(ro, invRd, vec3f(-1.12, waterY, -0.58), vec3f(1.12, max(waterY + 0.32, TUB_TOP_Y + 0.20), 0.58));
     if (bubBox.y > max(bubBox.x, 0.0)) {
       let bStart = max(bubBox.x, 0.005);
       let bEnd = min(bubBox.y, tOpaque);
       if (bEnd > bStart) {
-        // Layer 1: Medium airy transparent soap bubbles (4.0 - 6.8 cm wide) nestled atop the creamy foam bed
-        finalCol = compositeBubbleLayer(ro, rd, bStart, bEnd, tOpaque, waterY, time, 0.082, 41, 0.020, 0.035, 0.88, 0.014, finalCol);
-        // Layer 2: Big jumbo crystal-transparent hero soap bubbles (7.0 - 12.2 cm wide!) perched proud on top!
-        finalCol = compositeBubbleLayer(ro, rd, bStart, bEnd, tOpaque, waterY, time, 0.136, 73, 0.035, 0.060, 0.82, 0.026, finalCol);
+        // Layer 1: Delicate small-to-medium transparent soap bubbles (3.0 - 5.6 cm) nestled softly into the foam
+        finalCol = compositeBubbleLayer(ro, rd, bStart, bEnd, tOpaque, waterY, time, 0.068, 41, 0.015, 0.028, 0.58, -0.003, finalCol);
+        // Layer 2: Occasional graceful crystal-clear hero soap bubbles (6.0 - 9.8 cm) resting lightly on top
+        finalCol = compositeBubbleLayer(ro, rd, bStart, bEnd, tOpaque, waterY, time, 0.138, 73, 0.030, 0.049, 0.40, 0.004, finalCol);
       }
     }
   }

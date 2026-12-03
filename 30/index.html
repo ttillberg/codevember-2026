@@ -43,6 +43,22 @@
           <path d="M3 3v5h5"/>
         </svg>
       </button>
+      <div class="settings-wrap">
+        <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings" aria-expanded="false" aria-haspopup="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <div class="settings-pop" id="settings-pop" role="dialog" aria-label="Render settings" hidden>
+          <span class="settings-label">DPR</span>
+          <div class="dpr-group" role="group" aria-label="Device pixel ratio">
+            <button class="dpr-btn" type="button" data-dpr="1" aria-pressed="false">1×</button>
+            <button class="dpr-btn active" type="button" data-dpr="1.5" aria-pressed="true">1.5×</button>
+            <button class="dpr-btn" type="button" data-dpr="2" aria-pressed="false">2×</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 3D-tracked onboarding tooltips (dismiss cleanly on interaction) -->
