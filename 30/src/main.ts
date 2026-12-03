@@ -1772,10 +1772,10 @@ async function init() {
         // Short click/tap inside the bath -> click duck to squeak, click drain valve to toggle, else drop held bomb!
         if (hitTestDuck(e.clientX, e.clientY)) {
           sound.triggerSqueak();
-          duckSquish = 1.0;
-          duckVel[1] -= 0.95;
-          duckYawVel += (Math.random() > 0.5 ? 1 : -1) * 2.2;
-          pendingSplash = { pos: [duckPos[0], effectiveWaterY, duckPos[2]], rad: 0.11 };
+          duckSquish = 0.45;
+          duckVel[1] -= 0.18;
+          duckYawVel += (Math.random() > 0.5 ? 1 : -1) * 0.45;
+          pendingSplash = { pos: [duckPos[0], effectiveWaterY, duckPos[2]], rad: 0.055 };
         } else if (hitTestDrain(e.clientX, e.clientY)) {
           setDrain(!drainOn);
           sound.triggerSplash(0.32);
