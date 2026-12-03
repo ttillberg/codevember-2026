@@ -18,6 +18,8 @@ export const PITCH = (2 * HALF) / GRID;
 /** Where fan i stands: row 0 is the far one (-z), column 0 the left one (-x). */
 export const fanAt = (i: number) => [((i % GRID) - (GRID - 1) / 2) * PITCH, (Math.floor(i / GRID) - (GRID - 1) / 2) * PITCH];
 const MARGIN = 0.012;
+// the net over the fans stands this far over the plate, and is the floor the cloth comes down on
+export const NET = new URLSearchParams(location.search).has('drum') ? 0 : 0.09;
 const COUNT = N * N; // vertices in one cloth
 /** How many cloths, ?cloths=1 … 8. */
 export const CLOTHS = Math.min(Math.max(Math.round(Number(new URLSearchParams(location.search).get('cloths')) || 4), 1), 8);
@@ -63,6 +65,7 @@ export const params = {
   swirl: uniform(0.7), // how much of the drum's turning the air in it has: this is what flings cloth out that the wall never touched
   lifter: uniform(0.16), // how far the drum's three ribs stand in from its wall
   grip: uniform(40), // how fast cloth on the drum's wall takes the wall's speed, 1/s
+  dizzyFrom: uniform(1.7), // m/s round the tub or the drum: over this a cloth is going round too fast for its liking
   swing: uniform(0), // the swing's phase as this frame starts
   swingGrip: uniform(60), // how fast cloth lying on the swing takes its speed, 1/s
   swingRub: uniform(20), // and how fast it stops sliding along it
@@ -75,6 +78,9 @@ export const params = {
 /** Each fan's level, 0 off, 1 the usual, and its puff: a burst in m/s on top of that. The page eases the one and lets the other die away. */
 export const fanLevel = Array.from({ length: FANS }, () => uniform(0));
 export const fanPuff = Array.from({ length: FANS }, () => uniform(0));
+// the balloons (balloons.ts moves them): where each is, and in w how big. The cloth is kept out
+export const BALLOON_SLOTS = 8;
+export const balloonAt = uniformArray(Array.from({ length: BALLOON_SLOTS }, () => new THREE.Vector4(0, -99, 0, 0)), 'vec4');
 
 const dt = uniform(STEP / SUBSTEPS);
 
@@ -97,9 +103,14 @@ export const TUBE_RADIUS = 0.18;
 export const TUBE_FLOW = 5;
 const WALL = HALF - MARGIN;
 
-// The second room: a box like the first, `ROOM_X` to the right. Above `DECK` it is a box; below, only the tub is
-// room, a cone standing on its small end that turns about its own axis.
+// The second room: a box like the first, `ROOM_X` to the right and half a metre lower, by `ROOM_Y`. In its own frame,
+// above `DECK` it is a box; below, only the tub is room, a cone standing on its small end that turns about its own axis.
 export const ROOM_X = 2.3;
+export const ROOM_Y = -0.5;
+const ROOM = new THREE.Vector3(ROOM_X, ROOM_Y, 0);
+// a mirror ball hangs in it, and the cloth goes round it
+export const BALL_AT = new THREE.Vector3(ROOM_X - 0.5, ROOM_Y + HALF - 0.3, 0.5);
+export const BALL = 0.13;
 const SPLIT = ROOM_X / 2; // left of this is the first room's air, right of it the second's
 export const DECK = 0;
 export const TUB_LOW = 0.3; // the tub's radius at its floor. Cloth going round at r climbs the wall once spin² r is over gravity / the slope, 15
@@ -112,16 +123,18 @@ type Tube = {
   path: THREE.CatmullRomCurve3;
   from: THREE.Vector3; fromDir: THREE.Vector3; fromRoom: number; // where it takes the cloth in, which way, and in which room
   to: THREE.Vector3; toDir: THREE.Vector3; toRoom: number; // and where it lets it out
+  draw?: number; // how much further than the others its mouth draws from
 };
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const line = (points: number[][]) => new THREE.CatmullRomCurve3(points.map(([x, y, z]) => V(x, y, z)), false, 'centripetal');
-// the long one leaves the second room by its right wall, just over the deck, comes down a spiral of one and three
-// quarter turns, and goes round the back of both rooms to the first one's back wall
-const MOUTH = 0.4; // how high over the deck: what the tub throws out slides along the deck, and has to be within reach
+// the long one leaves the second room by its right wall, just over the deck, climbs a spiral of one and three
+// quarter turns, and goes round the back of both rooms into the first one's back wall, high up
+const MOUTH = ROOM_Y + 0.4; // 0.4 over the deck: what the tub throws out hangs there, and has to be within reach
+const TOP = 0.72; // where the spiral ends
 const spiral: number[][] = [];
 for (let k = 0; k <= 14; k++) {
   const a = -Math.PI / 2 + (k * Math.PI) / 4;
-  spiral.push([3.95 + 0.42 * Math.cos(a), MOUTH - (k / 14) * (MOUTH + 0.7), 0.42 + 0.42 * Math.sin(a)]);
+  spiral.push([3.95 + 0.42 * Math.cos(a), MOUTH + (k / 14) * (TOP - MOUTH), 0.42 + 0.42 * Math.sin(a)]);
 }
 export const tubes: Tube[] = !TUBE
   ? []
@@ -141,21 +154,23 @@ export const tubes: Tube[] = !TUBE
         {
           // the slide: up through the first room's lid, over, and down through the second's onto the tub
           path: line([
-            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.35, 0], [0.55, 1.72, -0.2], [1.15, 1.8, 0.25], [1.8, 1.75, -0.2],
-            [ROOM_X, 1.4, 0], [ROOM_X, 1, 0], [ROOM_X, 0.8, 0],
+            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.35, 0], [0.55, 1.72, -0.2], [1.15, 1.8, 0.25], [1.8, 1.55, -0.2],
+            [ROOM_X, 1.05, 0], [ROOM_X, ROOM_Y + 1.25, 0], [ROOM_X, ROOM_Y + 1, 0], [ROOM_X, ROOM_Y + 0.8, 0],
           ]),
           from: V(0.3, HALF, 0), fromDir: V(0, 1, 0), fromRoom: 0,
-          to: V(ROOM_X, HALF, 0), toDir: V(0, -1, 0), toRoom: 1,
+          to: V(ROOM_X, ROOM_Y + HALF, 0), toDir: V(0, -1, 0), toRoom: 1,
+          draw: 1.25,
         },
         {
           path: line([
             [ROOM_X + 0.8, MOUTH, 0], [ROOM_X + HALF, MOUTH, 0], [ROOM_X + 1.32, MOUTH, 0],
             ...spiral,
-            [3.53, -0.7, -0.3], [3.55, -0.7, -0.95], [3.2, -0.7, -1.42], [2.5, -0.7, -1.45], [1.5, -0.68, -1.45], [0.85, -0.62, -1.45],
-            [0.4, -0.58, -1.35], [0.2, -0.55, -1], [0.2, -0.55, -0.8],
+            [3.53, TOP, -0.3], [3.55, 0.7, -0.95], [3.2, 0.64, -1.42], [2.5, 0.56, -1.45], [1.5, 0.46, -1.45], [0.6, 0.38, -1.45],
+            [0, 0.33, -1.4], [-0.38, 0.3, -1.22], [-0.4, 0.3, -1], [-0.4, 0.3, -0.8],
           ]),
           from: V(ROOM_X + HALF, MOUTH, 0), fromDir: V(1, 0, 0), fromRoom: 1,
-          to: V(0.2, -0.55, -HALF), toDir: V(0, 0, 1), toRoom: 0,
+          draw: 1.6, // across half the room: what the tub's fan leaves hanging over its middle has to drift to this wall
+          to: V(-0.4, 0.3, -HALF), toDir: V(0, 0, 1), toRoom: 0,
         },
       ];
 // all their lines as one run of points, each tube's cut into pieces about 0.15 long; `joints` are where one tube's
@@ -198,7 +213,7 @@ const byMouth = (p: any) =>
 const tubWall = (y: any) => y.sub(FLOOR).mul(TUB_SLOPE).add(TUB_LOW);
 const inBox = (q: any) => max(max(abs(q.x), abs(q.z)), q.y).lessThanEqual(WALL + 1e-4);
 const inSecond = (p: any) => {
-  const q = p.sub(vec3(ROOM_X, 0, 0));
+  const q = p.sub(vec3(ROOM.x, ROOM.y, 0));
   return inBox(q).and(q.y.greaterThanEqual(DECK - 1e-4).or(length(q.xz).lessThanEqual(tubWall(q.y).sub(MARGIN - 1e-4))));
 };
 /** In no room: in a tube, since there is nowhere else out there. */
@@ -210,6 +225,7 @@ export const roomOf = (x: number, y: number, z: number, slack = MARGIN + 1e-4) =
   if (Math.max(Math.abs(x), Math.abs(z), y) <= reach) return 0;
   if (!PARK) return -1;
   const dx = x - ROOM_X;
+  y -= ROOM_Y;
   if (Math.max(Math.abs(dx), Math.abs(z), y) > reach) return -1;
   return y >= DECK - slack || Math.hypot(dx, z) <= TUB_LOW + (y - FLOOR) * TUB_SLOPE - MARGIN + slack ? 1 : -1;
 };
@@ -318,13 +334,14 @@ const air = Fn(([p]: [any]) => {
 
   if (PARK) {
     // the tub stirs its air round with it, and some way up over its rim
-    const fade = float(1).sub(smoothstep(DECK, DECK + 0.5, p.y)).mul(select(p.x.greaterThan(SPLIT), float(1), float(0)));
+    const high = p.y.sub(ROOM_Y).toVar(); // in the second room's own frame
+    const fade = float(1).sub(smoothstep(DECK, DECK + 0.5, high)).mul(select(p.x.greaterThan(SPLIT), float(1), float(0)));
     u.addAssign(vec3(p.z, 0, p.x.sub(ROOM_X).negate()).mul(params.spin.mul(params.swirl).mul(fade)));
     // and the fan in its floor. The tub is a barrel to it: the air has nowhere to go but up, so it does not tire
     // before the deck, and is spent a little way over it. That is where what it shoots out is left hanging
-    const g = p.sub(vec3(ROOM_X, FLOOR, 0)).toVar();
-    const span = tubWall(p.y.min(DECK)).add(max(p.y.sub(DECK), 0).mul(0.5)).toVar();
-    const column = exp(g.x.mul(g.x).add(g.z.mul(g.z)).div(span.mul(span)).negate()).mul(float(1).sub(smoothstep(DECK + 0.1, DECK + 0.8, p.y)));
+    const g = p.sub(vec3(ROOM_X, ROOM_Y + FLOOR, 0)).toVar();
+    const span = tubWall(high.min(DECK)).add(max(high.sub(DECK), 0).mul(0.5)).toVar();
+    const column = exp(g.x.mul(g.x).add(g.z.mul(g.z)).div(span.mul(span)).negate()).mul(float(1).sub(smoothstep(DECK + 0.1, DECK + 0.8, high)));
     u.y.addAssign(params.geyser.mul(column).mul(select(p.x.greaterThan(SPLIT), float(1), float(0))));
   }
 
@@ -336,7 +353,7 @@ const air = Fn(([p]: [any]) => {
     const mouth = tube.from.clone().addScaledVector(tube.fromDir, 0.05);
     const to = vec3(mouth.x, mouth.y, mouth.z).sub(p).toVar();
     const far = dot(to, to).toVar();
-    const reach = params.tubeReach.mul(params.tubeReach);
+    const reach = params.tubeReach.mul(params.tubeReach).mul((tube.draw ?? 1) ** 2);
     u.addAssign(to.div(max(far.sqrt(), 1e-4)).mul(params.tube.mul(reach.div(far.add(reach))).mul(here(tube.fromRoom))));
     const out = vec3(tube.toDir.x, tube.toDir.y, tube.toDir.z);
     const from = p.sub(vec3(tube.to.x, tube.to.y, tube.to.z)).toVar();
@@ -538,8 +555,27 @@ const solve = Fn(() => {
     });
   }
 
+  if (PARK) {
+    const rel = p.sub(vec3(BALL_AT.x, BALL_AT.y, BALL_AT.z)).toVar();
+    const d = max(length(rel), 1e-6).toVar();
+    If(d.lessThan(BALL + 0.01), () => {
+      p.addAssign(rel.mul(float(BALL + 0.01).div(d).sub(1)));
+    });
+  }
+
+  if (!DRUM) {
+    for (let b = 0; b < BALLOON_SLOTS; b++) {
+      const ball = balloonAt.element(b) as any;
+      const rel = p.sub(ball.xyz).toVar();
+      const d = max(length(rel), 1e-6).toVar();
+      If(d.lessThan(ball.w), () => {
+        p.addAssign(rel.mul(ball.w.div(d).sub(1)));
+      });
+    }
+  }
+
   // the container: the room this stitch is in or nearest to, and a tube where that is nearer still
-  const inside = (clamp as any)(p, vec3(-WALL, FLOOR + MARGIN, -WALL), vec3(WALL, WALL, WALL)).toVar();
+  const inside = (clamp as any)(p, vec3(-WALL, FLOOR + NET + MARGIN, -WALL), vec3(WALL, WALL, WALL)).toVar();
   const touch = float(0).toVar();
   const riding = float(0).toVar(); // on a wall that is going somewhere: the drum's, the tub's
   if (DRUM) {
@@ -556,7 +592,7 @@ const solve = Fn(() => {
   if (PARK) {
     // The second room, in its own frame: the same box, but under the deck only the tub. A stitch in the deck goes
     // the shorter way out of it, up onto the deck or in to the tub's wall
-    const b = (clamp as any)(p.sub(vec3(ROOM_X, 0, 0)), vec3(-WALL, FLOOR + MARGIN, -WALL), vec3(WALL, WALL, WALL)).toVar();
+    const b = (clamp as any)(p.sub(vec3(ROOM.x, ROOM.y, 0)), vec3(-WALL, FLOOR + MARGIN, -WALL), vec3(WALL, WALL, WALL)).toVar();
     const carried = float(0).toVar();
     If(b.y.lessThan(DECK), () => {
       const r = max(length(b.xz), 1e-6).toVar();
@@ -573,7 +609,7 @@ const solve = Fn(() => {
       const onFloor = float(1).sub(smoothstep(FLOOR + MARGIN + 0.01, FLOOR + MARGIN + 0.08, b.y));
       carried.assign(max(onWall, onFloor).mul(select(b.y.lessThan(DECK - 1e-5), float(1), float(0))));
     });
-    const second = b.add(vec3(ROOM_X, 0, 0)).toVar();
+    const second = b.add(vec3(ROOM.x, ROOM.y, 0)).toVar();
     If(length(second.sub(p)).lessThan(length(inside.sub(p))), () => {
       inside.assign(second);
       riding.assign(carried);
@@ -618,8 +654,42 @@ const solve = Fn(() => {
   pos.element(instanceIndex).assign(vec4(p, 0));
 })().compute(TOTAL).setName('solve');
 
+// How each cloth is doing, for the face on it: x how much of a ride it is having, y how dizzy it is, z how long it
+// has lain still (0 … 1, three seconds to get there), w how startled. Read off five stitches round its middle,
+// once a frame, and eased, so a face does not flicker. `sense` is what was read: pace, pace round the tub, climb
+export const mood = instancedArray(CLOTHS, 'vec4');
+const sense = instancedArray(CLOTHS, 'vec4');
+const feel = Fn(() => {
+  const base = int(instanceIndex).mul(COUNT);
+  const p = vec3(0).toVar();
+  const v = vec3(0).toVar();
+  const pace = float(0).toVar();
+  for (const [dx, dy] of [[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14]]) {
+    const i = base.add((MID + dy) * N + MID + dx);
+    const w = vel.element(i).xyz;
+    p.addAssign(pos.element(i).xyz.div(5));
+    v.addAssign(w.div(5));
+    pace.addAssign(length(w).div(5));
+  }
+  const was = mood.element(instanceIndex).toVar();
+  // going round: in the tub, or anywhere in the drum
+  const q = p.sub(vec3(ROOM.x, ROOM.y, 0));
+  const inTub = PARK ? float(1).sub(smoothstep(DECK + 0.05, DECK + 0.25, q.y)).mul(float(1).sub(smoothstep(HALF, HALF + 0.05, max(abs(q.x), abs(q.z))))) : float(DRUM ? 1 : 0);
+  const round = (DRUM ? length(v.xy) : length(v.xz)).mul(inTub).toVar();
+  const whirl = smoothstep(params.dizzyFrom, params.dizzyFrom.add(1), round);
+  // quick to come on, slow to wear off: it is still dizzy when it comes out
+  const dizzy = was.y.add(whirl.sub(was.y).mul(select(whirl.greaterThan(was.y), float(STEP * 3), float(STEP * 0.6))));
+  const slow = float(1).sub(smoothstep(0.12, 0.3, pace));
+  const still = clamp(was.z.add(mix(float(-STEP * 2.5), float(STEP / 3), slow)), 0, 1);
+  const startled = max(smoothstep(2.2, 3.4, v.y), was.w.sub(STEP * 1.4));
+  const ride = was.x.add(smoothstep(0.8, 1.7, pace).sub(was.x).mul(STEP * 5));
+  mood.element(instanceIndex).assign(vec4(ride, dizzy, still, startled));
+  sense.element(instanceIndex).assign(vec4(pace, round, v.y, inTub));
+})().compute(CLOTHS).setName('feel');
+
 const frame: any[] = [];
 for (let s = 0; s < SUBSTEPS; s++) frame.push(s % TOUCH_EVERY ? integrate : integrateTouching, solve, ...(SWING ? [tock] : []));
+frame.push(feel);
 
 /** One 60th of a second. */
 export function step(renderer: THREE.WebGPURenderer) {
@@ -640,7 +710,7 @@ export function reset() {
     const [ox, oy, oz] = DRUM
       ? [Math.cos(turn) * 0.25, -0.3 + (c % 4) * 0.16, Math.sin(turn) * 0.4]
       : PARK && c % 2
-        ? [ROOM_X + Math.cos(turn) * 0.2, 0.45 + (c % 4) * 0.1, Math.sin(turn) * 0.2] // every other one starts over the tub
+        ? [ROOM_X + Math.cos(turn) * 0.2, ROOM_Y + 0.45 + (c % 4) * 0.1, Math.sin(turn) * 0.2] // every other one starts over the tub
         : CLOTHS > 1 ? [Math.cos(turn) * 0.35, -0.3 + (c % 4) * 0.28, Math.sin(turn) * 0.35] : [0.12, -0.25, -0.05];
     for (let y = 0; y < N; y++) {
       for (let x = 0; x < N; x++) {
@@ -658,6 +728,8 @@ reset();
 /** Read the cloths back, for checks: centre of mass, bounds, how far the weave is from its rest length. `each` has them one by one. */
 export async function probe(renderer: THREE.WebGPURenderer, deep = false) {
   const a = new Float32Array(await renderer.getArrayBufferAsync(pos.value));
+  const moods = new Float32Array(await renderer.getArrayBufferAsync(mood.value));
+  const senses = new Float32Array(await renderer.getArrayBufferAsync(sense.value));
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   type One = { headUp: number; spread: number; com: number[]; ymin: number; ymax: number; rmax: number; stretch: number; stretchMax: number; stretchAt: number[]; nan: number; piped: number; swung: number; rim: number; second: number };
   const each: One[] = [];
@@ -735,6 +807,7 @@ export async function probe(renderer: THREE.WebGPURenderer, deep = false) {
     stretch: mean((e) => e.stretch), stretchMax: r3(tightest.stretchMax), stretchAt: tightest.stretchAt,
     nan: each.reduce((sum, e) => sum + e.nan, 0),
     inside: r3(inside / TOTAL),
+    moods: Array.from(moods, r3), senses: Array.from(senses, r3),
     each: each.map((e) => ({ y: r3(e.com[1]), spread: r3(e.spread), headUp: r3(e.headUp), stretchMax: r3(e.stretchMax), piped: r3(e.piped), swung: r3(e.swung), rim: r3(e.rim), second: r3(e.second) })),
   };
 }
