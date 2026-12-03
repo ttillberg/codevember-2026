@@ -18,7 +18,8 @@ interface MusicTrack {
   pauseTimer: number | null;
 }
 
-const MUSIC_VOLUME = 0.40;
+const MUSIC_VOLUME = DEVICE.isMobile ? 0.07 : 0.40;
+const SFX_VOLUME = DEVICE.isMobile ? 0.55 : 1.0;
 const MUSIC_URLS: readonly string[] = [
   `${import.meta.env.BASE_URL}audio/labyrinth-act1.mp3?v=7`,
   `${import.meta.env.BASE_URL}audio/labyrinth-act2.mp3?v=7`,
@@ -118,7 +119,7 @@ export class LabyrinthSound {
       this.rollGain.gain.setTargetAtTime(0, now, 0.04);
     }
     if (this.sfxBus) {
-      this.sfxBus.gain.setTargetAtTime(on ? 1.0 : 0.0001, now, 0.04);
+      this.sfxBus.gain.setTargetAtTime(on ? SFX_VOLUME : 0.0001, now, 0.04);
     }
     if (this.musicMaster) {
       this.musicMaster.gain.setTargetAtTime(on && !this.backgrounded ? MUSIC_VOLUME : 0.0001, now, 0.12);
@@ -171,7 +172,7 @@ export class LabyrinthSound {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
-      if (this.sfxBus) this.sfxBus.gain.setTargetAtTime(1.0, now, 0.04);
+      if (this.sfxBus) this.sfxBus.gain.setTargetAtTime(SFX_VOLUME, now, 0.04);
       if (this.musicMaster) this.musicMaster.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.12);
       const active = this.musicTracks[this.currentAct];
       if (active) {
@@ -246,13 +247,23 @@ export class LabyrinthSound {
       }
       this.noiseBuf = nBuf;
 
-      // Master tactile SFX bus
+      // Master tactile SFX bus (on mobile, cut low rumble & match softer music headroom)
       const sfxBus = ctx.createGain();
-      sfxBus.gain.value = 1.0;
-      sfxBus.connect(ctx.destination);
+      sfxBus.gain.value = SFX_VOLUME;
+      if (DEVICE.isMobile) {
+        const sfxHp = ctx.createBiquadFilter();
+        sfxHp.type = 'highpass';
+        sfxHp.frequency.value = 240;
+        sfxHp.Q.value = 0.707;
+        sfxBus.connect(sfxHp);
+        sfxHp.connect(ctx.destination);
+      } else {
+        sfxBus.connect(ctx.destination);
+      }
       this.sfxBus = sfxBus;
 
-      // Two-act ElevenLabs soundtrack bus with gentle subterranean low-pass filter
+      // Four-act ElevenLabs soundtrack bus with gentle subterranean low-pass filter
+      // plus 24 dB/oct mobile speaker EQ to eliminate sub-bass rumble & chassis distortion
       const musicFilter = ctx.createBiquadFilter();
       musicFilter.type = 'lowpass';
       musicFilter.frequency.value = this.lastSubterranean ? 1150 : 18500;
@@ -260,7 +271,35 @@ export class LabyrinthSound {
 
       const musicMaster = ctx.createGain();
       musicMaster.gain.value = 0.0001;
-      musicFilter.connect(musicMaster);
+      if (DEVICE.isMobile) {
+        const hp1 = ctx.createBiquadFilter();
+        hp1.type = 'highpass';
+        hp1.frequency.value = 320;
+        hp1.Q.value = 0.707;
+
+        const hp2 = ctx.createBiquadFilter();
+        hp2.type = 'highpass';
+        hp2.frequency.value = 320;
+        hp2.Q.value = 0.707;
+
+        const lowShelf = ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = 464;
+        lowShelf.gain.value = -4.5;
+
+        const airShelf = ctx.createBiquadFilter();
+        airShelf.type = 'highshelf';
+        airShelf.frequency.value = 2200;
+        airShelf.gain.value = 2.5;
+
+        musicFilter.connect(hp1);
+        hp1.connect(hp2);
+        hp2.connect(lowShelf);
+        lowShelf.connect(airShelf);
+        airShelf.connect(musicMaster);
+      } else {
+        musicFilter.connect(musicMaster);
+      }
       musicMaster.connect(ctx.destination);
       this.musicFilter = musicFilter;
       this.musicMaster = musicMaster;
