@@ -12,6 +12,7 @@ import { noiseTexture } from './noise';
 import { makeBuzz } from './buzz';
 import { makeFloaters } from './floaters';
 import { makeField, FIELD, wobble } from './field';
+import { makeLabels, type Labels } from './labels';
 import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerCam, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
 
 const query = new URLSearchParams(location.search);
@@ -30,6 +31,9 @@ const tune = {
 };
 const balls = Math.max(1, Math.min(2, Math.floor(Number(query.get('balls') ?? 1)) || 1)); // ?balls=2: two balls, one inside the other (one is the default)
 let hive: Hive | undefined;
+// the field notes on the bees (labels.ts): on as the page opens (?notes=0 off), the button top right or i switches
+// them; none in the dance nor in the field, nor with ?clean
+let notes: Labels | undefined, notesOn = query.get('notes') !== '0';
 let meadow: ReturnType<typeof makeFlowers> | undefined; // (the flowers round the hive, that the foragers fly out to)
 let meadowSaved: Saved | undefined; // (in dev, what the flower lab saved, if it did: its seed, species and layout)
 let meadowRadii = Number(query.get('meadow')) || MEADOW; // (?meadow=: so many radii of the ball out)
@@ -135,21 +139,25 @@ if (buzz) {
   if (!buzz.muted && !query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
     const card = document.createElement('div');
     card.className = 'soundcard';
-    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Bees make sound</b><i lang="ja">サウンドオンで体験</i></div>`;
-    const lift = () => {
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Bees make sound</b><i lang="ja">サウンドオンで体験</i><span class="choose"><button type="button" class="ok">OK</button><button type="button" class="hush">Mute</button></span></div>`;
+    // OK (or a tap on the card, or a key) starts the hum, being a press; Mute (or Esc) leaves it off. Either does nothing else
+    const lift = (on: boolean) => {
+      if (card.classList.contains('gone')) return;
       card.classList.add('gone');
-      window.removeEventListener('keydown', lift);
+      window.removeEventListener('keydown', key);
       window.setTimeout(() => card.remove(), 500);
-      // (being a press, it starts the hum; it does nothing else)
-      buzz.muted = false;
-      if (demo) buzz.song();
-      buzz.start();
+      buzz.muted = !on;
+      if (on) {
+        if (demo) buzz.song();
+        buzz.start();
+      }
       say();
     };
+    const key = (e: KeyboardEvent) => lift(e.key !== 'Escape');
     card.addEventListener('pointerdown', (e) => e.stopPropagation());
     card.addEventListener('pointerup', (e) => e.stopPropagation());
-    card.addEventListener('click', lift, { once: true });
-    window.addEventListener('keydown', lift);
+    card.addEventListener('click', (e) => lift(!(e.target as Element).closest('.hush')));
+    window.addEventListener('keydown', key);
     document.body.append(card);
   }
   const first = (e: Event) => {
@@ -1323,6 +1331,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
       sparse: mesh === body ? cheapBody : mesh === eyes ? cheapEye : undefined,
     })), crowd, coat, balls, Number(query.get('radius')) || (crowd === 1 ? 14.27 : query.has('hive') ? undefined : 10)); // (one bee: on the ball a crowd of 2000 has; the default crowd: a ball of 10 cm, half of them in the air)
     scene.add(hive.group);
+    if (crowd && !query.has('clean')) startNotes(hive);
     // the meadow: flowers growing inwards from a sphere round the hive, its tallest reaching in near the bees (?noflowers:
     // none, the bees on their rounds as before)
     if (!query.has('noflowers')) {
@@ -2001,6 +2010,7 @@ function lens(dt: number) {
     // out: gone, till the next
     b.hero.group.visible = false;
     lensBee = null;
+    notes?.lens(null);
     lensClock = 0;
     lensNext = LENS.every[0] + Math.random() * (LENS.every[1] - LENS.every[0]);
     return;
@@ -2016,6 +2026,11 @@ function lens(dt: number) {
   lensLeft.crossVectors(lensUp, lensAhead);
   lensAt.copy(camera.position).addScaledVector(camFwd, d).addScaledVector(camRight, b.x * H).addScaledVector(camUpV, b.y * H);
   b.hero.group.matrix.makeBasis(lensLeft, lensUp, lensAhead).scale(lensSize).setPosition(lensAt);
+  // (and in the field notes: a louse on the lens)
+  if (notes) {
+    const ph = canvas.clientHeight;
+    notes.lens({ x: canvas.clientWidth / 2 + b.x * ph, y: ph / 2 - b.y * ph, size: LENS.tall * ph, seed: b.seed });
+  }
   b.hero.group.matrixWorldNeedsUpdate = true;
   // its pose: a walk on its two tripods, its antennae feeling about, grooming when stopped
   if (!lensRow) {
@@ -2160,11 +2175,18 @@ function draw() {
 }
 
 // ---- the frame -------------------------------------------------------------------------------------------------------------
+// the hive is drawn at 1.25 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel;
+// = switches it between 2 and 1 (the key, whatever the layout puts it on); never over 2
+let dprCap = Math.min(Number(query.get('dpr')) || (crowd ? 1.25 : 2), 2);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== '=' || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+  dprCap = dprCap >= 2 ? 1 : 2;
+  resize();
+});
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight; // the canvas is half the window beside a reference
   if (!w || !h) return; // a window not shown yet has no size, and a camera with no aspect is lost for good
-  // the hive is drawn at 1.25 pixels to a pixel at most (?dpr=): every pass of the post chain is paid for per pixel
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(query.get('dpr')) || (crowd ? 1.25 : 2)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, dprCap));
   renderer.setSize(w, h, false);
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   post?.resize(size.x, size.y);
@@ -2213,6 +2235,25 @@ function fpsMeter(t: number, ms: number) {
 }
 
 let last = performance.now();
+/** the notes, their button (top right, by the sound's), i, and the pointer over the picture for the one it is on */
+function startNotes(h: Hive) {
+  notes = makeLabels(h, !query.has('black') && !query.has('dark'), notesOn);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'notes';
+  button.title = 'Field notes on or off (i)';
+  button.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path d="M10.5 12h3M12 10.5v3"/></svg>';
+  const say = () => (button.classList.toggle('off', !notesOn), button.setAttribute('aria-pressed', String(notesOn)));
+  const flip = () => ((notesOn = !notesOn), say());
+  say();
+  button.onclick = flip;
+  document.body.append(button);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyI' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) flip();
+  });
+  canvas.addEventListener('pointermove', (e) => notes!.hover(e.pointerType === 'mouse' && !e.buttons ? e.clientX : null, e.clientY));
+  canvas.addEventListener('pointerleave', () => notes!.hover(null));
+}
 function frame(t: number) {
   if (meter) fpsMeter(t, t - last);
   const dt = Math.min(0.05, (t - last) / 1000);
@@ -2238,6 +2279,10 @@ function frame(t: number) {
   // the ball turns, not the camera (at 1, six degrees a second, as OrbitControls' turntable was)
   if (hive && !fielding && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt * slowNow * ballTurn;
   slowNow += (choreSlow - slowNow) * (1 - Math.exp(-dt * 10)); // (into and out of it in a tenth of a second or so)
+  if (notes) {
+    notes.enabled = notesOn && !demo && !fielding;
+    notes.update(dt, camera, riding ? rider : -1, t / 1000);
+  }
   if (fielding) {
     fieldFocus = field!.fly(camera, dt, paused);
     flowerTime.value = sceneT;
@@ -2320,6 +2365,17 @@ let choreHeard = false, ended = false;
 let choreFirst: number | undefined; // (the round the dance began on: the intro counts from it)
 let choreRound = -1, choreBee = -1, choreBeat = -1, choreOn = false, choreMoving = false, choreUnder = false, choreFlyer = -1;
 let choreFocus: number | undefined; // (cm: where the lens is sharp: on the bee)
+// what the last frame drew, for whatever takes the camera next to ease out of: whether the dance had it (else the
+// hand), and its focus then
+let choreHad = false, choreHadFocus: number | undefined;
+/** the camera as the last frame drew it: where it is, where it looked (the dance's look, else the hand's target), the
+ * picture's up (the camera's own: its up is put back to the world's after each look) and the focus */
+function catchCamera(out: { pos: THREE.Vector3; look: THREE.Vector3; up: THREE.Vector3; focus: number }) {
+  out.pos.copy(camera.position);
+  out.look.copy(choreHad ? choreLook : controls.target);
+  out.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  out.focus = choreHad ? (choreHadFocus ?? camera.position.distanceTo(out.look)) : hiveFocus();
+}
 const choreFrom = new THREE.Vector3(), choreLookFrom = new THREE.Vector3(), choreLook = new THREE.Vector3();
 const choreDir = new THREE.Vector3(), choreAt = new THREE.Vector3(), choreTo = new THREE.Vector3(), choreToLook = new THREE.Vector3(), choreWay = new THREE.Vector3();
 const moveFrom = new THREE.Vector3(), moveAxis = new THREE.Vector3(), flyerWas = new THREE.Vector3(), flyerWay = new THREE.Vector3(0, 0, 1);
@@ -2327,6 +2383,8 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const choreHead = new THREE.Vector3(0, 0, 1), shake = new THREE.Vector3();
 const WORLD_UP = new THREE.Vector3(0, 1, 0), choreUp = new THREE.Vector3(0, 1, 0), choreUpFrom = new THREE.Vector3(0, 1, 0);
 function choreograph() {
+  choreHad = choreOn;
+  choreHadFocus = choreFocus;
   choreOn = false;
   choreFocus = undefined;
   choreSlow = 1;
@@ -2515,7 +2573,7 @@ const driftHeight = () => {
 let idleHandoff = false, idleBlendFor = 2; // (the opening hands the camera over: eased out to the drift, slowly)
 let idleOn = false, idleT = 0, idleLast = 0, idleGlide = 0, idleBlend = 1, idleBias = 0; // (idleBias: cm nearer or further than the drift, where a hand left it)
 const idleA = new THREE.Vector3(), idleB = new THREE.Vector3(0, 0, 1), idleDir = new THREE.Vector3(), idleUp = new THREE.Vector3(0, 1, 0);
-const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3() };
+const idleCaught = { pos: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3(), focus: 0 };
 function drift() {
   const R = hive!.radius, now = performance.now() / 1000;
   if (!idleOn) {
@@ -2530,9 +2588,7 @@ function drift() {
     // (and as far out as the hand left it: the drift never pulls it in or out to where the rise had got to)
     else idleBias = idleHandoff ? 0 : camera.position.length() - hive!.radius - driftHeight();
     idleHandoff = false;
-    idleCaught.pos.copy(camera.position);
-    idleCaught.look.copy(controls.target);
-    idleCaught.up.copy(camera.up);
+    catchCamera(idleCaught); // (where it was looking, its up, its focus: eased out of, no cut)
     idleLast = now;
   }
   const dt = Math.min(0.1, now - idleLast);
@@ -2570,7 +2626,7 @@ function drift() {
   choreLook.lerpVectors(idleCaught.look, sLook, w);
   choreUp.lerpVectors(idleCaught.up, idleUp, w).normalize();
   choreHead.copy(idleUp);
-  choreFocus = camera.position.length() - R - 0.5; // (sharp on the backs of the bees under it)
+  choreFocus = THREE.MathUtils.lerp(idleCaught.focus, camera.position.length() - R - 0.5, w); // (sharp on the backs of the bees under it)
   choreOn = true;
 }
 
@@ -2836,10 +2892,7 @@ function closeScan() {
   const now = performance.now() / 1000;
   if (scanFrom < 0) {
     (scanFrom = now), (scanLast = now);
-    scanCaught.pos.copy(camera.position);
-    scanCaught.look.copy(controls.target);
-    scanCaught.up.copy(camera.up);
-    scanCaught.focus = choreFocus ?? camera.position.distanceTo(controls.target);
+    catchCamera(scanCaught);
   }
   const dt = Math.min(0.1, now - scanLast), t = now - scanFrom;
   scanLast = now;
@@ -4238,6 +4291,8 @@ if (import.meta.env.DEV) {
         return null;
       },
       tapping: () => ({ scanning, riding, rider, rideUntil }),
+      hovering: () => notes?.hovering() ?? -1, // (the bee the field notes have under the pointer)
+      notesDebug: () => notes?.debug(),
       riderOff: () => (hive && rider >= 0 ? toWorld(hive.where(rider, new THREE.Vector3())).distanceTo(camera.position) : -1), // (cm from the bee it rides)
       /** how many hairs, how many tufts, in how many meshes */
       hairs: () => {

@@ -219,7 +219,9 @@ pnpm -C 28 dev                                                             # htt
   `OPEN.breathe`), then lower, a couple of cm over them, looking ahead (20 s in all); then the bee nearest where it looks takes off and the camera rides it, getting onto it over 2.5 s
   from where it was (a soft spring firming up, its look turning slowly to the bee, the focus going over to it, and
   3 cm a second at most at first: `RIDE.into`, `gentle`, `lookInto`, `fastInto`), into slow motion
-  (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift.
+  (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift:
+  from where it was looking (the bee, not the ball's middle), the picture's up and the focus as the last frame had
+  them (`catchCamera`), so there is no cut; the tap's scan eases in from them too.
   A hand on it, or `f`, ends it; `?far` (or `?out=`, `?scale=`) opens out there instead.
 - Left alone, the camera drifts: it looks at the ball's middle, turning slowly about its own axis, gliding over the
   ball from one place to another, as far out as scale 0.72 (the ball, the bees in the air and the meadow round them in
@@ -279,7 +281,20 @@ pnpm -C 28 dev                                                             # htt
   across the camera, as on its glass: seen from under, its feet to us, a third of the picture long. It comes in at an
   edge, wanders over (some stop once to wipe their face) and goes out at another. The focus stays on the hive, so
   the bee, a few centimetres from the lens, is a blur going over the picture, as one on a real lens is (`lens`,
-  `LENS`). A hero bee of its own.
+  `LENS`). A hero bee of its own. In the field notes it is a lens louse, wide red brackets round it and a card of its
+  own on top of the rest (LENS LOUSE, PEDICULUS OBJECTIVI · ON GLASS, how far off the front element, its grip and the
+  smudge it leaves, growing), the bees' cards kept out of its way.
+- Field notes (`src/labels.ts`, a 2d canvas over the picture, as day 16's): tons of little labels on the bees. Each
+  bee has a number above 20000 (WORKER 29.833) and data of its own, made up and steady, hashed from its index: a role
+  (the queen, drones, foragers out in the air, nurses at a cell, guards, workers), its generation, its age in days of
+  a life, where it is on the ball (x y z, cm), the pollen it carries (mg, the Latin of a meadow flower) or, a drone,
+  its wing beat and heat. Every 0.35 s up to 9 cards and 48 small squares are picked, the near and those in the air
+  first, kept apart, out of the title and the buttons, a card up to the right of its bee or, no room there, the left;
+  corner brackets round it, a red cross, a line out to the card, its numbers ticking 8 times a second. The small
+  squares carry the number alone; thin lines join near ones with the distance on some. The bee under the pointer
+  (sticky, found again only when the pointer moves) or the one ridden gets the card in red with more lines (speed,
+  its cell, trips). The button by the sound's, or `i`, switches them; `?notes=0` starts them off; none in the dance,
+  the field or with `?clean`. Drawn to a cached bitmap a card, about nothing a frame.
 - The hive has no panel unless `?debug` is in the URL; with it the bench has a folded `post` section: live sliders for dof, ssao, grade, focus (cm from the bees' backs) and how dark
   the far gets, and the debug views (picture, blur: how much each pixel blurs, depth). `?dof=`, `?ssao=`, `?look=`, `?debug=` set where they start.
   And a folded `meadow` section: its radius (in radii of the ball; the meadow made again once the slider rests, the same
@@ -292,7 +307,9 @@ pnpm -C 28 dev                                                             # htt
   (to paste into the known ones). `copy all json` copies the seed, every species as tuned and the layout, as the lab
   does; `reset all` puts every one back.
 - The hive starts at quality 2 (ten heroes; the crowd's levels are by size alone, whatever it is) and draws at 1.25 pixels to a pixel at most: at 4 and
-  2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (or any number) set them; the one bee keeps what it had.
+  2x it was 25 fps on an M2. `?q=1|2|4` and `?dpr=1` (up to 2) set them; the one bee keeps what it had.
+  `=` switches the pixels to a pixel between 2 and 1 (from the 1.25 it opens at, to 2 first); never more than 2, nor
+  more than the screen has.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
   second in ms, so a hitch shows even when the average is fine.
 - The comb is left out for now (`?cells` brings it back). The inner ball is close under the outer (0.9 of its radius), with two in ten of the bees. They are seen through the
@@ -304,7 +321,8 @@ pnpm -C 28 dev                                                             # htt
   and a rustle of noise. Louder and brighter the nearer the
   camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch, so
   the page opens on a frosted card in the middle, a speaker and BEES MAKE SOUND (day 25's, in the ink on a light
-  frost in the white room), and the tap that takes it away starts it; any other first touch on the scene does too.
+  frost in the white room) with OK and a grey Mute under it: OK (or any key, or a tap on the card) starts it, Mute (or
+  Escape) leaves it off; any other first touch on the scene starts it too.
   The round button top right (a speaker, struck through when off) and the m key switch it. `?mute` starts it off
   with no card; `?clean`, `?nocard` and a script driving the page get none. Not
   heard by the one who wrote it: the levels are a guess to be set by ear.

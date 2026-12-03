@@ -79,7 +79,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .ref canvas { width: 50vw; margin-left: 50vw; }
 
 /* ?clean: the scene alone */
-.clean .plate, .clean .bench, .clean .sound, .clean .soundcard { display: none; }
+.clean .plate, .clean .bench, .clean .sound, .clean .soundcard, .clean .notes { display: none; }
 
 /* the anatomy: what the pointer is over, seen large */
 .anatomy {
@@ -94,7 +94,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 }
 
 /* the hum's switch, top right: round, frosted, a speaker (struck through when off), as day 25's */
-.sound {
+.sound, .notes {
   position: fixed; z-index: 2;
   top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
   width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
@@ -102,8 +102,15 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
   color: #e8e3d6; background: rgba(232, 227, 214, 0.12);
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
 }
-.sound.off svg { opacity: 0.5; }
-@media (max-width: 640px) { .sound { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
+.sound.off svg, .notes.off svg { opacity: 0.5; }
+/* the field notes' switch, left of it */
+.notes { right: calc(max(24px, env(safe-area-inset-right)) + 42px); }
+@media (max-width: 640px) {
+  .sound, .notes { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+  .notes { right: calc(max(16px, env(safe-area-inset-right)) + 42px); }
+}
+/* the field notes on the bees (labels.ts): over the picture, under the title and the buttons, no pointer */
+.beenotes { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
 
 /* first, a frosted square in the middle: bees make sound. A click and it goes, and the hum starts (day 25's card) */
 .soundcard { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; cursor: pointer; transition: opacity 0.45s ease-out; }
@@ -121,11 +128,21 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 .soundcard .card > svg { margin-bottom: 4px; opacity: 0.95; }
 .soundcard .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 .soundcard .card i { font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55; font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; }
+/* its two answers: OK in the ink, a pill; Mute grey */
+.soundcard .choose { display: flex; gap: 8px; margin-top: 6px; }
+.soundcard .choose button {
+  height: 30px; padding: 0 16px; border: 0; border-radius: 999px; cursor: pointer;
+  font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.soundcard .ok { background: #f4f4f2; color: #0b0b0c; }
+.soundcard .hush { background: rgba(140, 140, 140, 0.28); color: rgba(244, 244, 242, 0.7); }
+.white .soundcard .ok { background: #1c1a16; color: #fff; }
+.white .soundcard .hush { background: rgba(28, 26, 22, 0.1); color: rgba(28, 26, 22, 0.55); }
 .soundcard.gone { opacity: 0; pointer-events: none; }
 .soundcard.gone .card { transform: scale(0.94); }
 @keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
 /* in the white room: the ink, on a light frost */
-.white .sound { background: rgba(28, 26, 22, 0.07); }
+.white .sound, .white .notes { color: #1c1a16; background: rgba(28, 26, 22, 0.07); }
 .white .soundcard .card { color: #1c1a16; background: rgba(255, 255, 255, 0.45); box-shadow: 0 24px 60px rgba(28, 26, 22, 0.18); }
 
 /* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */
