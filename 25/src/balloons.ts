@@ -23,8 +23,8 @@ export type Bunch = {
   knot: 'rail' | 'eye';
   /** What blows up from the floor, now: where, how wide, how hard. */
   jets: () => { x: number; z: number; wide: number; power: number }[];
-  /** A mouth in the lid, where none of them sits. */
-  mouth: [x: number, z: number];
+  /** A mouth in the lid, if there is one: none of them sits in it. */
+  mouth?: [x: number, z: number];
   /** What else is in the room to go round. */
   hung?: { at: THREE.Vector3; r: number }[];
   /** The balloon's skin. */
@@ -148,10 +148,12 @@ export function makeBalloons(bunch: Bunch) {
         if (b.v.y > 0) b.v.y *= -0.25;
         b.v.x *= 0.9;
         b.v.z *= 0.9;
-        const dx = b.p.x - bunch.mouth[0];
-        const dz = b.p.z - bunch.mouth[1];
-        const near = Math.hypot(dx, dz);
-        if (near < 0.3) { b.v.x += (dx / (near + 0.01)) * 0.04; b.v.z += (dz / (near + 0.01)) * 0.04; }
+        if (bunch.mouth) {
+          const dx = b.p.x - bunch.mouth[0];
+          const dz = b.p.z - bunch.mouth[1];
+          const near = Math.hypot(dx, dz);
+          if (near < 0.3) { b.v.x += (dx / (near + 0.01)) * 0.04; b.v.z += (dz / (near + 0.01)) * 0.04; }
+        }
       }
       b.p.y = Math.max(b.p.y, bunch.floor + R * TALL);
 

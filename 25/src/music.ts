@@ -1,9 +1,11 @@
-// The discotheque's music: three tracks to choose from, and nothing loaded, every sound is made here from an
+// The discotheque's music: three tracks to choose from, Tresillo, Mantra and Click (?tracks=all has the two that are put by, too), and nothing loaded, every sound is made here from an
 // oscillator or from noise through a filter. It starts with the first press or key, as a browser wants it; its dial
 // and its three buttons are on the black block.
 //   Tresillo  minimal techno on the happy side, F major at 124: a plucked tune that goes three, three, two
 //   Tide      A minor at 120, four chords of four bars each under a rolling arpeggio whose filter opens over a phrase
 //   Phase     D at 118: a figure of five notes against one of seven, so they never meet the bar the same way twice
+//   Mantra    the hypnotic one, G minor (F Mixolydian) at 120: G minor, D minor, F, C minor seventh, held in a hall over a low note that throbs
+//   Click     minimal techno with next to nothing in it, 127: a kick, clicks that turn against the bar, one note of a squelch
 
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 const _ = null;
@@ -77,6 +79,34 @@ function rig(ctx: BaseAudioContext) {
     g.gain.value = much;
     from.connect(g).connect(echo);
   };
+  // a soft clip, for what wants a little dirt of its own
+  const bent = new Float32Array(512);
+  for (let i = 0; i < bent.length; i++) bent[i] = Math.tanh(((i / (bent.length - 1)) * 2 - 1) * 2);
+  // A hall, seven seconds of it, made the first time something is played in it: noise that dies away, not the same
+  // in the left ear as in the right, and duller the longer it has rung. Only a track that asks for it pays for it
+  let room: ConvolverNode | null = null;
+  const hall = () => {
+    if (room) return room;
+    const LASTS = 7;
+    const rate = ctx.sampleRate;
+    const rung = ctx.createBuffer(2, Math.round(LASTS * rate), rate);
+    for (let side = 0; side < 2; side++) {
+      const data = rung.getChannelData(side);
+      let kept = 0;
+      for (let i = 0; i < data.length; i++) {
+        const at = i / rate;
+        const dullness = 0.25 + 0.6 * Math.min(at / 2, 1); // how much of the last sample is kept: a low filter that closes
+        kept = kept * dullness + (Math.random() * 2 - 1) * (1 - dullness);
+        data[i] = kept * Math.min(at / 0.03, 1) * Math.exp((-6.9 * at) / LASTS);
+      }
+    }
+    room = ctx.createConvolver();
+    room.buffer = rung;
+    const wet = ctx.createGain();
+    wet.gain.value = 1.6;
+    room.connect(wet).connect(tune);
+    return room;
+  };
 
   return {
     out,
@@ -104,6 +134,32 @@ function rig(ctx: BaseAudioContext) {
       band.frequency.value = 5200;
       band.Q.value = 3;
       noise(t, 0.04).connect(band).connect(fading(t, loud, 0.022)).connect(drums);
+    },
+    /** A rim shot: a knock with a pitch, and a breath of noise on it. */
+    rim(t: number, loud: number, pitch = 1700) {
+      voice('triangle', pitch, t, 0.06).connect(fading(t, loud, 0.028)).connect(drums);
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = 3200;
+      band.Q.value = 2;
+      noise(t, 0.03).connect(band).connect(fading(t, loud * 0.5, 0.016)).connect(drums);
+    },
+    /** A small low drum: a sine that falls a little as it is hit. */
+    tom(t: number, midi: number, loud: number) {
+      const f = hz(midi);
+      const osc = voice('sine', f * 1.7, t, 0.32);
+      osc.frequency.setValueAtTime(f * 1.7, t);
+      osc.frequency.exponentialRampToValueAtTime(f, t + 0.05);
+      osc.connect(fading(t, loud, 0.24, 0.002)).connect(tune);
+    },
+    /** One note of a squelch: a saw under a filter that rings, opened to `cutoff` and shut at once. `ring` is how much it rings. */
+    blip(t: number, midi: number, loud: number, cutoff: number, ring: number) {
+      const low = sweep('lowpass', cutoff, cutoff * 0.22, t, 0.13, ring);
+      const g = fading(t, loud, 0.15, 0.003);
+      voice('sawtooth', hz(midi), t, 0.2).connect(low);
+      low.connect(g);
+      g.connect(tune);
+      send(g, 0.4);
     },
     clap(t: number, loud = 0.55) {
       const band = ctx.createBiquadFilter();
@@ -183,6 +239,65 @@ function rig(ctx: BaseAudioContext) {
       const g = swelling(t, 0.045, lasts, 0.32, 0.5);
       for (const midi of midis) for (const off of [-6, 6]) voice('sawtooth', hz(midi), t, lasts + 0.9, off).connect(low);
       low.connect(g).connect(tune);
+    },
+    /** A chord that comes up slowly and takes its time to go, in a hall: two saws a note, one to each side and a
+     * little apart, their pitch drifting together, under a low filter that opens while it is held. */
+    wash(t: number, midis: number[], lasts: number, loud = 1) {
+      const ATTACK = 1.1;
+      const RELEASE = 4.5;
+      const until = Math.max(ATTACK, lasts) + RELEASE;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.Q.value = 0.6;
+      low.frequency.setValueAtTime(620, t);
+      low.frequency.linearRampToValueAtTime(1500, t + lasts * 0.7);
+      low.frequency.linearRampToValueAtTime(700, t + until);
+      const drift = ctx.createGain();
+      drift.gain.value = 5; // cents
+      voice('sine', 0.21, t, until).connect(drift);
+      for (const [off, to] of [[-8, -0.7], [8, 0.7]]) {
+        const side = ctx.createStereoPanner();
+        side.pan.value = to;
+        for (const midi of midis) {
+          const saw = voice('sawtooth', hz(midi), t, until, off);
+          drift.connect(saw.detune);
+          saw.connect(side);
+        }
+        side.connect(low);
+      }
+      const g = swelling(t, 0.05 * loud, lasts, ATTACK, RELEASE);
+      low.connect(g).connect(tune);
+      const far = ctx.createGain();
+      far.gain.value = 0.9;
+      g.connect(far).connect(hall());
+    },
+    /** A low note held `lasts` long that throbs: at each of `knocks`, seconds into it, it is knocked down, and is
+     * back `back` later. A sine and a triangle pushed a little into a soft clip, under a low filter. */
+    drone(t: number, midi: number, lasts: number, knocks: number[], back: number) {
+      const PEAK = 0.19;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(PEAK, t + 0.03);
+      for (const at of knocks) {
+        if (at < 0.04 || at + back > lasts - 0.05) continue;
+        g.gain.setValueAtTime(PEAK * 0.4, t + at);
+        g.gain.linearRampToValueAtTime(PEAK, t + at + back);
+      }
+      g.gain.setValueAtTime(PEAK, t + lasts - 0.04);
+      g.gain.linearRampToValueAtTime(0.0001, t + lasts + 0.03);
+      const push = ctx.createGain();
+      push.gain.value = 0.55;
+      const clip = ctx.createWaveShaper();
+      clip.curve = bent;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 340;
+      low.Q.value = 0.7;
+      voice('sine', hz(midi), t, lasts + 0.1).connect(push);
+      const edge = ctx.createGain();
+      edge.gain.value = 0.6;
+      voice('triangle', hz(midi), t, lasts + 0.1).connect(edge).connect(push);
+      push.connect(clip).connect(low).connect(g).connect(tune);
     },
     rise(t: number, lasts: number) {
       const band = sweep('bandpass', 500, 7000, t, lasts, 0.9);
@@ -314,7 +429,93 @@ const phase: Track = {
   },
 };
 
-const TRACKS = [tresillo, tide, phase];
+// ---- Mantra. G natural minor, which is F Mixolydian from its own first note: G A B♭ C D E♭ F. A loop of eight
+// bars, four chords of two bars each: G minor, D minor, F, C minor with its seventh. What carries it is held: a low
+// note that throbs, and each chord come up slowly in a hall. Over them one bar of sixteen notes in threes and twos,
+// the same shape on each chord's notes, quiet, its filter opening and closing over sixteen bars
+const SHAPE = [0, 1, 2, 0, 1, 2, 0, 1, 0, 1, 3, 0, 1, 2, 1, 4]; // which of a chord's five tones, sixteenth by sixteenth
+const STRESSED = [0, 3, 6, 8, 11, 14]; // the first of each group
+const UNDER: { root: number; held: number[]; tones: number[] }[] = [
+  { root: 31, held: [62, 67, 70, 74], tones: [67, 70, 74, 79, 72] }, // G minor, on G1
+  { root: 38, held: [62, 65, 69], tones: [65, 69, 74, 77, 72] }, // D minor, on D2
+  { root: 41, held: [60, 65, 69, 72], tones: [65, 69, 72, 77, 75] }, // F, on F2, with its flat seventh said over it
+  { root: 36, held: [60, 63, 67, 70], tones: [67, 70, 72, 79, 75] }, // C minor seventh, on C2
+];
+const BARS_EACH = 2;
+const THROB = [3, 6, 11, 14]; // where the low note is knocked down, between the beats: on them the kick does it
+const FALL: [number, number, number][] = [[1, 8, 86], [3, 4, 84], [5, 8, 81], [7, 0, 87], [7, 12, 86]]; // bells, as [bar of eight, sixteenth, note]: D, C, A, and E♭ D home
+// It is in no hurry to begin. The beat alone; after four bars the chords, which take eight more to come all the way
+// up; the low note under them at twelve, the hats at sixteen, the bar of sixteen notes at twenty, shut and quiet, its
+// filter open for the first time just as the kick is taken away; and at thirty-two, with the kick back, the rest
+const CHORDS_IN = 4;
+const LOW_IN = 12;
+const HATS_IN = 16;
+const SAID_IN = 20;
+const ALL_IN = 32;
+const mantra: Track = {
+  name: 'Mantra', bpm: 120, swing: 0, echo: 3, phrase: 32, rest: 4, from: 0,
+  step(n, t, kit, six, full) {
+    const bar = Math.floor(n / 16);
+    const s = n % 16;
+    if (full && s % 4 === 0) kit.kick(t);
+    if (bar >= 2 && s % 2 === 1) kit.tick(t, 0.03 + 0.03 * Math.random());
+    if (bar >= HATS_IN && s % 4 === 2) kit.hat(t, 0.14, s === 14 && bar % 8 === 7);
+    if (bar % 32 === 28 && s === 0) kit.rise(t, six * 64);
+    if (bar < CHORDS_IN) return;
+    // the loop of eight bars begins where the chords do
+    const under = UNDER[Math.floor((bar - CHORDS_IN) / BARS_EACH) % UNDER.length];
+    if ((bar - CHORDS_IN) % BARS_EACH === 0 && s === 0) {
+      const held = six * 16 * BARS_EACH;
+      kit.wash(t, under.held, held, Math.min((bar - CHORDS_IN + 2) / 8, 1));
+      if (bar >= LOW_IN) kit.drone(t, under.root, held, Array.from({ length: BARS_EACH }, (_n, b) => THROB.map((at) => (b * 16 + at) * six)).flat(), six * 0.9);
+    }
+    if (bar >= SAID_IN) {
+      const since = bar - SAID_IN + s / 16;
+      const breath = 0.5 - 0.5 * Math.cos((since / 16) * Math.PI * 2);
+      kit.arp(t, under.tones[SHAPE[s]], (STRESSED.includes(s) ? 0.1 : 0.062) * Math.min(0.35 + since / 6, 1), 420 * 7 ** breath);
+    }
+    if (bar >= ALL_IN) {
+      if (full && (s === 4 || s === 12)) kit.clap(t, 0.22);
+      for (const [at, when, note] of FALL) if (at === (bar - CHORDS_IN) % 8 && when === s) kit.bell(t, note, 0.06);
+    }
+  },
+};
+
+// ---- Click. Minimal techno with as little in it as it stands up on: a kick, and clicks. Five clicks in the bar,
+// as evenly as five go into sixteen, and the five turned one sixteenth on every four bars, so the bar is never
+// quite the one before; a rim shot every third sixteenth, which is not the bar's count; one low drum off the beat;
+// and after sixteen bars one note of a squelch, the same one, whose filter opens and shuts over thirty-two. No chord
+const FIVE_IN = [0, 3, 6, 10, 13];
+const SQUELCH = [2, 5, 11];
+const click: Track = {
+  name: 'Click', bpm: 127, swing: 0.008, echo: 3, phrase: 32, rest: 2, from: 0,
+  step(n, t, kit, six, full) {
+    const bar = Math.floor(n / 16);
+    const s = n % 16;
+    if (full && s % 4 === 0) kit.kick(t);
+    if (FIVE_IN.includes((s + Math.floor(bar / 4)) % 16)) kit.tick(t, s % 4 === 0 ? 0.05 : 0.11);
+    // the threes go for twelve bars in sixteen, and are missed for four
+    if (bar >= 4 && full && n % 3 === 0 && bar % 16 < 12) kit.rim(t, n % 6 === 0 ? 0.13 : 0.08);
+    if (bar >= 8) {
+      if (s % 4 === 2) kit.hat(t, s === 14 ? 0.16 : 0.11);
+      if (full && (s === 7 || (s === 14 && bar % 2 === 1))) kit.tom(t, 41, 0.36);
+    }
+    if (bar >= 16) {
+      const open = 0.5 - 0.5 * Math.cos(((bar - 16 + s / 16) / 32) * Math.PI * 2);
+      const turn = bar % 4 === 3 && s === 13; // once in four bars a second note, a semitone over the first
+      if (SQUELCH.includes(s) || turn) kit.blip(t, turn ? 54 : 53, s === 5 ? 0.08 : 0.055, 320 * 10 ** open, 3 + 6 * open);
+    }
+    // the last two bars of a phrase are without the kick: a roll on the rim in its place, closer and louder and higher
+    if (!full) {
+      const into = (bar % 2) * 16 + s; // 0 … 31, the phrase being an even number of bars
+      if (into >= 16 || s % 2 === 0) kit.rim(t, 0.14 + 0.3 * (into / 32), 1500 + into * 14);
+      if (into >= 28) kit.rim(t + six / 2, 0.36, 1500 + into * 14);
+    }
+  },
+};
+
+// Tide and Phase are put by for now: ?tracks=all has them back, between the two
+const TRACKS = new URLSearchParams(location.search).get('tracks') === 'all' ? [tresillo, tide, phase, mantra, click] : [tresillo, mantra, click];
 const sixteenth = (track: Track) => 60 / track.bpm / 4;
 /** One sixteenth of a track played into a kit, late if it is the track's to swing. */
 const play = (track: Track, kit: Kit, n: number, at: number) => track.step(n, at + (n % 2 ? track.swing : 0), kit, sixteenth(track), kicked(track, Math.floor(n / 16)));

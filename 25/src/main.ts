@@ -2,13 +2,14 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, Loop, abs, attribute, mx_noise_float, asin, atan, clamp, color, cos, cross, dot, exp, float, floor, fract, frontFacing, fwidth, int, interleavedGradientNoise, length, max, min, mix, normalLocal, normalView, normalWorld, positionLocal,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, step as edge0, transformNormalToView, triNoise3D, uniform, uniformArray, uv, vec2, vec3, vec4, vertexIndex,
+  select, normalize, cameraPosition,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  BALL, BALL_AT, CLOTHS, DECK, DRUM, FANS, FLOOR, GRID, HALF, N, NET, PARK, ROOM_X, ROOM_Y, SIZE, STEP, SWING, SWING_AT, SWING_BAR, SWING_HALF, SWING_LENGTH, SWING_ROD, TUBE_FLOW, TUBE_RADIUS, TUB_LOW, TUB_RIM, fanAt, fanLevel, fanPuff, headFrame, mood,
-  params, positions, probe, reset, roomOf, step, swingAngle, tubes,
+  BALL, BALL_AT, CLOTHS, DECK, DRUM, FANS, FLOOR, GRID, HALF, N, NET, PARK, ROOM_X, ROOM_Y, SIZE, STEP, SWING, SWING_AT, SWING_BAR, SWING_HALF, SWING_LENGTH, SWING_ROD, SWING_MOST, TUBE_FLOW, TUB_LOW, TUB_RIM, fanAt, fanLevel, fanPuff, headFrame, mood,
+  letGo, params, positions, probe, reset, roomOf, step, swingAngle, swingHand, tubes,
 } from './sim';
 import { music } from './music';
 import { makeBalloons } from './balloons';
@@ -22,10 +23,20 @@ const asked = (name: string, otherwise: number) => {
   return Number.isFinite(n) ? n : otherwise;
 };
 // ?debug: what a phone has no console for, written at the bottom of the page: how far it got and when, the GPU it
-// got, and whatever went wrong on the way
-const log = query.has('debug') ? document.body.appendChild(Object.assign(document.createElement('pre'), { className: 'debug' })) : null;
-const say = (line: string) => { if (log) log.textContent += `${(performance.now() / 1000).toFixed(1)}s ${line}\n`; };
-if (log) {
+// got, and whatever went wrong on the way. Folded to its last line, which a press unfolds; red once something went wrong
+const foot = query.has('debug') ? document.body.appendChild(Object.assign(document.createElement('div'), { className: 'debug' })) : null;
+const latest = foot ? foot.appendChild(Object.assign(document.createElement('button'), { type: 'button' })) : null;
+const log = foot ? foot.appendChild(document.createElement('pre')) : null;
+const say = (line: string) => {
+  if (!log || !latest || !foot) return;
+  const stamped = `${(performance.now() / 1000).toFixed(1)}s ${line}`;
+  log.textContent += `${stamped}\n`;
+  latest.textContent = stamped;
+  if (/^(error|warn|rejected|device lost|no WebGPU)/.test(line)) foot.classList.add('bad');
+};
+if (log && latest && foot) {
+  latest.addEventListener('click', () => { foot.classList.toggle('open'); log.scrollTop = log.scrollHeight; });
+  for (const type of ['pointerdown', 'pointerup', 'click'] as const) foot.addEventListener(type, (e) => e.stopPropagation());
   say(`page, ${navigator.userAgent.replace(/^.*?\) /, '')}`);
   window.addEventListener('error', (e) => say(`error: ${e.message} (${String(e.filename).split('/').pop()}:${e.lineno})`));
   window.addEventListener('unhandledrejection', (e) => say(`rejected: ${e.reason?.message ?? e.reason}`));
@@ -61,8 +72,16 @@ renderer.toneMapping = THREE.NeutralToneMapping;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0b0d);
 
-// an isometric view: no perspective, from the front, the right and above
+// no perspective, from the front, a little from the right and above: it opens on a view framed by hand (`VIEWS`)
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
+// For trying it with perspective (?debug has a switch and the degrees, ?fov=35 starts with it): a second camera
+// that looks the same way at the same point from as far off as shows the same of it there, so the first one, which
+// the pointer turns and zooms, stays what is steered. Few degrees are far away and all but the same picture
+const lens = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
+let degrees = THREE.MathUtils.clamp(asked('fov', 30), 2, 120);
+let lensOn = query.has('fov');
+/** The camera the picture is seen through. */
+const seen = () => (lensOn ? lens : camera);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.enablePan = false;
@@ -76,6 +95,14 @@ const FRAME = PARK
   : DRUM
     ? new THREE.Box3(V3(-HALF - 0.2, -HALF, -HALF), V3(HALF, HALF + (tubes.length ? 0.5 : 0), HALF))
     : new THREE.Box3(V3(-HALF, FLOOR - PLINTH, -HALF), V3(HALF, HALF, HALF));
+// The views that have been framed, as *copy camera* in ?debug gives them: ?view=1 opens on the first. The page
+// opens on `START`; how much is in frame is still reckoned from the corner view it began with, which is what a
+// view's zoom is a zoom of
+const VIEWS: View[] = [
+  { azimuth: 24, polar: 70.22, zoom: 1.209, target: [1.256, 0.03, 0.176] },
+  { azimuth: 21.46, polar: 65.81, zoom: 1.15, target: [0.936, -0.122, -0.06] },
+];
+const START = 1;
 FRAME.getCenter(controls.target);
 camera.position.copy(controls.target).add(V3(1, 1, 1).setLength(20));
 camera.lookAt(controls.target);
@@ -428,6 +455,13 @@ const planking = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.5, clearcoat:
 planking.colorNode = wood(positionWorld.x.add(positionWorld.z), positionWorld.y.sub(FLOOR - 0.004 - PLINTH));
 // a wall: a board a hand thick with a hole every ten centimetres, across the face whose normal is along `axis`.
 // `hole` is how big: its radius, and how wide its edge is
+/** A round opening where a tube's mouth is: within the tube there, nothing of the wall is drawn. */
+type Mouth = [at: THREE.Vector3, radius: number];
+const opened = <M extends THREE.NodeMaterial>(wall: M, mouths: Mouth[]) => {
+  // how far outside the nearest mouth's bore: each is as wide as its own tube
+  if (mouths.length) wall.maskNode = mouths.reduce((far: any, [m, wide]) => min(far, length(positionWorld.sub(vec3(m.x, m.y, m.z))).sub(wide)), float(9)).greaterThan(0.004);
+  return wall;
+};
 const board = (axis: 'x' | 'z', paint: number, bore: number, gloss: number, grain?: any, hole: [number, number] = [0.013, 0.005]) => {
   const m = new THREE.MeshPhysicalNodeMaterial({ color: paint, roughness: 0.62 - gloss * 0.3, clearcoat: gloss, clearcoatRoughness: 0.25 });
   const at = axis === 'x' ? positionWorld.zy : positionWorld.xy;
@@ -551,10 +585,12 @@ if (DRUM) {
   ]);
   // the first room's left wall is white and its back wall black, boards as thick as the glass; the front, the right
   // and the lid are glass. A wall is there only while it is the far side of the room: turned to face away it is gone
-  // the left one is a climbing wall: pale plywood, a bolt hole every ten centimetres, and holds in the fans' colours
-  // on some of them. Nothing climbs it and the cloth does not feel the holds: they are there to be looked at
-  const ply = (mix as any)(wood(positionWorld.z, positionWorld.y), color(0xf3e6cf), 0.45);
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(T, 2 * HALF + T, 2 * HALF + 2 * T), board('x', 0xf1efea, 0x4a3a28, 0.2, ply));
+  // the left one is a climbing wall: dark wood, the floor's boards stained walnut, a bolt hole every ten centimetres,
+  // and holds in the fans' colours on some of them. Nothing climbs it and the cloth does not feel the holds: they
+  // are there to be looked at. ?wall=pale is the plywood it was
+  const pale = query.get('wall') === 'pale';
+  const ply = pale ? (mix as any)(wood(positionWorld.z, positionWorld.y), color(0xf3e6cf), 0.45) : wood(positionWorld.z, positionWorld.y).mul(vec3(0.3, 0.24, 0.22));
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(T, 2 * HALF + T, 2 * HALF + 2 * T), board('x', 0xf1efea, pale ? 0x4a3a28 : 0x0c0806, pale ? 0.2 : 0.4, ply));
   leftWall.position.set(-HALF - T / 2, T / 2, 0);
   {
     let seed = 7;
@@ -576,7 +612,8 @@ if (DRUM) {
       leftWall.add(hold);
     }
   }
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(2 * HALF + T, 2 * HALF, T), board('z', 0x17171b, 0x010102, 0.7, undefined, [0.03, 0.006]));
+  // the long tube comes in through it
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(2 * HALF + T, 2 * HALF, T), opened(board('z', 0x17171b, 0x010102, 0.7, undefined, [0.03, 0.006]), tubes.slice(1).map((tube): Mouth => [tube.to, tube.radius])));
   backWall.position.set(T / 2, 0, -HALF - T / 2);
   // the back wall is pierced for air all over: its holes are 6 cm across, more hole than a peg would want
   scene.add(leftWall, backWall);
@@ -608,11 +645,13 @@ const speakers: THREE.Group[] = [];
 const flare = uniform(0); // the spots flare when the tub's fan goes off
 const strobeLight = new THREE.PointLight(0xffffff, 0, 6, 1.4);
 const eye = uniform(new THREE.Vector3(-1, -1, -1).normalize()); // the way the camera looks: without perspective, the same for every pixel
+const lensed = uniform(0); // 1 with perspective: then every pixel looks its own way, from where the camera is
 const mirrorBall = new THREE.Group();
 if (PARK) {
   // the room is dark: a black back wall and a black ceiling, each with one face, and everything else in it charcoal
   const gloom = new THREE.MeshStandardNodeMaterial({ color: 0x1d1e25, roughness: 0.75 });
-  const night = new THREE.MeshStandardNodeMaterial({ color: 0x08080b, roughness: 0.9 });
+  // open where the slide comes in through the back wall and the long tube leaves by the outer one
+  const night = opened(new THREE.MeshStandardNodeMaterial({ color: 0x08080b, roughness: 0.9 }), [[tubes[0].to, tubes[0].radius], [tubes[1].from, tubes[1].radius]]);
   night.emissiveNode = sparkle(positionWorld).add(flash.mul(0.1));
   const backWall = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF, HALF - DECK), night);
   backWall.position.set(0, (HALF + DECK) / 2, -HALF - 0.003);
@@ -625,7 +664,7 @@ if (PARK) {
   second.add(outerWall);
   // from outside this one is black too, plain, and stands outside its glass: the long tube coils in front of it, and
   // against the room's lights the tube could not be made out
-  const outerFace = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF + 2 * T, HALF - DECK + T), new THREE.MeshStandardNodeMaterial({ color: 0x121215, roughness: 0.45 }));
+  const outerFace = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF + 2 * T, HALF - DECK + T), opened(new THREE.MeshStandardNodeMaterial({ color: 0x121215, roughness: 0.45 }), [[tubes[1].from, tubes[1].radius]]));
   outerFace.rotation.y = Math.PI / 2;
   outerFace.position.set(HALF + T + 0.003, (HALF + DECK + T) / 2, 0);
   second.add(outerFace);
@@ -784,9 +823,10 @@ if (PARK) {
   const FOG = Math.max(0, asked('fog', 0.8)); // how much a metre of it hides: ?fog=0 is light only
   smoke.colorNode = Fn(() => {
     // how far it is through the box from here: to the first of the three far sides
-    const reach = max(low.sub(positionWorld).div(eye), top.sub(positionWorld).div(eye));
+    const way = select(lensed.greaterThan(0.5), normalize(positionWorld.sub(cameraPosition)).add(1e-4), eye).toVar();
+    const reach = max(low.sub(positionWorld).div(way), top.sub(positionWorld).div(way));
     const stride = min(min(reach.x, reach.y), reach.z).div(STEPS).toVar();
-    const at = positionWorld.add(eye.mul(stride.mul(interleavedGradientNoise(screenCoordinate.xy)))).toVar();
+    const at = positionWorld.add(way.mul(stride.mul(interleavedGradientNoise(screenCoordinate.xy)))).toVar();
     const sum = vec3(0).toVar();
     const through = float(0).toVar(); // how much smoke the eye looks through
     Loop(STEPS, () => {
@@ -808,7 +848,7 @@ if (PARK) {
       const thick = triNoise3D(at.mul(0.55), 0.35, params.time).mul(1.5).add(0.3);
       sum.addAssign(lit.mul(thick));
       through.addAssign(thick);
-      at.addAssign(eye.mul(stride));
+      at.addAssign(way.mul(stride));
     });
     const veil = float(1).sub(exp(through.mul(stride).mul(-FOG)));
     return vec4(sum.mul(stride).mul(1.5).add(vec3(0.075, 0.07, 0.1).mul(veil)), veil);
@@ -854,13 +894,126 @@ if (SWING) {
   scene.add(swing);
 }
 
-// the tubes: glass from mouth to mouth, clear in stretches and frosted in others, with a collar at each mouth
-const collar = new THREE.MeshBasicNodeMaterial({ color: 0x2b2d35 });
-const TUBE_TINTS = [0xd6caff, 0xc2efd4];
+// the tubes: clear plastic from mouth to mouth, shiny, each in its colour, with a collar of that colour at each
+// mouth and a few turns of tape round it that say which way it goes
+const TUBE_TINTS = [0xc9b8ff, 0xa4f0c2]; // the slide violet, the long one green
+const collars = tubes.map((_, k) => {
+  const lit = new THREE.Color(DRUM ? 0xffb37a : [0xb39cff, 0x7fe3ad][k % 2]);
+  return { rim: new THREE.MeshBasicNodeMaterial({ color: lit }), bore: new THREE.MeshBasicNodeMaterial({ color: lit.clone().multiplyScalar(0.6), side: THREE.BackSide }), lit, dull: lit.clone().multiplyScalar(0.3) };
+});
+// The tape is a strip of clear tape stuck along the tube, on the side the eye is on, with one arrow printed on it. Of
+// the tape itself there is nothing to see but its edge: a line that is light on one side and dark on the other, as
+// the edge of something a few tenths of a millimetre thick is, with the teeth a dispenser cuts at its two ends
+const TAPE_TURN = 1.5; // how far round the tube a strip goes, radians: its width follows the tube's
+const TAPE_WIDEST = 0.22;
+const TAPE_THICK = 0.004;
+const TAPED = [[0.53], [0.06, 0.52]]; // how far along each tube its strips are
+const tape = new THREE.MeshStandardNodeMaterial({ roughness: 0.25, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 {
-  const collarShape = new THREE.TorusGeometry(TUBE_RADIUS + 0.012, 0.014, 10, 64);
+  const W = 512;
+  const H = 256;
+  const IN = 10; // the strip stops this far short of the sheet's edge, so its edge is drawn whole
+  const TEETH = 9;
+  const sheet = (draw: (g: CanvasRenderingContext2D) => void, colour: boolean) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    draw(canvas.getContext('2d')!);
+    const print = new THREE.CanvasTexture(canvas);
+    if (colour) print.colorSpace = THREE.SRGBColorSpace;
+    print.anisotropy = 8;
+    return print;
+  };
+  /** The strip's outline: straight along its two sides, toothed at its ends. */
+  const outline = (g: CanvasRenderingContext2D, dx = 0, dy = 0) => {
+    const tooth = (H - 2 * IN) / TEETH;
+    g.beginPath();
+    g.moveTo(IN + dx, IN + dy);
+    g.lineTo(W - IN + dx, IN + dy);
+    for (let n = 0; n < TEETH; n++) {
+      g.lineTo(W - IN - 7 + dx, IN + (n + 0.5) * tooth + dy);
+      g.lineTo(W - IN + dx, IN + (n + 1) * tooth + dy);
+    }
+    g.lineTo(IN + dx, H - IN + dy);
+    for (let n = TEETH - 1; n >= 0; n--) {
+      g.lineTo(IN + 7 + dx, IN + (n + 0.5) * tooth + dy);
+      g.lineTo(IN + dx, IN + n * tooth + dy);
+    }
+    g.closePath();
+  };
+  // along the tube is across the sheet: the arrow points right
+  const arrow = (g: CanvasRenderingContext2D) => {
+    g.beginPath();
+    for (const [x, y] of [[120, 104], [300, 104], [300, 62], [398, 128], [300, 194], [300, 152], [120, 152]]) g.lineTo(x, y);
+    g.closePath();
+  };
+  tape.map = sheet((g) => {
+    g.lineJoin = 'round';
+    g.lineWidth = 4;
+    for (const [d, ink] of [[2, 'rgba(0, 0, 0, 0.5)'], [-2, 'rgba(255, 255, 255, 0.7)']] as const) {
+      g.strokeStyle = ink;
+      outline(g, d, d);
+      g.stroke();
+    }
+    g.fillStyle = '#1b1c20';
+    arrow(g);
+    g.fill();
+  }, true);
+  tape.bumpMap = sheet((g) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = g.strokeStyle = '#8a8a8a'; // the tape stands up from the tube
+    g.lineJoin = 'round';
+    g.lineWidth = 4;
+    outline(g);
+    g.fill();
+    g.fillStyle = '#b0b0b0'; // and the ink from the tape
+    arrow(g);
+    g.fill();
+  }, false);
+  tape.bumpScale = 2;
+}
+/** A strip of the tube's skin, `wide` across and standing `radius` off its line, from a to b of the tube's own run,
+ * on the side of the tube that faces `eyeward`. */
+function strip(path: THREE.Curve<THREE.Vector3>, a: number, b: number, radius: number, wide: number, eyeward: THREE.Vector3) {
+  const ALONG = 24;
+  const ACROSS = 12;
+  const points: number[] = [];
+  const uvs: number[] = [];
+  const index: number[] = [];
+  const side = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  for (let i = 0; i <= ALONG; i++) {
+    const t = a + ((b - a) * i) / ALONG;
+    const at = path.getPointAt(t);
+    const run = path.getTangentAt(t);
+    out.copy(eyeward).addScaledVector(run, -eyeward.dot(run)).normalize();
+    side.crossVectors(run, out);
+    for (let j = 0; j <= ACROSS; j++) {
+      const turn = ((j / ACROSS - 0.5) * wide) / radius;
+      points.push(...at.clone().addScaledVector(out, radius * Math.cos(turn)).addScaledVector(side, radius * Math.sin(turn)).toArray());
+      uvs.push(i / ALONG, j / ACROSS);
+      if (i < ALONG && j < ACROSS) {
+        const n = i * (ACROSS + 1) + j;
+        index.push(n, n + ACROSS + 1, n + 1, n + 1, n + ACROSS + 1, n + ACROSS + 2);
+      }
+    }
+  }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  shape.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  shape.setIndex(index);
+  shape.computeVertexNormals();
+  return shape;
+}
+{
+  const SLEEVE = 0.16;
   const ahead = new THREE.Vector3(0, 0, 1);
+  const up = new THREE.Vector3(0, 1, 0);
+  const eyeward = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(VIEWS[START].polar), THREE.MathUtils.degToRad(VIEWS[START].azimuth)); // where the page first looks from
   tubes.forEach((tube, k) => {
+    const collarShape = new THREE.TorusGeometry(tube.radius + 0.012, 0.014, 10, 64);
+    const sleeveShape = new THREE.CylinderGeometry(tube.radius + 0.004, tube.radius + 0.004, SLEEVE, 40, 1, true);
     // a path runs on a little inside the rooms at both ends: draw only what is outside them
     let from = 0;
     let to = 1;
@@ -875,21 +1028,57 @@ const TUBE_TINTS = [0xd6caff, 0xc2efd4];
       getPoint(t: number, target = new THREE.Vector3()) { return target.copy(tube.path.getPointAt(from + (to - from) * t)); }
     }
     const length = tube.path.getLength() * (to - from);
-    // clear glass is seen by its edges only; frosted glass by all of it, and what is inside as a shape behind it
-    // each a breath of its own colour: the slide violet, the long one green
-    const pane = new THREE.MeshStandardNodeMaterial({ color: DRUM ? 0xeef3ff : TUBE_TINTS[k % TUBE_TINTS.length], roughness: 0.5, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    // Nothing of it but its edges and what it throws back: a hard light from over the eye's left shoulder that lies
+    // along it as a white line. By the drum the one tube is glass, lightly frosted
+    const pane = DRUM
+      ? new THREE.MeshStandardNodeMaterial({ color: 0xeef3ff, roughness: 0.5, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+      : new THREE.MeshPhysicalNodeMaterial({ color: TUBE_TINTS[k % TUBE_TINTS.length], roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     const edge = pow(float(1).sub(abs(dot(normalView, positionViewDirection))), 3);
-    // a frosted stretch every two and a half metres or so, a metre long
-    const frost = smoothstep(0.25, 0.4, sin(uv().x.mul((length / 2.5) * Math.PI * 2).add(0.4 + k * 2.6)));
-    pane.opacityNode = mix(edge.mul(0.45).add(0.035), edge.mul(0.3).add(0.3), frost);
-    const pipe = new THREE.Mesh(new THREE.TubeGeometry(new Outside(), Math.ceil(length * 40), TUBE_RADIUS + 0.008, 32, false), pane);
+    if (DRUM) pane.opacityNode = edge.mul(0.4).add(0.13);
+    else {
+      const shine = pow(max(dot(normalView, normalize(positionViewDirection.add(vec3(-0.45, 0.7, 0.55).normalize()))), 0), 120);
+      pane.emissiveNode = vec3(shine);
+      pane.opacityNode = edge.mul(0.55).add(0.07).add(shine);
+    }
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(new Outside(), Math.ceil(length * 40), tube.radius + 0.008, 32, false), pane);
     pipe.renderOrder = 2;
     scene.add(pipe);
-    for (const [at, facing] of [[tube.from, tube.fromDir], [tube.to, tube.toDir]] as const) {
-      const ring = new THREE.Mesh(collarShape, collar);
+    // a strip or two of tape on it, where it is seen, the arrow the way the cloth goes
+    const skin = tube.radius + 0.008 + TAPE_THICK;
+    const wide = Math.min(TAPE_TURN * skin, TAPE_WIDEST);
+    const half = wide / tube.path.getLength(); // twice as long as it is wide
+    for (const along of TAPED[k % TAPED.length]) {
+      const mid = from + (to - from) * along;
+      const stuck = new THREE.Mesh(strip(tube.path, mid - half, mid + half, skin, wide, eyeward), tape);
+      stuck.renderOrder = 3; // over the tube it is on
+      scene.add(stuck);
+    }
+    for (const [at, facing, out] of [[tube.from, tube.fromDir, 1], [tube.to, tube.toDir, -1]] as const) {
+      if (out === 1 && tube.funnel) {
+        // a funnel stands on the wall here, of the tube's colour and not to be seen through: its wide end on the
+        // wall with a lip round it, a cone up to the tube, and a cuff the tube goes into
+        const { wide, high } = tube.funnel;
+        const neck = tube.radius + 0.016;
+        const turned = new THREE.LatheGeometry(
+          [[wide + 0.022, 0], [wide + 0.022, 0.014], [wide + 0.008, 0.02], [(wide + neck) / 2 - 0.012, high * 0.55], [neck, high], [neck, high + 0.05], [neck - 0.008, high + 0.05]]
+            .map(([r, y]) => new THREE.Vector2(r, y)),
+          56,
+        );
+        const funnel = new THREE.Mesh(turned, new THREE.MeshPhysicalNodeMaterial({ color: collars[k].lit.clone().multiplyScalar(0.8), roughness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.2, side: THREE.DoubleSide }));
+        funnel.position.copy(at);
+        funnel.quaternion.setFromUnitVectors(up, facing);
+        scene.add(funnel);
+        continue;
+      }
+      const ring = new THREE.Mesh(collarShape, collars[k].rim);
       ring.position.copy(at);
       ring.quaternion.setFromUnitVectors(ahead, facing);
       scene.add(ring);
+      // and a sleeve of its colour just outside the wall, seen from inside it: what an opening in a dark wall shows
+      const sleeve = new THREE.Mesh(sleeveShape, collars[k].bore);
+      sleeve.position.copy(at).addScaledVector(facing, out * (SLEEVE / 2 + 0.01));
+      sleeve.quaternion.setFromUnitVectors(up, facing);
+      scene.add(sleeve);
     }
   });
 }
@@ -1501,18 +1690,22 @@ const balloonSets: ReturnType<typeof makeBalloons>[] = [];
   const RAIL = HALF - 0.007;
   const fanJets = Array.from({ length: FANS }, (_, f) => ({ x: fanAt(f)[0], z: fanAt(f)[1], wide: 0.33, power: 0 }));
   const tubJet = [{ x: 0, z: 0, wide: 0.45, power: 0 }];
+  // every balloon is foil, gold or silver
+  const GOLD = 0xf0c14a;
+  const SILVER = 0xd9dce3;
   if (!DRUM && !ghost && NET > 0 && wanted !== '0' && wanted !== 'disco') {
     balloonSets.push(makeBalloons({
       room: scene, origin: V3(0, 0, 0), slot: 0, floor: FLOOR + NET, knot: 'rail', mouth: [0.3, 0],
-      tied: [[-RAIL, -0.7, 1.05, 0xff4d5e], [-RAIL, -0.2, 0.7, 0xffc93c], [-RAIL, 0.88, 1.15, 0x39a0ed], [0.5, RAIL, 0.85, 0x7ccf4a], [0.9, RAIL, 1.1, 0xff7fb0]],
+      tied: [[-RAIL, -0.7, 1.05, GOLD], [-RAIL, -0.2, 0.7, SILVER], [-RAIL, 0.88, 1.15, GOLD], [0.5, RAIL, 0.85, SILVER], [0.9, RAIL, 1.1, GOLD]],
       jets: () => { fanJets.forEach((jet, f) => { jet.power = fanLevel[f].value + fanPuff[f].value * 0.25; }); return fanJets; },
-      skin: (hue) => new THREE.MeshPhysicalNodeMaterial({ color: hue, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.12 }),
+      // foil here too: in a lit room it is the room it shows
+      skin: (hue) => new THREE.MeshPhysicalNodeMaterial({ color: hue, roughness: 0.14, metalness: 1, envMapIntensity: 1.5 }),
     }));
   }
   if (PARK && !ghost && wanted !== '0' && wanted !== 'play') {
     balloonSets.push(makeBalloons({
-      room: second, origin: V3(ROOM_X, ROOM_Y, 0), slot: 5, floor: DECK, knot: 'eye', mouth: [0, 0],
-      tied: [[-0.92, 0.35, 0.42, 0xd9dce3], [0.35, -0.92, 0.55, 0xf0c14a], [0.92, 0.62, 0.36, 0xff6fae]],
+      room: second, origin: V3(ROOM_X, ROOM_Y, 0), slot: 5, floor: DECK, knot: 'eye',
+      tied: [[-0.92, 0.35, 0.42, SILVER], [0.68, -0.92, 0.55, GOLD], [0.92, 0.62, 0.36, SILVER]],
       // the tub's fan, when it goes off
       jets: () => { tubJet[0].power = (params.geyser.value / GEYSER) * 2.5; return tubJet; },
       hung: [{ at: V3(BALL_AT.x - ROOM_X, BALL_AT.y - ROOM_Y, BALL_AT.z), r: BALL }],
@@ -1582,7 +1775,7 @@ const at = new THREE.Vector2();
 /** The ray under a point of the page: the eye's, or where the controls are up large, the one that sees those. */
 function aim(clientX: number, clientY: number) {
   if (hud.aim(clientX, clientY, at)) ray.setFromCamera(at, hud.camera);
-  else ray.setFromCamera(at.set((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  else ray.setFromCamera(at.set((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), seen());
   return ray.ray;
 }
 /** The group whose part of the desk is under the pointer: its name, or null. */
@@ -1602,6 +1795,15 @@ function poke(clientX: number, clientY: number, strength = 10) {
   params.poke.value = strength;
 }
 
+// It begins when there is a picture and nothing over it: then the cloths are let go of, one at a time
+let carded = false; // the card that asks for sound is up
+let drawn = false;
+let begun = false;
+function begin() {
+  if (begun || carded || !drawn) return;
+  begun = true;
+  letGo();
+}
 // the music starts with the first press or key: a browser plays nothing before one
 let showMute = () => {}; // the page's sound button, kept as the dial is
 let fresh = false; // it began with this very press: a press on the play key is then not also a pause
@@ -1632,8 +1834,11 @@ if (MUSIC) {
   if (!query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
     const card = document.createElement('div');
     card.className = 'soundcard';
-    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Experience with sound</b><i lang="ja">サウンドオンで体験</i></div>`;
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Party needs sound</b><i lang="ja">パーティーには音が必要</i></div>`;
+    carded = true;
     const lift = () => {
+      carded = false;
+      begin();
       card.classList.add('gone');
       window.removeEventListener('keydown', lift);
       window.setTimeout(() => card.remove(), 500);
@@ -1669,7 +1874,7 @@ if (MUSIC) {
     }, { capture: true, passive: true });
   }
 }
-// ?volume=1 the music's dial, 0 … 1; ?track=2 which track, 1 … 3
+// ?volume=1 the music's dial, 0 … 1; ?track=2 which track, 1 … 3 (1 … 5 with ?tracks=all)
 music.setVolume(asked('volume', music.volume));
 if (asked('track', 0) >= 1) music.setTrack(asked('track', 1) - 1);
 window.addEventListener('keydown', (e) => {
@@ -1683,7 +1888,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) puff(); }
   if (e.code === 'ArrowUp') { e.preventDefault(); setLevel(level + 0.1); }
   if (e.code === 'ArrowDown') { e.preventDefault(); setLevel(level - 0.1); }
-  if (e.code === 'KeyR') { reset(); for (const set of balloonSets) set.reset(); }
+  if (e.code === 'KeyR') { reset(); letGo(); for (const set of balloonSets) set.reset(); }
   if (e.code === 'KeyM' && !e.repeat) music.mute();
   if (e.code === 'KeyN' && !e.repeat && MUSIC) music.setTrack(music.track + 1);
   if (e.code === 'KeyB' && !e.repeat && MUSIC) music.setTrack(music.track - 1);
@@ -1768,9 +1973,58 @@ function release(done: boolean) {
 }
 canvas.addEventListener('pointercancel', () => release(false));
 canvas.addEventListener('lostpointercapture', () => release(false));
-// Under a finger the machine is there to be pressed, poked and turned up, and a finger never comes down and lifts on
-// the same spot: one that comes down on the rooms or their plinths does not turn the view, one on the black round
-// them does. Two fingers zoom wherever they are
+// The swing can be taken hold of, by its bar or a rod: it goes where the pointer does, round its axle, and is let go
+// with the speed it had. So it can be swung higher, or stopped; left alone it finds its own swing again
+const swingEnds = [V3(0, 0, 0), V3(0, 0, 0), V3(0, 0, 0), V3(0, 0, 0)]; // the axle's two ends, the bar's two
+const nearest = V3(0, 0, 0);
+/** Where on the swing the pointer is: the z of that point, or null when it is not on it. */
+function swingUnder(clientX: number, clientY: number) {
+  if (!SWING || hud.has(clientX, clientY)) return null;
+  const line = aim(clientX, clientY);
+  const a = swingAngle();
+  for (const [k, z] of [-SWING_HALF, SWING_HALF].entries()) {
+    swingEnds[k].set(SWING_AT.x, SWING_AT.y, SWING_AT.z + z);
+    swingEnds[k + 2].set(SWING_AT.x + SWING_LENGTH * Math.sin(a), SWING_AT.y - SWING_LENGTH * Math.cos(a), SWING_AT.z + z);
+  }
+  // the bar is a hand wide to the pointer, a rod half that
+  for (const [from, to, reach] of [[2, 3, 0.09], [0, 2, 0.05], [1, 3, 0.05]]) {
+    if (line.distanceSqToSegment(swingEnds[from], swingEnds[to], undefined, nearest) < reach * reach) return nearest.z;
+  }
+  return null;
+}
+let swingHeld: { id: number; z: number } | null = null;
+/** Where the pointer has the swing: the angle at which it is under it, in the plane it was taken in. */
+function swingTo(clientX: number, clientY: number) {
+  const { origin, direction } = aim(clientX, clientY);
+  if (!swingHeld || Math.abs(direction.z) < 0.08) return; // seen from the side there is no telling
+  const far = (swingHeld.z - origin.z) / direction.z;
+  const angle = Math.atan2(origin.x + direction.x * far - SWING_AT.x, SWING_AT.y - (origin.y + direction.y * far));
+  swingHand.aim = THREE.MathUtils.clamp(angle, SWING_MOST[0], SWING_MOST[1]);
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (grab || swingHeld) return;
+  const z = swingUnder(e.clientX, e.clientY);
+  if (z === null) return;
+  swingHeld = { id: e.pointerId, z };
+  swingHand.aim = swingAngle();
+  swingHand.held = true;
+  controls.enabled = false;
+  canvas.style.cursor = 'grabbing';
+  canvas.setPointerCapture(e.pointerId);
+}, { capture: true });
+canvas.addEventListener('pointermove', (e) => { if (swingHeld && e.pointerId === swingHeld.id) swingTo(e.clientX, e.clientY); });
+for (const lifted of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+  canvas.addEventListener(lifted, (e) => {
+    if (!swingHeld || e.pointerId !== swingHeld.id) return;
+    if (canvas.hasPointerCapture(swingHeld.id)) canvas.releasePointerCapture(swingHeld.id);
+    swingHeld = null;
+    swingHand.held = false;
+    controls.enabled = true;
+    canvas.style.cursor = '';
+  });
+}
+// The machine is there to be pressed, poked, swung and turned up: a finger or a mouse that comes down on the rooms
+// or their plinths does not turn the view, one on the black round them does. Two fingers zoom wherever they are
 const BODIES = PARK
   ? [new THREE.Box3(V3(-OUTER, FLOOR - PLINTH, -OUTER), V3(OUTER, HALF, OUTER)), new THREE.Box3(V3(ROOM_X - OUTER, ROOM_Y + FLOOR - PLINTH, -OUTER), V3(ROOM_X + OUTER, ROOM_Y + HALF, OUTER))]
   : [FRAME];
@@ -1781,14 +2035,14 @@ const onMachine = (clientX: number, clientY: number) => {
 const fingers = new Set<number>(); // down on the machine
 canvas.addEventListener('pointerdown', (e) => {
   // nor does anything that comes down on the controls where they are up large
-  if (!hud.has(e.clientX, e.clientY) && (e.pointerType !== 'touch' || !onMachine(e.clientX, e.clientY))) return;
+  if (!hud.has(e.clientX, e.clientY) && !onMachine(e.clientX, e.clientY)) return;
   fingers.add(e.pointerId);
   controls.enableRotate = false;
 }, { capture: true });
 for (const lifted of ['pointerup', 'pointercancel'] as const) {
   window.addEventListener(lifted, (e) => { if (fingers.delete(e.pointerId) && !fingers.size) controls.enableRotate = true; });
 }
-canvas.addEventListener('pointerdown', (e) => { down = grab ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
+canvas.addEventListener('pointerdown', (e) => { down = grab || swingHeld ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', (e) => {
   if (grab && e.pointerId !== grab.id) return; // another finger
   if (release(true)) return;
@@ -1814,7 +2068,7 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || e.buttons) return;
   const panel = panelUnder(e.clientX, e.clientY);
-  canvas.style.cursor = panel ? (panel.what === 'dial' ? 'ns-resize' : 'pointer') : balloonUnder(e.clientX, e.clientY) || fanUnder(e.clientX, e.clientY) >= 0 ? 'pointer' : '';
+  canvas.style.cursor = panel ? (panel.what === 'dial' ? 'ns-resize' : 'pointer') : swingUnder(e.clientX, e.clientY) !== null ? 'grab' : balloonUnder(e.clientX, e.clientY) || fanUnder(e.clientX, e.clientY) >= 0 ? 'pointer' : '';
 });
 
 // ?fan=0.6 the level, ?fans=101010101 which ones run (pad order), ?puff=2 a puff from all every 2 s:
@@ -1834,9 +2088,125 @@ function resize() {
   camera.left = (-half * w) / h;
   camera.right = (half * w) / h;
   camera.updateProjectionMatrix();
+  focus();
+}
+/** The lens where the first camera is, as far off as frames what that one frames at the point it looks at. */
+function focus() {
+  lensed.value = lensOn ? 1 : 0;
+  if (!lensOn) return;
+  const far = (camera.top - camera.bottom) / 2 / camera.zoom / Math.tan(THREE.MathUtils.degToRad(degrees) / 2);
+  lens.quaternion.copy(camera.quaternion);
+  lens.position.copy(controls.target).addScaledVector(camera.getWorldDirection(hit), -far);
+  lens.fov = degrees;
+  lens.aspect = window.innerWidth / window.innerHeight;
+  lens.near = Math.max(0.1, far - 12);
+  lens.far = far + 40;
+  lens.updateProjectionMatrix();
+  lens.updateMatrixWorld();
 }
 window.addEventListener('resize', resize);
 resize();
+// bottom right on the page, a button for seeing it with perspective, and without again: a floor drawn going away
+const lensButton = document.createElement('button');
+lensButton.type = 'button';
+lensButton.id = 'lens';
+lensButton.className = 'round low';
+lensButton.title = 'Perspective on or off';
+lensButton.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18M9 5h6M3 20 9 5M21 20 15 5M12 5v15M5.2 14.5h13.6M7.2 9.5h9.6"/></svg>';
+document.body.append(lensButton);
+let showDebugLens = () => {}; // the switch in ?debug, kept as this one is
+function showLens() {
+  lensButton.setAttribute('aria-pressed', String(lensOn));
+  lensButton.classList.toggle('off', !lensOn);
+  showDebugLens();
+}
+lensButton.addEventListener('click', () => { lensOn = !lensOn; focus(); showLens(); });
+showLens();
+// ?debug: a switch for it over the log, and how many degrees it sees from top to bottom
+if (log) {
+  const bar = document.createElement('div');
+  bar.className = 'debugcam';
+  bar.innerHTML = '<label><input type="checkbox"> perspective</label><input type="range" min="2" max="120" step="1"><output></output><button type="button">copy camera</button>';
+  const [box, slide] = bar.querySelectorAll('input');
+  const out = bar.querySelector('output')!;
+  const copy = bar.querySelector('button')!;
+  const show = () => { box.checked = lensOn; slide.value = String(degrees); out.textContent = `${degrees}°`; };
+  showDebugLens = show;
+  box.addEventListener('change', () => { lensOn = box.checked; focus(); showLens(); });
+  slide.addEventListener('input', () => { degrees = Number(slide.value); focus(); show(); });
+  // the view as it stands, for a preset: on the clipboard, and in the log for where a page may not write there
+  copy.addEventListener('click', () => {
+    const text = JSON.stringify(cameraNow());
+    say(`camera ${text}`);
+    void (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => 'copied', () => 'in the log').then((where) => {
+      copy.textContent = where;
+      setTimeout(() => { copy.textContent = 'copy camera'; }, 1200);
+    });
+  });
+  for (const type of ['pointerdown', 'pointerup', 'click'] as const) bar.addEventListener(type, (e) => e.stopPropagation());
+  show();
+  document.body.append(bar);
+  // And the view can be moved, to frame a preset: two fingers on a screen (which also zoom), two fingers on a
+  // trackpad, where a pinch is still the zoom, or the right button of a mouse. The picture goes with the fingers
+  controls.enablePan = true;
+  window.addEventListener('wheel', (e) => {
+    if (e.target !== canvas || e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const perPixel = (camera.top - camera.bottom) / camera.zoom / window.innerHeight;
+    const by = V3(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(e.deltaX * perPixel)
+      .addScaledVector(V3(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 1), -e.deltaY * perPixel);
+    controls.target.add(by);
+    camera.position.add(by);
+  }, { capture: true, passive: false });
+}
+const HOME = controls.target.clone(); // what the view turns about, until it is moved
+type View = { perspective?: boolean; fov?: number; azimuth: number; polar: number; zoom?: number; target?: number[] };
+/** The view as it stands. What sets it is the first five and the target, the point it turns about; where the camera
+ * then is and how it is turned (degrees, about y, then x, then z) follow from them, and are there to be read. */
+function cameraNow() {
+  focus();
+  const through = seen();
+  const turned = new THREE.Euler().setFromQuaternion(through.quaternion, 'YXZ');
+  const deg = (rad: number) => +THREE.MathUtils.radToDeg(rad).toFixed(2);
+  const m = (n: number) => +n.toFixed(3);
+  return {
+    perspective: lensOn, fov: degrees, azimuth: deg(controls.getAzimuthalAngle()), polar: deg(controls.getPolarAngle()), zoom: m(camera.zoom),
+    position: through.position.toArray().map(m), rotation: [deg(turned.x), deg(turned.y), deg(turned.z)], target: controls.target.toArray().map(m),
+  };
+}
+/** Put the view where a preset has it. */
+function setCamera(view: View) {
+  // what is left of the last drag's swing is spent first, or it would carry the view on from where it is put
+  controls.enableDamping = false;
+  controls.update();
+  controls.target.copy(view.target?.length === 3 ? V3(view.target[0], view.target[1], view.target[2]) : HOME);
+  const from = new THREE.Spherical(20, THREE.MathUtils.degToRad(view.polar), THREE.MathUtils.degToRad(view.azimuth));
+  camera.position.setFromSpherical(from).add(controls.target);
+  camera.zoom = view.zoom ?? 1;
+  camera.updateProjectionMatrix();
+  controls.update();
+  controls.enableDamping = true;
+  lensOn = view.perspective ?? false;
+  if (view.fov) degrees = THREE.MathUtils.clamp(view.fov, 2, 120);
+  focus();
+  showLens();
+}
+// The page opens on the view that was framed for it, or on the one ?view asks for. They were framed on a wide
+// screen: on a narrow one the view backs off until the rooms are in it from side to side
+{
+  resize();
+  setCamera(VIEWS[asked('view', 0) - 1] ?? VIEWS[START]);
+  camera.updateMatrixWorld();
+  const side = V3(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 0);
+  let wide = 0;
+  for (let k = 0; k < 8; k++) {
+    wide = Math.max(wide, Math.abs(V3(k & 1 ? FRAME.max.x : FRAME.min.x, k & 2 ? FRAME.max.y : FRAME.min.y, k & 4 ? FRAME.max.z : FRAME.min.z).sub(controls.target).dot(side)));
+  }
+  camera.zoom = Math.min(camera.zoom, camera.right / (wide * 1.04));
+  camera.updateProjectionMatrix();
+  focus();
+}
 
 // one frame's worth of everything but the drawing: used by the loop, and by run() below
 const tint = new THREE.Color();
@@ -1860,7 +2230,7 @@ function tick() {
   });
   params.poke.value *= 0.9;
   params.tube.value += ((piping ? TUBE_FLOW : 0) - params.tube.value) * 0.05;
-  collar.color.copy(tint.lerpColors(rimOff, rimOn, params.tube.value / TUBE_FLOW));
+  for (const c of collars) c.rim.color.lerpColors(c.dull, c.lit, params.tube.value / TUBE_FLOW);
   if (DRUM || PARK) {
     const surging = PARK && spin > 0.1 && params.time.value % SURGE_EVERY < SURGE_FOR; // turned right down, the tub is off
     params.spin.value += (spin + (surging ? SURGE : 0) - params.spin.value) * 0.03;
@@ -1935,7 +2305,7 @@ function tick() {
   });
   for (const set of balloonSets) set.tick();
   step(renderer);
-  swing.rotation.z = swingAngle(params.time.value);
+  swing.rotation.z = swingAngle();
 }
 
 // with no adapter, or none that has what is asked for, three goes on under WebGL 2, where none of this runs: say so
@@ -1965,7 +2335,7 @@ drawing.className = 'drawing';
   scene.traverse((thing) => { if ((thing as THREE.Line).isLine && thing.visible) lines.push(thing); });
   for (const line of lines) line.visible = false;
   scene.overrideMaterial = wire;
-  renderer.render(scene, camera);
+  renderer.render(scene, seen());
   scene.overrideMaterial = null;
   for (const line of lines) line.visible = true;
   wire.dispose();
@@ -1986,11 +2356,11 @@ let owed = 0;
 let frames = 0; // drawn so far, for ?debug
 let since = 0;
 // the pipelines are built off the main thread, so the page is not frozen while a phone takes its time over them
-await renderer.compileAsync(scene, camera);
+await renderer.compileAsync(scene, seen());
 say('set up, first frame next');
 renderer.setAnimationLoop((now: number) => {
   // the page says it is warming up until the first frame is through the GPU
-  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); setTimeout(() => drawing.remove(), 1600); });
+  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; begin(); setTimeout(() => drawing.remove(), 1600); });
   if (log) {
     if (frames === 0) since = now;
     if (frames === 1) say('first frame drawn');
@@ -2003,7 +2373,8 @@ renderer.setAnimationLoop((now: number) => {
   while (owed >= STEP && n++ < 2) { owed -= STEP; tick(); }
   owed = Math.min(owed, STEP); // a slow frame drops time, it does not queue it
   controls.update();
-  renderer.render(scene, camera);
+  focus();
+  renderer.render(scene, seen());
   hud.draw(renderer, scene);
 });
 
@@ -2014,6 +2385,10 @@ Object.assign(window, {
     fanLevel,
     scene,
     camera,
+    seen,
+    setLens: (on: boolean, fov = degrees) => { lensOn = on; degrees = fov; focus(); showLens(); },
+    cameraNow,
+    setCamera,
     reset,
     setFan,
     setFans,
@@ -2026,12 +2401,14 @@ Object.assign(window, {
     setStrobe: (run: boolean) => { strobing = run; },
     balloons: balloonSets,
     spotOn,
+    swing: () => ({ angle: +swingAngle().toFixed(3), rate: +params.swingRate.value.toFixed(3), held: swingHand.held }),
     state: () => ({ on: on.map(Number).join(''), level, spin, volume: music.volume, track: music.track, paused: music.paused, strobing, flash: flash.value, puff: Math.max(...fanPuff.map((p) => p.value)) }),
     poke,
     probe: (deep = false) => probe(renderer, deep),
     run(seconds: number) {
       for (let i = 0, n = Math.round(seconds / STEP); i < n; i++) tick();
-      renderer.render(scene, camera);
+      focus();
+      renderer.render(scene, seen());
       hud.draw(renderer, scene);
     },
   },

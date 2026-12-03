@@ -66,7 +66,8 @@ export const params = {
   lifter: uniform(0.16), // how far the drum's three ribs stand in from its wall
   grip: uniform(40), // how fast cloth on the drum's wall takes the wall's speed, 1/s
   dizzyFrom: uniform(1.7), // m/s round the tub or the drum: over this a cloth is going round too fast for its liking
-  swing: uniform(0), // the swing's phase as this frame starts
+  swing: uniform(0), // the swing's angle from straight down as this frame starts, radians
+  swingRate: uniform(0), // and how fast it is turning, rad/s: through the frame it goes on at that
   swingGrip: uniform(60), // how fast cloth lying on the swing takes its speed, 1/s
   swingRub: uniform(20), // and how fast it stops sliding along it
   poke: uniform(0), // a blast along a ray from the eye, m/s, same
@@ -88,7 +89,8 @@ const dt = uniform(STEP / SUBSTEPS);
 export const TUBE = new URLSearchParams(location.search).get('tube') !== '0';
 /** The playground, which is what there is unless asked otherwise: the box over its fans, a second room beside it with a tub that turns in its lower half, a tube from the one's lid to the other's, and a long one with a spiral back. */
 export const PARK = TUBE && !DRUM;
-// The swing in the first room: a bar on two rods from the lid, going as a pendulum does and minding nothing. `?swing=0` takes it away
+// The swing in the first room: a bar on two rods from the lid, going as a pendulum does. It minds nothing of the cloth,
+// but a hand can take it (`swingHand`). `?swing=0` takes it away
 export const SWING = PARK && new URLSearchParams(location.search).get('swing') !== '0';
 export const SWING_AT = new THREE.Vector3(-0.3, HALF, 0.45); // the middle of its axle: to the front and the left, clear of the slide's mouth in the lid
 export const SWING_LENGTH = 1.2;
@@ -97,9 +99,11 @@ export const SWING_BAR = 0.03; // the bar's radius
 export const SWING_ROD = 0.012; // and a rod's
 export const SWING_ARC = 0.5; // how far it swings to each side, radians
 export const SWING_RATE = Math.sqrt(9.8 / SWING_LENGTH);
-/** The swing's angle from straight down, at a time. */
-export const swingAngle = (time: number) => SWING_ARC * Math.sin(time * SWING_RATE);
+export const SWING_MOST = [-0.6, 1.3]; // as far as it will go: to the wall on its left, and well up on its right
+/** The page's hand on the swing: while it is `held`, the swing goes to `aim`, an angle from straight down. */
+export const swingHand = { held: false, aim: 0 };
 export const TUBE_RADIUS = 0.18;
+const SLIDE_RADIUS = Number(new URLSearchParams(location.search).get('slide')) || TUBE_RADIUS / 2;
 export const TUBE_FLOW = 5;
 const WALL = HALF - MARGIN;
 
@@ -124,6 +128,9 @@ type Tube = {
   from: THREE.Vector3; fromDir: THREE.Vector3; fromRoom: number; // where it takes the cloth in, which way, and in which room
   to: THREE.Vector3; toDir: THREE.Vector3; toRoom: number; // and where it lets it out
   draw?: number; // how much further than the others its mouth draws from
+  blow?: THREE.Vector3; // which way the air leaves it, where that is not straight out of the wall
+  radius: number; // of its bore
+  funnel?: { wide: number; high: number }; // at the mouth it takes the cloth in by: that wide at the wall, the tube's own bore that far out
 };
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const line = (points: number[][]) => new THREE.CatmullRomCurve3(points.map(([x, y, z]) => V(x, y, z)), false, 'centripetal');
@@ -136,6 +143,17 @@ for (let k = 0; k <= 14; k++) {
   const a = -Math.PI / 2 + (k * Math.PI) / 4;
   spiral.push([3.95 + 0.42 * Math.cos(a), MOUTH + (k / 14) * (TOP - MOUTH), 0.42 + 0.42 * Math.sin(a)]);
 }
+// the slide twists up out of the first room's lid: one and a half turns of a corkscrew, its coils clear of each
+// other. It begins a hand over the funnel's neck, so that the tube stands straight in the neck before it turns
+const TWIST = 0.36;
+const twist: number[][] = [];
+for (let k = 1; k <= 12; k++) {
+  const a = (-k * Math.PI) / 4;
+  twist.push([0.3 + TWIST * Math.sin(a), 1.46 + (k / 12) * 0.56, -TWIST + TWIST * Math.cos(a)]);
+}
+// where the slide comes into the second room, in its back wall
+const SLIDE_X = ROOM_X;
+const SLIDE_Y = ROOM_Y + 0.45;
 export const tubes: Tube[] = !TUBE
   ? []
   : DRUM
@@ -148,18 +166,25 @@ export const tubes: Tube[] = !TUBE
           ]),
           from: V(0, 0, HALF), fromDir: V(0, 0, 1), fromRoom: 0,
           to: V(0, 0, -HALF), toDir: V(0, 0, 1), toRoom: 0,
+          radius: TUBE_RADIUS,
         },
       ]
     : [
         {
-          // the slide: up through the first room's lid, over, and down through the second's onto the tub
+          // the slide: up through the first room's lid, a corkscrew over it, back over the long tube and down behind the second room,
+          // then under the long tube and in through that room's back wall, half a metre over the deck: what comes
+          // out is thrown across the tub. To the right of the middle, clear of the mirror ball and the stroboscope
           path: line([
-            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.35, 0], [0.55, 1.72, -0.2], [1.15, 1.8, 0.25], [1.8, 1.55, -0.2],
-            [ROOM_X, 1.05, 0], [ROOM_X, ROOM_Y + 1.25, 0], [ROOM_X, ROOM_Y + 1, 0], [ROOM_X, ROOM_Y + 0.8, 0],
+            [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.1, 0], [0.3, 1.2, 0], [0.3, 1.3, 0], ...twist, [0.85, 2.02, -0.98], [1.3, 1.6, -1.75],
+            [1.6, 0.8, -2.08], [SLIDE_X - 0.4, 0.2, -2], [SLIDE_X - 0.1, SLIDE_Y + 0.02, -1.75], [SLIDE_X, SLIDE_Y, -1.4],
+            [SLIDE_X, SLIDE_Y, -1.2], [SLIDE_X, SLIDE_Y, -HALF], [SLIDE_X, SLIDE_Y, -0.8],
           ]),
           from: V(0.3, HALF, 0), fromDir: V(0, 1, 0), fromRoom: 0,
-          to: V(ROOM_X, ROOM_Y + HALF, 0), toDir: V(0, -1, 0), toRoom: 1,
+          to: V(SLIDE_X, SLIDE_Y, -HALF), toDir: V(0, 0, 1), toRoom: 1,
+          blow: V(0, -0.75, 0.66), // down into the tub, not across it to the far wall
           draw: 1.25,
+          radius: SLIDE_RADIUS, // half the long one's: the cloth goes through it as a rope
+          funnel: { wide: 0.21, high: 0.15 }, // which a funnel on the lid gathers it into
         },
         {
           path: line([
@@ -171,37 +196,55 @@ export const tubes: Tube[] = !TUBE
           from: V(ROOM_X + HALF, MOUTH, 0), fromDir: V(1, 0, 0), fromRoom: 1,
           draw: 1.6, // across half the room: what the tub's fan leaves hanging over its middle has to drift to this wall
           to: V(-0.4, 0.3, -HALF), toDir: V(0, 0, 1), toRoom: 0,
+          radius: TUBE_RADIUS,
         },
       ];
 // all their lines as one run of points, each tube's cut into pieces about 0.15 long; `joints` are where one tube's
 // last point is followed by the next one's first, which is no piece of any tube
 const tubePoints: THREE.Vector3[] = [];
+const tubeBores: number[] = []; // and the bore of the tube each point is of
 const joints: number[] = [];
 for (const tube of tubes) {
   if (tubePoints.length) joints.push(tubePoints.length - 1);
-  tubePoints.push(...tube.path.getSpacedPoints(Math.ceil(tube.path.getLength() / 0.15)));
+  const points = tube.path.getSpacedPoints(Math.ceil(tube.path.getLength() / 0.15));
+  tubePoints.push(...points);
+  // a funnel is the bore narrowing over the first of the line's points past the wall. The bore of a piece runs
+  // straight from the one at its first point to the one at its last, so the funnel is a cone to the cloth too
+  const apart = tube.path.getLength() / (points.length - 1);
+  tubeBores.push(...points.map((point, j) => {
+    const { funnel } = tube;
+    if (!funnel || j * apart > funnel.high + 0.5) return tube.radius;
+    const out = point.clone().sub(tube.from).dot(tube.fromDir);
+    return tube.radius + (funnel.wide - tube.radius) * THREE.MathUtils.clamp(1 - out / funnel.high, 0, 1);
+  }));
 }
 const tubeNodes: any = tubes.length ? uniformArray(tubePoints) : null; // the typings lose the element type
-/** The nearest point of the tubes' middle lines to p, and which way the tube runs there. Call inside a Fn. */
+const boreNodes: any = tubes.length ? uniformArray(tubeBores) : null;
+/** The nearest tube to p: the nearest point of its middle line, which way it runs there, and its bore. Nearest is
+ * by how far p is outside the bore, or a stitch in the wide tube could be given to the narrow one. Call inside a Fn. */
 const onTube = (p: any) => {
   const best = float(1e9).toVar();
   const point = vec3(0).toVar();
+  const bore = float(TUBE_RADIUS).toVar();
   const along = vec3(0, 1, 0).toVar();
   Loop(tubePoints.length - 1, ({ i }: { i: any }) => {
     const real = joints.reduce((all: any, j) => all.and(i.notEqual(int(j))), i.greaterThanEqual(int(0)));
     If(real, () => {
       const a = tubeNodes.element(i).toVar();
       const ab = tubeNodes.element(i.add(1)).sub(a).toVar();
-      const q = a.add(ab.mul(clamp(dot(p.sub(a), ab).div(dot(ab, ab)), 0, 1))).toVar();
-      const d2 = dot(p.sub(q), p.sub(q)).toVar();
+      const h = clamp(dot(p.sub(a), ab).div(dot(ab, ab)), 0, 1).toVar();
+      const q = a.add(ab.mul(h)).toVar();
+      const wide = mix(boreNodes.element(i), boreNodes.element(i.add(1)), h).toVar();
+      const d2 = length(p.sub(q)).sub(wide).toVar(); // not a square any more: how far outside its wall
       If(d2.lessThan(best), () => {
         best.assign(d2);
+        bore.assign(wide);
         point.assign(q);
         along.assign(ab);
       });
     });
   });
-  return { point, along: along.div(max(length(along), 1e-6)) };
+  return { point, along: along.div(max(length(along), 1e-6)), bore };
 };
 /** Is p within reach of a mouth: the only stitches still in a room that have to ask about the tubes. */
 const byMouth = (p: any) =>
@@ -355,7 +398,8 @@ const air = Fn(([p]: [any]) => {
     const far = dot(to, to).toVar();
     const reach = params.tubeReach.mul(params.tubeReach).mul((tube.draw ?? 1) ** 2);
     u.addAssign(to.div(max(far.sqrt(), 1e-4)).mul(params.tube.mul(reach.div(far.add(reach))).mul(here(tube.fromRoom))));
-    const out = vec3(tube.toDir.x, tube.toDir.y, tube.toDir.z);
+    const blown = tube.blow ?? tube.toDir;
+    const out = vec3(blown.x, blown.y, blown.z);
     const from = p.sub(vec3(tube.to.x, tube.to.y, tube.to.z)).toVar();
     const ahead = max(dot(from, out), 0).toVar();
     const aside = from.sub(out.mul(dot(from, out))).toVar();
@@ -379,6 +423,19 @@ const air = Fn(([p]: [any]) => {
 const MARKS = 8;
 const MARK_STEP = Math.floor(N / MARKS);
 const MARK_FIRST = (N - 1 - MARK_STEP * (MARKS - 1)) >> 1;
+
+// How it begins: the cloths are not in the rooms but in the long tube, each rolled up to fit it and one behind the
+// other on its straight run, held there. The page lets go of them one at a time (`letGo`), and the tube's air throws
+// each out into the first room. `?intro=0` begins as it used to, with the cloths in the air of both rooms
+export const INTRO = PARK && tubes.length > 1 && CLOTHS > 1 && new URLSearchParams(location.search).get('intro') !== '0';
+const NEVER = 1e9;
+const releases: any = uniformArray(new Array(CLOTHS).fill(INTRO ? NEVER : 0), 'float'); // the time each cloth is let go at
+/** Is the cloth that begins at stitch `base` still held. */
+const waiting = (base: any) => releases.element(base.div(NC)).greaterThan(params.time);
+/** Let go of the cloths, the first `after` seconds from now and the rest `apart` after each other. */
+export function letGo(after = 0.6, apart = 1.4) {
+  for (let c = 0; c < CLOTHS; c++) releases.array[c] = params.time.value + after + c * apart;
+}
 
 const integrator = (touching: boolean) => Fn(() => {
   const i = int(instanceIndex);
@@ -413,6 +470,7 @@ const integrator = (touching: boolean) => Fn(() => {
   });
 
   v.addAssign(a.mul(dt));
+  if (INTRO) v.assign(select(waiting(base), vec3(0), v)); // not let go of yet: it stays as it was laid
   vel.element(instanceIndex).assign(vec4(v, 0));
   const next = x.add(v.mul(dt)).toVar();
   if (touching) {
@@ -433,6 +491,7 @@ const integrator = (touching: boolean) => Fn(() => {
       next.addAssign(push.mul(params.touchPush));
     });
   }
+  if (INTRO) next.assign(select(waiting(base), x, next));
   pred.element(instanceIndex).assign(vec4(next, 0));
 })().compute(TOTAL).setName(touching ? 'integrate, touching' : 'integrate');
 const integrate = integrator(false);
@@ -526,9 +585,8 @@ const solve = Fn(() => {
   const way = vec3(1, 0, 0).toVar();
   const pace = float(0).toVar();
   if (SWING) {
-    const phase = params.swing.add(clock.element(0).add(1).mul(dt).mul(SWING_RATE)).toVar();
-    const angle = sin(phase).mul(SWING_ARC).toVar();
-    const rate = cos(phase).mul(SWING_ARC * SWING_RATE).toVar();
+    const angle = params.swing.add(clock.element(0).add(1).mul(dt).mul(params.swingRate)).toVar();
+    const rate = params.swingRate;
     const sa = sin(angle).toVar();
     const ca = cos(angle).toVar();
     const q = p.xy.sub(vec2(SWING_AT.x, SWING_AT.y)).toVar();
@@ -621,11 +679,11 @@ const solve = Fn(() => {
     if (tubes.length) {
       // only a stitch well out of every room, or at a mouth, has to look for the tubes: one on a floor does not
       If(off.greaterThan(0.02).or(byMouth(p)), () => {
-        const { point } = onTube(p);
+        const { point, bore } = onTube(p);
         const rel = p.sub(point).toVar();
         const r = max(length(rel), 1e-6).toVar();
-        const room = TUBE_RADIUS - MARGIN;
-        const held = point.add(rel.mul(min(float(room).div(r), 1))).toVar();
+        const room = bore.sub(MARGIN).toVar();
+        const held = point.add(rel.mul(min(room.div(r), 1))).toVar();
         If(length(held.sub(p)).lessThan(off), () => {
           inside.assign(held);
           riding.assign(0);
@@ -649,6 +707,12 @@ const solve = Fn(() => {
     // the way the swing is going it takes the cloth with it; along the bar and down the rods it only rubs, so the cloth rides for a while and is not kept
     v.assign(mix(v, way.mul(pace), min(dt.mul(params.swingRub).mul(seat), 1)));
     v.addAssign(way.mul(pace.sub(dot(v, way)).mul(min(dt.mul(params.swingGrip).mul(seat), 1))));
+  }
+  if (INTRO) {
+    If(waiting(base), () => {
+      v.assign(vec3(0));
+      p.assign(pos.element(instanceIndex).xyz);
+    });
   }
   vel.element(instanceIndex).assign(vec4(v, 0));
   pos.element(instanceIndex).assign(vec4(p, 0));
@@ -691,9 +755,32 @@ const frame: any[] = [];
 for (let s = 0; s < SUBSTEPS; s++) frame.push(s % TOUCH_EVERY ? integrate : integrateTouching, solve, ...(SWING ? [tock] : []));
 frame.push(feel);
 
+params.swingRate.value = SWING_ARC * SWING_RATE; // it starts at the bottom, on its way
+const SWING_PULL = 160; // how hard a hand pulls it to where it is held, 1/s²: stiff, and without overshoot
+const SWING_KEEP = 1.2; // how fast it finds its own swing again, 1/s
+/** The swing as the last frame left it. */
+export const swingAngle = () => params.swing.value + params.swingRate.value * STEP;
+/** A frame of the swing. Left alone it is a pendulum that something keeps at its own height: swung higher it loses
+ * the extra, stopped it starts again by itself, slowly. Held, it follows the hand, and is let go with the speed it had. */
+function swingStep() {
+  const angle = swingAngle();
+  let rate = params.swingRate.value;
+  if (swingHand.held) rate += (SWING_PULL * (swingHand.aim - angle) - 2 * Math.sqrt(SWING_PULL) * rate) * STEP;
+  else {
+    const energy = (rate * rate + SWING_RATE * SWING_RATE * angle * angle) / (SWING_RATE * SWING_ARC) ** 2; // 1 at its own swing
+    rate += (-SWING_RATE * SWING_RATE * angle - SWING_KEEP * (energy - 1) * rate) * STEP;
+    if (energy < 1e-3) rate += 0.05 * STEP; // dead still it would stay so: a breath of a push
+  }
+  rate = THREE.MathUtils.clamp(rate, -6, 6);
+  // it stops at what is in its way, and does not bounce
+  rate = THREE.MathUtils.clamp(rate, (SWING_MOST[0] - angle) / STEP, (SWING_MOST[1] - angle) / STEP);
+  params.swing.value = angle;
+  params.swingRate.value = rate;
+}
+
 /** One 60th of a second. */
 export function step(renderer: THREE.WebGPURenderer) {
-  params.swing.value = (params.time.value * SWING_RATE) % (Math.PI * 2);
+  if (SWING) swingStep();
   params.time.value += STEP;
   renderer.compute(frame);
 }
@@ -703,7 +790,33 @@ export function reset() {
   const a = pos.value.array as Float32Array;
   const tilt = new THREE.Matrix4();
   const p = new THREE.Vector3();
-  for (let c = 0; c < CLOTHS; c++) {
+  if (INTRO) {
+    // rolled round the tube's own line, not quite closed, so every link is as long as it is at rest: nothing is
+    // strained while they wait. The first is the nearest to the mouth
+    const path = tubes[1].path;
+    const long = path.getLength();
+    const OPEN = 0.92; // of a full turn
+    const roll = SIZE / (Math.PI * 2 * OPEN);
+    const up = new THREE.Vector3(0, 1, 0);
+    const side = new THREE.Vector3();
+    const out = new THREE.Vector3();
+    for (let c = 0; c < CLOTHS; c++) {
+      const middle = 1.25 + c * (SIZE + 0.05); // metres back from the line's end
+      for (let y = 0; y < N; y++) {
+        const at = 1 - (middle + (y / (N - 1) - 0.5) * SIZE) / long;
+        const centre = path.getPointAt(at);
+        const run = path.getTangentAt(at);
+        out.copy(up).addScaledVector(run, -up.dot(run)).normalize();
+        side.crossVectors(run, out);
+        for (let x = 0; x < N; x++) {
+          const turn = (x / (N - 1) - 0.5) * Math.PI * 2 * OPEN + c * 1.7;
+          p.copy(centre).addScaledVector(out, roll * Math.cos(turn)).addScaledVector(side, roll * Math.sin(turn));
+          a.set([p.x, p.y, p.z, 0], (c * COUNT + y * N + x) * 4);
+        }
+      }
+    }
+    releases.array.fill(NEVER);
+  } else for (let c = 0; c < CLOTHS; c++) {
     tilt.makeRotationFromEuler(new THREE.Euler(0.5 + c * 0.9, 0.4 + c * 2.1, 0.25 - c * 0.6));
     // one alone starts where it always did; several stand round the middle at four heights
     const turn = c * 2.4;
@@ -741,7 +854,7 @@ export async function probe(renderer: THREE.WebGPURenderer, deep = false) {
     let rim = 0; // stitches within a hand of the drum's wall
     let second = 0; // stitches in the second room
     let swung = 0; // stitches on the swing
-    const angle = swingAngle(params.time.value);
+    const angle = swingAngle();
     const o = c * COUNT * 4;
     for (let i = 0; i < COUNT; i++) {
       const x = a[o + i * 4], y = a[o + i * 4 + 1], z = a[o + i * 4 + 2];
