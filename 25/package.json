@@ -1,7 +1,7 @@
 {
   "name": "day-25",
   "private": true,
-  "description": "Scraps of cloth loose in a playground of glass, with fans, a slide, a tub that spins and a swing: cloth physics in WebGPU compute",
+  "description": "Scraps of cloth loose in a party machine of glass: nine fans, a slide, a swing, a tub that spins and a discotheque with its own music. Cloth physics in WebGPU compute",
   "type": "module",
   "scripts": {
     "dev": "vite",

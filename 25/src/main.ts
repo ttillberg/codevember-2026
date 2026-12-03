@@ -1162,7 +1162,8 @@ if (fanDial) {
   const glowShape = new THREE.CircleGeometry(0.056, 24).rotateX(-Math.PI / 2);
   for (let i = 0; i < FANS; i++) {
     const hue = new THREE.Color(FAN_HUES[i % FAN_HUES.length]);
-    const at = V3(0.44 + ((i % GRID) - 1) * SPACE, 0, (Math.floor(i / GRID) - 1) * SPACE);
+    // a little above the middle: under them is their name
+    const at = V3(0.385 + ((i % GRID) - 1) * SPACE, 0, (Math.floor(i / GRID) - 1) * SPACE - 0.02);
     const lamp = new THREE.MeshBasicNodeMaterial({ color: hue });
     const key = new THREE.Group();
     key.position.copy(at);
@@ -1193,7 +1194,7 @@ if (fanDial) {
 const puffCap = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.076, 0.05, 40), new THREE.MeshPhysicalNodeMaterial({ color: 0xff5a1f, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.15 }));
 let pushed = 0; // how far in it is, 0 … 1
 if (fanDial) {
-  const X = 0.86;
+  const X = 0.7;
   const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.092, 0.012, 40), new THREE.MeshStandardNodeMaterial({ color: 0x25262b, roughness: 0.5 }));
   seat.position.set(X, 0.006, 0);
   puffCap.position.set(X, 0.035, 0);
@@ -1202,6 +1203,72 @@ if (fanDial) {
   press.visible = false;
   fanDial.group.add(seat, puffCap, press);
   hot.push({ mesh: press, panel: 'fans', what: 'puff', fan: -1 });
+}
+// The wooden plinth's front is a desk too, and says what is on it, printed on the wood in a dark ink: at the left a
+// fan, and the section's name in English and in Japanese, then under each control what it is. One sheet for all of it
+if (fanDial) {
+  const PER_M = 1600; // the print's pixels to a metre
+  const X0 = -1.05;
+  const X1 = 0.25;
+  const Y1 = FLOOR;
+  const sheet = document.createElement('canvas');
+  sheet.width = Math.round((X1 - X0) * PER_M);
+  sheet.height = Math.round(PLINTH * PER_M);
+  const print = new THREE.CanvasTexture(sheet);
+  print.colorSpace = THREE.SRGBColorSpace;
+  print.anisotropy = 8;
+  const px = (x: number) => (x - X0) * PER_M;
+  const py = (y: number) => (Y1 - y) * PER_M;
+  const MID = fanDial.group.position.y; // the controls' height
+  const draw = () => {
+    const g = sheet.getContext('2d')!;
+    g.clearRect(0, 0, sheet.width, sheet.height);
+    g.fillStyle = g.strokeStyle = '#2b2119';
+    g.globalAlpha = 0.86;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    // the fan: a ring, a hub, and three blades leaning the way it turns
+    const TITLE = -0.915;
+    const R = 0.056 * PER_M;
+    g.save();
+    g.translate(px(TITLE), py(FLOOR - 0.092));
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(0, 0, R, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.arc(0, 0, R * 0.14, 0, Math.PI * 2);
+    g.fill();
+    for (let k = 0; k < 3; k++) {
+      g.rotate((Math.PI * 2) / 3);
+      g.beginPath();
+      g.moveTo(-R * 0.06, -R * 0.2);
+      g.bezierCurveTo(-R * 0.5, -R * 0.5, -R * 0.3, -R * 0.84, R * 0.12, -R * 0.8);
+      g.bezierCurveTo(R * 0.5, -R * 0.7, R * 0.42, -R * 0.3, R * 0.1, -R * 0.18);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+    g.font = '700 84px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    (g as any).letterSpacing = '9px';
+    g.fillText('FANS', px(TITLE) + 4, py(FLOOR - 0.212));
+    g.font = '600 62px "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif';
+    (g as any).letterSpacing = '6px';
+    g.fillText('送風', px(TITLE) + 3, py(FLOOR - 0.288));
+    // a thin rule between the name and what it names
+    g.fillRect(px(-0.782), py(FLOOR - 0.035), 3, (PLINTH - 0.07) * PER_M);
+    // and the three of them: the dial is all nine's, the lamps one fan's each, the button a burst from them all
+    g.font = '600 46px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    (g as any).letterSpacing = '7px';
+    const names: [string, number][] = [['MAIN', 0], ['EACH', 0.385], ['BURST', 0.7]];
+    for (const [name, x] of names) g.fillText(name, px(fanDial.group.position.x + x) + 3, py(MID - 0.142));
+    print.needsUpdate = true;
+  };
+  draw();
+  void Promise.all([document.fonts.load('700 84px Inter'), document.fonts.load('600 46px Inter')]).then(draw);
+  const printed = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0, PLINTH), new THREE.MeshBasicNodeMaterial({ map: print, transparent: true, depthWrite: false }));
+  printed.position.set((X0 + X1) / 2, FLOOR - PLINTH / 2, OUTER + 0.0015);
+  scene.add(printed);
 }
 
 // and top left on the black block the lights' buttons: a white one for the stroboscope, and beside it four small
@@ -1503,7 +1570,7 @@ const ray = new THREE.Raycaster();
 // for a mouse too. Each group's part of a front face is where a tap brings it up, and what is then shown of it: the
 // fans' are on the left of a long plinth. The faces are all at z = OUTER
 const PARTS: Record<string, { tap: Part; view: Part }> = {};
-if (!DRUM) PARTS.fans = { tap: [-OUTER, OUTER, FLOOR - PLINTH, FLOOR], view: [-0.84, 0.44, FLOOR - PLINTH, FLOOR] };
+if (!DRUM) PARTS.fans = { tap: [-OUTER, OUTER, FLOOR - PLINTH, FLOOR], view: [-1.05, 0.25, FLOOR - PLINTH, FLOOR] };
 if (PARK) {
   PARTS.light = { tap: [ROOM_X - 1.0, ROOM_X - 0.12, ROOM_Y + DECK - 0.57, ROOM_Y + DECK - 0.07], view: [ROOM_X - 1.03, ROOM_X - 0.09, ROOM_Y + DECK - 0.6, ROOM_Y + DECK - 0.04] };
   PARTS.carousel = { tap: [ROOM_X - 1.0, ROOM_X - 0.12, ROOM_Y + DECK - 1.19, ROOM_Y + DECK - 0.72], view: [ROOM_X - 1.03, ROOM_X - 0.09, ROOM_Y + DECK - 1.22, ROOM_Y + DECK - 0.69] };
