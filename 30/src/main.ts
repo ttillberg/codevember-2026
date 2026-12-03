@@ -876,7 +876,8 @@ async function init() {
     const whole = Math.floor(totalLiters);
     if (whole !== shownLiters) {
       shownLiters = whole;
-      waterLitersEl.textContent = `${whole.toLocaleString('en-US')} L used`;
+      const verb = whole > 1000 ? 'wasted' : 'used';
+      waterLitersEl.textContent = `${whole.toLocaleString('en-US')} L ${verb}`;
     }
   }
   function persistLiters() {
