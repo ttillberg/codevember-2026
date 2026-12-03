@@ -356,7 +356,7 @@ function head(sp: Species, far: boolean): { parts: THREE.BufferGeometry[]; top: 
  * bending over a little at the top, darker at the root and a little yellow at the tip (where its head would be: its top, looking up) */
 function tuft(sp: Species, far: boolean) {
   const green = new THREE.Color(sp.green), parts: THREE.BufferGeometry[] = [];
-  const root = green.clone().offsetHSL(0, 0, -0.1), tip = green.clone().offsetHSL(-0.03, 0.05, 0.12);
+  const root = green.clone().offsetHSL(0.01, 0, -0.12), tip = green.clone().offsetHSL(-0.02, -0.04, 0.05); // (deeper at the foot, a little lighter and greyer at the tip: not lime)
   const n = Math.max(1, Math.round(sp.florets));
   for (let i = 0; i < n; i++) {
     const J = hash(i, 5) - 0.5, K = hash(i, 11) - 0.5;
@@ -394,6 +394,24 @@ export function buildSpecies(sp: Species, far = false) {
   const turn = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), look)).setPosition(tip);
   const S = sp.size; // (the flowers as large as set, round where they sit on the stem)
   for (const h of flowers) parts.push(h.scale(S, S, S).applyMatrix4(turn));
+  // an umbel's stem branches (dill, fennel, coriander do): two or three side stems off its upper half, leaning out
+  // and curving up again, each with a smaller umbel of its own (the same for every plant of the species: a plant is
+  // turned as a whole)
+  if (sp.form === 'umbel') {
+    const branches = 2 + Math.round(hash(sp.height * 7, 3));
+    for (let k = 0; k < branches; k++) {
+      const s = 0.5 + 0.25 * (k / Math.max(1, branches - 1)) + 0.05 * (hash(k, 13) - 0.5), from = stemCurve.getPoint(s);
+      const yaw = k * 2.4 + 0.4 + hash(k, 17), lean = 0.55 + 0.25 * hash(k, 19), len = sp.height * (1 - s) * (0.75 + 0.25 * hash(k, 23));
+      const out = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
+      // out at `lean` from upright, then up again towards its head
+      const branch = new THREE.CatmullRomCurve3([0, 0.35, 0.7, 1].map((u) =>
+        from.clone().addScaledVector(out, len * Math.sin(lean) * (u - 0.35 * u * u)).add(new THREE.Vector3(0, len * Math.cos(lean) * u + len * 0.25 * u * u, 0))));
+      parts.push(painted(new THREE.TubeGeometry(branch, far ? 3 : 10, sp.thick * 0.7, far ? 3 : 5), green));
+      const small = head(sp, far).parts, end = branch.getPoint(1), way = branch.getTangent(1).normalize(), k2 = S * (0.6 + 0.15 * hash(k, 29));
+      const at = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way)).setPosition(end);
+      for (const h of small) parts.push(h.scale(k2, k2, k2).applyMatrix4(at));
+    }
+  }
   const geometry = mergeGeometries(parts);
   geometry.computeVertexNormals(); // (smooth, a part at a time: they share no vertices)
   return { geometry, tip: tip.addScaledVector(look, top * S), look };
@@ -411,6 +429,8 @@ export const flowerCull = { value: 1 };
 export const flowerTime = { value: 0 };
 /** where the camera is, in the meadow's own frame (the page moves it on each frame): a plant leans out of its way */
 export const flowerCam = { value: new THREE.Vector3(1e6, 1e6, 1e6) };
+/** and which way it is going (the field's flight sets it; only the field's stems use it) */
+export const flowerCamWay = { value: new THREE.Vector3(0, 0, -1) };
 /** how a plant sways: the waves' rate (radians a second); radians of lean to a gust (about 1.3 at most) and of its own
  * lean; cm up the stem it bends over (above that it leans as one) */
 const WIND = {
@@ -424,6 +444,23 @@ const vec3 = (v: number[]) => `vec3(${v.map((x) => x.toFixed(3)).join(', ')})`;
 /** how a plant leans out of the camera's way: radians at most; from how near (cm from its stem) to how near it is all
  * of that; how tall a stem is taken to be (cm) */
 const PUSH = { most: 0.7, from: 7, full: 2, tall: 40 };
+/** in the field, a stem in the camera's way parts for it, just as the camera gets to it: one within `wide` cm of its
+ * line curves off to the side it is on, out to `wide` (straight up to `low` of the camera's height over the ground,
+ * curving off above that, all of it from `over` cm over the camera: so a stem lower than the camera is hardly moved);
+ * from `ahead` cm ahead of it to all of it at `full`, straightening again over `behind` cm after it has gone by. Only in
+ * the shader: no bee goes to a flower in the field, so swayed() need not know */
+const PART = { wide: 5, ahead: 24, full: 7, behind: 12, low: 0.4, over: 2 };
+/** the field's ground: not flat, low waves in it, a few long ones crossing (cm high, cm long, which way, radians in) */
+const GROUND = [[6, 260, 0.3, 1.1], [4.5, 190, 2.1, 2.3], [2.5, 110, 4.0, 0.7]];
+/** how high the field's ground is at x, z (cm): the same sum as the shaders' fieldGround */
+export function fieldGround(x: number, z: number) {
+  let h = 0;
+  for (const [a, l, w, p] of GROUND) h += a * Math.sin(((x * Math.cos(w) + z * Math.sin(w)) * 2 * Math.PI) / l + p);
+  return h;
+}
+const GROUND_GLSL = `float fieldGround(vec2 p) {
+  return ${GROUND.map(([a, l, w, p]) => `${a.toFixed(3)} * sin(dot(p, vec2(${Math.cos(w).toFixed(5)}, ${Math.sin(w).toFixed(5)})) * ${((2 * Math.PI) / l).toFixed(6)} + ${p.toFixed(3)})`).join(' + ')};
+}`;
 const tp = new THREE.Vector3();
 const tv = new THREE.Vector3(), tw = new THREE.Vector3(), tc = new THREE.Vector3(), tax = new THREE.Vector3(), tm = new THREE.Matrix3();
 /** where the head of a plant is now, swayed by the wind as the shader has it: its tip in its own frame, its matrix */
@@ -456,18 +493,24 @@ export function swayed(tip: THREE.Vector3, m: THREE.Matrix4, out: THREE.Vector3)
  * into (the page sets it: its paper, linear), and how (1: into that colour, drawn; 0: into nothing, transparent, for a
  * page whose post chain lays the picture over its paper by alpha) */
 const FADE = 5;
+const WHITE = new THREE.Color(1, 1, 1);
+/** the field fades into the paper from so much of its tile away to so much (the tile's edge is at a half) */
+const FIELD_FADE = [0.2, 0.46];
+/** and in the field, how much a plant glows from inside */
+const FIELD_GLOW = 0.12;
 export const flowerPaper = { value: new THREE.Color(0xffffff) }, flowerPaperDrawn = { value: 1 };
 /** what flowers are drawn with: a petal is thin, the light comes through it, so one turned from the sun is not dark */
-export function flowerMaterial(turf = false) {
+export function flowerMaterial(turf = false, tile = 0) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: turf ? 0.95 : 0.75, side: THREE.DoubleSide });
-  if (turf) material.defines = { TURF: '' };
+  material.defines = { ...(turf ? { TURF: '' } : {}), ...(tile > 0 ? { FIELD: tile.toFixed(1) } : {}) };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uCull = flowerCull;
     shader.uniforms.uTime = flowerTime;
     shader.uniforms.uCam = flowerCam;
+    shader.uniforms.uCamWay = flowerCamWay;
     shader.uniforms.uPaper = flowerPaper;
     shader.uniforms.uPaperDrawn = flowerPaperDrawn;
-    shader.vertexShader = 'uniform float uCull, uTime;\nuniform vec3 uCam;\nvarying float vUp;\n#ifdef TURF\nvarying vec3 vTurf;\n#endif\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    shader.vertexShader = 'uniform float uCull, uTime;\nuniform vec3 uCam, uCamWay;\nvarying float vUp;\n#ifdef TURF\nvarying vec3 vTurf;\n#endif\n#ifdef FIELD\nvarying float vFar;\n' + GROUND_GLSL + '\n#endif\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
   vUp = position.y; // (how far up the plant, before the wind)
 #ifdef TURF
   vTurf = position; // (where in the tuft, before the wind)
@@ -482,6 +525,16 @@ export function flowerMaterial(turf = false) {
   mat4 plantM = mat4(1.0);
 #endif
   vec3 root = plantM[3].xyz;
+#ifdef FIELD
+  // the field: one tile of it, FIELD cm square, again and again; each plant drawn in the copy of the tile that puts it
+  // nearest the camera, so wherever the camera goes the field is all round it; fading out far off (the tile's edge
+  // is where a plant goes over to the other side)
+  vec2 fieldShift = FIELD * floor((uCam.xz - root.xz) / FIELD + 0.5);
+  root.xz += fieldShift;
+  float rootY = fieldGround(root.xz); // (on the ground's waves)
+  root.y += rootY;
+  vFar = 1.0 - smoothstep(FIELD * ${glsl(FIELD_FADE[0])}, FIELD * ${glsl(FIELD_FADE[1])}, length(uCam.xz - root.xz));
+#endif
   float wave = uTime * ${glsl(WIND.rate)} - dot(root, ${vec3(WIND.wave)});
   float gust = sin(wave) + ${WIND.second[2].toFixed(3)} * sin(wave * ${WIND.second[0].toFixed(3)} + ${WIND.second[1].toFixed(3)});
   float own = fract(dot(root, ${vec3(WIND.hash)}));
@@ -503,16 +556,43 @@ export function flowerMaterial(turf = false) {
     vec3 ax = normalize(vec3(tilt.y, 0.0, -tilt.x)); // (its up turned towards the tilt)
     transformed = transformed * cos(ang) + cross(ax, transformed) * sin(ang) + ax * dot(ax, transformed) * (1.0 - cos(ang));
   }
+#ifdef FIELD
+  {
+    // parted for the camera: curved off to the side of its line the stem is on, as the camera comes up to it
+    vec2 way = normalize(uCamWay.xz + 1e-6), across = vec2(-way.y, way.x), rel = root.xz - uCam.xz;
+    float ahead = dot(rel, way), side = dot(rel, across);
+    float coming = (1.0 - smoothstep(${glsl(PART.full)}, ${glsl(PART.ahead)}, ahead)) * (1.0 - smoothstep(0.0, ${glsl(PART.behind)}, -ahead));
+    float part = max(0.0, ${glsl(PART.wide)} - abs(side)) * coming * (side < 0.0 ? -1.0 : 1.0);
+    float stemUp = position.y * sqrt(plantS2), camUp = max(uCam.y - rootY, 1.0); // (cm up the stem; the camera over the ground there)
+    float bend = smoothstep(camUp * ${glsl(PART.low)}, camUp + ${glsl(PART.over)}, stemUp); // (straight low down, curving off up at the camera)
+    vec2 off = across * part * bend;
+    if (abs(part) > 1e-4) transformed += toLocal * vec3(off.x, 0.0, off.y) / plantS2;
+  }
+#endif
 #ifdef USE_INSTANCING
   vec3 rootV = (modelViewMatrix * vec4(root, 1.0)).xyz, middleV = modelViewMatrix[3].xyz;
   float toCamera = (rootV.z - middleV.z) / max(length(rootV - middleV), 0.001); // (1: right in front of the middle, between it and the camera)
-  transformed *= mix(1.0, (1.0 - smoothstep(${glsl(HIDE.side[0])}, ${glsl(HIDE.side[1])}, toCamera)) * (1.0 - smoothstep(${glsl(HIDE.behind[0])}, ${glsl(HIDE.behind[1])}, rootV.z)), uCull);
+#ifdef FIELD
+  toCamera = 0.0; // (flat: no middle to hide the near side of)
+#endif
+#ifdef FIELD
+  vec2 behind = vec2(-2.0, 1.0); // (in the field only one right at the camera: those in its way have parted)
+#else
+  vec2 behind = vec2(${glsl(HIDE.behind[0])}, ${glsl(HIDE.behind[1])});
+#endif
+  transformed *= mix(1.0, (1.0 - smoothstep(${glsl(HIDE.side[0])}, ${glsl(HIDE.side[1])}, toCamera)) * (1.0 - smoothstep(behind.x, behind.y, rootV.z)), uCull);
+#endif
+#ifdef FIELD
+  transformed += toLocal * vec3(fieldShift.x, rootY, fieldShift.y) / plantS2; // (into its copy of the tile, up on the ground: the shift in the plant's own frame)
 #endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform vec3 uPaper;
 uniform float uPaperDrawn;
 varying float vUp;
+#ifdef FIELD
+varying float vFar;
+#endif
 #ifdef TURF
 varying vec3 vTurf;
 float turfHash(vec2 c) { return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -531,9 +611,22 @@ float turfHash(vec2 c) { return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758
     if (ground < 0.5 && (layer > tall || length(off) > 0.42 * (1.0 - layer / max(tall, 1e-3)))) discard;
   }
 #endif`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.35;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+#ifdef FIELD
+  totalEmissiveRadiance += diffuseColor.rgb * ${glsl(FIELD_GLOW)}; // (out in the sun less: the green not lit from inside)
+#else
+  totalEmissiveRadiance += diffuseColor.rgb * 0.35;
+#endif`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
-  gl_FragColor = mix(vec4(uPaper * uPaperDrawn, uPaperDrawn), gl_FragColor, smoothstep(0.0, ${glsl(FADE)}, vUp)); // (into the paper at the root)`);
+#ifdef FIELD
+  float fadeK = 1.0; // (none at the root in the field: it stands in its lawn)
+#else
+  float fadeK = smoothstep(0.0, ${glsl(FADE)}, vUp);
+#endif
+#ifdef FIELD
+  fadeK *= vFar;
+#endif
+  gl_FragColor = mix(vec4(uPaper * uPaperDrawn, uPaperDrawn), gl_FragColor, fadeK); // (into the paper at the root, and far off in the field)`);
   };
   return material;
 }
@@ -565,15 +658,49 @@ export const LAYOUT = { patches: 70, few: 20, many: 36, spread: 0.36, mix: 0.55,
 /** the lawn: the sphere the meadow is rooted in, green all over, seen from inside, mottled a little (two octaves of
  * value noise on where on it, a few cm and a few dm across) */
 const LAWN = { color: '#6f9a3c', mottle: 0.22, fine: 0.6, coarse: 0.06 };
-function lawn(radius: number) {
-  const material = new THREE.MeshStandardMaterial({ color: LAWN.color, roughness: 0.95, side: THREE.BackSide });
+/** the field's: deeper, and mottled more (the ground showing through it here and there) */
+const FIELD_LAWN = { color: '#4a7029', mottle: 0.3 };
+/** so many squares across the field's lawn, for its waves (and it moves a square at a time, so they do not swim) */
+const LAWN_SEGMENTS = 160;
+/** the lawn round the sphere; or (`tile`) under the field: a square as wide as its tile, flat, that the field moves with
+ * the camera, mottled by where in the field (not on the square), fading into the paper far off as the plants do */
+function lawn(radius: number, tile = 0) {
+  const material = new THREE.MeshStandardMaterial({ color: tile ? FIELD_LAWN.color : LAWN.color, roughness: 0.95, side: tile ? THREE.FrontSide : THREE.BackSide });
+  if (tile) material.defines = { FIELD: tile.toFixed(1) };
+  const mottle = tile ? FIELD_LAWN.mottle : LAWN.mottle;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCam = flowerCam;
+    shader.uniforms.uPaper = flowerPaper;
+    shader.uniforms.uPaperDrawn = flowerPaperDrawn;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLawn;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLawn = position;');
+      .replace('#include <common>', `#include <common>
+varying vec3 vLawn;
+#ifdef FIELD
+${GROUND_GLSL}
+#endif`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+#ifdef FIELD
+  {
+    // the ground's waves: its normal from the slope either way
+    vec2 w = (modelMatrix * vec4(position, 1.0)).xz;
+    float hx = fieldGround(w + vec2(2.0, 0.0)) - fieldGround(w - vec2(2.0, 0.0)), hz = fieldGround(w + vec2(0.0, 2.0)) - fieldGround(w - vec2(0.0, 2.0));
+    objectNormal = normalize(vec3(-hx, 4.0, -hz));
+  }
+#endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef FIELD
+  vLawn = (modelMatrix * vec4(position, 1.0)).xyz; // (where in the field: the fade is worked out a pixel at a time, a corner of the square is past it)
+  transformed.y = fieldGround(vLawn.xz); // (up and down on the ground's waves)
+#else
+  vLawn = position;
+#endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vLawn;
+#ifdef FIELD
+uniform vec3 uPaper, uCam;
+uniform float uPaperDrawn;
+#endif
 float lawnHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 float lawnNoise(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -582,9 +709,19 @@ float lawnNoise(vec3 p) {
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   float mottle = 0.6 * lawnNoise(vLawn * ${glsl(LAWN.coarse)}) + 0.4 * lawnNoise(vLawn * ${glsl(LAWN.fine)});
-  diffuseColor.rgb *= 1.0 + ${glsl(LAWN.mottle)} * (mottle * 2.0 - 1.0);
-  diffuseColor.g *= 1.0 + 0.08 * (lawnNoise(vLawn * ${glsl(LAWN.coarse)} + 7.0) - 0.5); // (a little yellower here, bluer there)`);
+  diffuseColor.rgb *= 1.0 + ${glsl(mottle)} * (mottle * 2.0 - 1.0);
+  diffuseColor.g *= 1.0 + 0.08 * (lawnNoise(vLawn * ${glsl(LAWN.coarse)} + 7.0) - 0.5); // (a little yellower here, bluer there)`)
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+#ifdef FIELD
+  gl_FragColor = mix(vec4(uPaper * uPaperDrawn, uPaperDrawn), gl_FragColor, 1.0 - smoothstep(FIELD * ${glsl(FIELD_FADE[0])}, FIELD * ${glsl(FIELD_FADE[1])}, length(vLawn.xz - uCam.xz))); // (into the paper far off)
+#endif`);
   };
+  if (tile) {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(tile, tile, LAWN_SEGMENTS, LAWN_SEGMENTS).rotateX(-Math.PI / 2), material);
+    mesh.name = 'lawn';
+    mesh.frustumCulled = false;
+    return mesh;
+  }
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.002, 128, 96), material); // (just under the roots)
   mesh.name = 'lawn';
   return mesh;
@@ -594,11 +731,13 @@ float lawnNoise(vec3 p) {
  * triangles; sorted again every `every` s (0 px: all whole; those hidden behind the camera are not drawn either way) */
 export const FLOWER_LOD = { px: 300, every: 0.2 };
 
-/** the meadow round a ball: `species` (the known ones, unless given), in patches on a sphere of `radius`, where `rand` puts them */
-export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(), layout = LAYOUT) {
+/** the meadow round a ball: `species` (the known ones, unless given), in patches on a sphere of `radius`, where `rand`
+ * puts them. Or (`tile`, cm) the field: the same patches as wide (a patch's spread in radians of that sphere) on flat
+ * ground, y up, in a tile so wide the shader lays again and again round the camera */
+export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(), layout = LAYOUT, tile = 0, scatter: { kind: number; count: number; tints?: THREE.Color[] } = { kind: -1, count: 0 }) {
   const group = new THREE.Group();
-  group.name = 'flowers';
-  const material = flowerMaterial();
+  group.name = tile ? 'field' : 'flowers';
+  const material = flowerMaterial(false, tile);
   const grown = species.map((sp) => ({ ...sp, height: sp.height * (layout.stems ?? LAYOUT.stems) }));
   const kinds = grown.map((sp) => buildSpecies(sp)), lows = grown.map((sp) => buildSpecies(sp, true));
   // a species drawn by how common it is
@@ -635,20 +774,30 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
   const places: { kind: number; m: THREE.Matrix4; tint: THREE.Color }[] = [];
   const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   for (let p = 0; p < layout.patches; p++) {
-    const centre = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
-    a.set(centre.y, -centre.x, 0.37).cross(centre).normalize();
-    b.crossVectors(centre, a);
+    const centre = tile ? new THREE.Vector3((rand() - 0.5) * tile, 0, (rand() - 0.5) * tile) : new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+    if (tile) a.set(1, 0, 0), b.set(0, 0, 1);
+    else a.set(centre.y, -centre.x, 0.37).cross(centre).normalize(), b.crossVectors(centre, a);
     const lead = anyLead(), many = layout.few + Math.floor(rand() * (layout.many - layout.few + 1));
     for (let i = 0; i < many; i++) plant(rand() < (layout.mix ?? LAYOUT.mix) ? anyKind() : lead, centre);
   }
+  // and (`scatter`) so many of one kind all over, in no patches: the field's grass
+  for (let i = 0; i < scatter.count; i++) {
+    const centre = tile ? new THREE.Vector3((rand() - 0.5) * tile, 0, (rand() - 0.5) * tile) : new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+    if (tile) a.set(1, 0, 0), b.set(0, 0, 1);
+    else a.set(centre.y, -centre.x, 0.37).cross(centre).normalize(), b.crossVectors(centre, a);
+    const tint = scatter.tints?.length ? scatter.tints[Math.floor(rand() * scatter.tints.length)] : undefined;
+    plant(scatter.kind, centre, tint);
+  }
   /** a plant of `kind` in the patch round `centre` */
-  function plant(kind: number, centre: THREE.Vector3) {
-    const r = layout.spread * Math.sqrt(rand()), th = rand() * Math.PI * 2;
-    d.copy(centre).addScaledVector(a, r * Math.cos(th)).addScaledVector(b, r * Math.sin(th)).normalize();
+  function plant(kind: number, centre: THREE.Vector3, tint?: THREE.Color) {
+    const r = layout.spread * Math.sqrt(rand()) * (tile ? radius : 1), th = rand() * Math.PI * 2;
+    d.copy(centre).addScaledVector(a, r * Math.cos(th)).addScaledVector(b, r * Math.sin(th));
+    if (tile) d.x = THREE.MathUtils.euclideanModulo(d.x + tile / 2, tile) - tile / 2, d.z = THREE.MathUtils.euclideanModulo(d.z + tile / 2, tile) - tile / 2; // (in the tile: over its edge is the other side)
+    else d.normalize();
     const s = 0.75 + 0.5 * rand();
-    const q = new THREE.Quaternion().setFromUnitVectors(up, d.clone().negate()).multiply(new THREE.Quaternion().setFromAxisAngle(up, rand() * Math.PI * 2));
-    const m = new THREE.Matrix4().compose(d.clone().multiplyScalar(radius), q, new THREE.Vector3(s, s, s));
-    places.push({ kind, m, tint: new THREE.Color().setScalar(0.85 + 0.3 * rand()) });
+    const q = new THREE.Quaternion().setFromUnitVectors(up, tile ? up : d.clone().negate()).multiply(new THREE.Quaternion().setFromAxisAngle(up, rand() * Math.PI * 2));
+    const m = new THREE.Matrix4().compose(tile ? d.clone() : d.clone().multiplyScalar(radius), q, new THREE.Vector3(s, s, s));
+    places.push({ kind, m, tint: new THREE.Color().setScalar(0.85 + 0.3 * rand()).multiply(tint ?? WHITE) });
     if (species[kind].form === 'grass') return; // (no flower for a bee to fly to)
     heads.push(kinds[kind].tip.clone().applyMatrix4(m));
     tips.push({ tip: kinds[kind].tip, m });
@@ -674,7 +823,7 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     const scales = mine.map((p) => new THREE.Vector3().setFromMatrixScale(p.m).x * size);
     return { mine, near, far, roots, scales, whole: new Uint8Array(mine.length).fill(1) };
   });
-  const eye = new THREE.Vector3(), view = new THREE.Matrix4(), local = new THREE.Matrix4(), root = new THREE.Vector3(), middle = new THREE.Vector3();
+  const eye = new THREE.Vector3(), view = new THREE.Matrix4(), local = new THREE.Matrix4(), root = new THREE.Vector3(), middle = new THREE.Vector3(), wrapped = new THREE.Vector3();
   // and not drawn off the picture: a frustum wider than the camera's, and each plant a ball as big as it is tall and
   // more, so none comes in late as the camera turns or goes on between two sorts
   const wide = new THREE.PerspectiveCamera(), frustum = new THREE.Frustum(), seen = new THREE.Sphere(), clip = new THREE.Matrix4();
@@ -684,6 +833,13 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
    * fewer triangles by how many pixels tall each is from `camera` on a picture `heightPx` tall (whole from
    * FLOWER_LOD.px, with a margin either way so none flickers; 0: all whole); at most every FLOWER_LOD.every s (`now`) */
   const lod = (camera: THREE.PerspectiveCamera, heightPx: number, now: number) => {
+    if (ground) {
+      // the field's lawn under the camera, wherever it has gone (each frame: it is all the field has under it)
+      group.updateWorldMatrix(true, false);
+      ground.position.copy(camera.position).applyMatrix4(local.copy(group.matrixWorld).invert());
+      const step = tile / LAWN_SEGMENTS;
+      ground.position.set(Math.round(ground.position.x / step) * step, 0, Math.round(ground.position.z / step) * step);
+    }
     if (now - last < FLOWER_LOD.every) return;
     last = now;
     group.updateWorldMatrix(true, false);
@@ -697,10 +853,13 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
     for (const set of sets) {
       let changed = false;
       for (let j = 0; j < set.mine.length; j++) {
-        root.copy(set.roots[j]).applyMatrix4(view);
-        const toCamera = (root.z - middle.z) / Math.max(0.001, root.distanceTo(middle));
-        const gone = (cull && (toCamera > HIDE.side[1] + 0.12 || root.z > HIDE.behind[1] + 3)) || !frustum.intersectsSphere(seen.set(set.roots[j], set.scales[j] * 1.2 + 3));
-        const big = px <= 0 ? Infinity : (k * set.scales[j]) / Math.max(0.01, set.roots[j].distanceTo(eye));
+        const at = set.roots[j];
+        if (tile) wrapped.set(at.x + tile * Math.round((eye.x - at.x) / tile), 0, at.z + tile * Math.round((eye.z - at.z) / tile)), (wrapped.y = fieldGround(wrapped.x, wrapped.z)); // (in the copy of the tile the shader draws it in, on the ground)
+        const from = tile ? wrapped : at;
+        root.copy(from).applyMatrix4(view);
+        const toCamera = tile ? 0 : (root.z - middle.z) / Math.max(0.001, root.distanceTo(middle));
+        const gone = (cull && (toCamera > HIDE.side[1] + 0.12 || root.z > HIDE.behind[1] + 3)) || !frustum.intersectsSphere(seen.set(from, set.scales[j] * 1.2 + 3)) || (tile > 0 && Math.hypot(from.x - eye.x, from.z - eye.z) > tile * (FIELD_FADE[1] + 0.01));
+        const big = px <= 0 ? Infinity : (k * set.scales[j]) / Math.max(0.01, from.distanceTo(eye));
         const was = set.whole[j], on = gone ? 2 : (was === 1 ? big > px * 0.85 : big > px * 1.15) ? 1 : 0;
         if (on !== was) (set.whole[j] = on), (changed = true);
       }
@@ -721,11 +880,13 @@ export function makeFlowers(radius: number, rand: Rand, species = meadowSpecies(
       }
     }
   };
-  if ((layout.lawn ?? LAYOUT.lawn) > 0) group.add(lawn(radius));
+  if (!tile && (layout.lawn ?? LAYOUT.lawn) > 0) group.add(lawn(radius));
+  const ground = tile ? lawn(radius, tile) : undefined; // (the field's, always: its plants stand in it)
+  if (ground) group.add(ground);
   // and a tuft of turf round every root (layout.turf: how big, 0 none)
   const grow = layout.turf ?? LAYOUT.turf;
   if (grow > 0) {
-    const sod = new THREE.InstancedMesh(turf(), flowerMaterial(true), places.length), m = new THREE.Matrix4().makeScale(grow, grow, grow);
+    const sod = new THREE.InstancedMesh(turf(), flowerMaterial(true, tile), places.length), m = new THREE.Matrix4().makeScale(grow, grow, grow);
     places.forEach((p, j) => (sod.setMatrixAt(j, p.m.clone().multiply(m)), sod.setColorAt(j, p.tint)));
     sod.frustumCulled = false;
     sod.name = 'turf';

@@ -7,7 +7,8 @@
 //               tone map what is there and not the paper behind it; darken it by the occlusion; and put how far
 //               away each pixel is in the alpha
 //   lens        depth of field (a pixel blurs by how far it is from the focus, and a sharp one in front does not
-//               bleed into a blurred one behind), a little bloom, a colour grade, a vignette, grain
+//               bleed into a blurred one behind), the camera's motion blur (asked for), a little bloom, a colour
+//               grade, a vignette, grain
 //
 // ?fluff=0 draws straight to the window and none of this runs.
 import * as THREE from 'three';
@@ -23,6 +24,7 @@ export type Look = {
   dim?: { centre: THREE.Vector3; from: number; to: number; amount: number }; // darker the further from a point (cm, in the world): none by `from`, nearly black by `to`
   debug?: number; // 1: how much each pixel blurs, 2: how far it is (to 50 cm)
   vignette?: number; // how dark the corners of the grade, 1 (the default) to 0
+  blur?: number; // motion blur, as the camera moves: s the shutter is open (1/20: a smear three frames long at 60 a second), 0 or none for none
 };
 
 /** ?gpu: milliseconds on the graphics chip for each stage of the last frames (Chrome: EXT_disjoint_timer_query_webgl2) */
@@ -192,6 +194,8 @@ export function makePost(renderer: THREE.WebGLRenderer) {
     uniform sampler2D tMid;
     uniform vec2 uPixel;
     uniform float uFocus, uAperture, uMaxCoc, uDof, uLook, uLight, uTime, uBloom, uBloomR, uDebug, uVig;
+    uniform float uBlur, uMaxBlur, uP00, uP11;
+    uniform mat4 uToPrev;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     // how many pixels across a point at distance z blurs, focused at uFocus
@@ -217,6 +221,24 @@ export function makePost(renderer: THREE.WebGLRenderer) {
             wsum += w;
           }
           col = sum / wsum;
+        }
+      }
+      if (uBlur > 0.0) {
+        // the camera's motion blur: where this pixel was on the picture a frame ago (its place in the view, from how
+        // far it is, taken back through the camera as it was), and smeared along the way from there, as a shutter
+        // open for uBlur of the frame would (only the camera's motion: the wind's is too little to see)
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec4 was = uToPrev * vec4(ndc.x * c0.a / uP00, ndc.y * c0.a / uP11, -c0.a, 1.0);
+        if (was.w > 0.0) {
+          vec2 vel = (vUv - (was.xy / was.w * 0.5 + 0.5)) * uBlur;
+          float px = length(vel / uPixel);
+          if (px > uMaxBlur) { vel *= uMaxBlur / px; px = uMaxBlur; }
+          if (px > 1.0) {
+            vec3 m = vec3(0.0);
+            float jitter = hash(gl_FragCoord.xy + 3.7);
+            for (int i = 0; i < 20; i++) m += texture2D(tMid, vUv + vel * ((float(i) + jitter) / 20.0 - 0.5)).rgb;
+            col = mix(col, m / 20.0, smoothstep(1.0, 3.0, px));
+          }
         }
       }
       if (uLook > 0.0) {
@@ -245,7 +267,11 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       }
       gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
     }`, { tMid: { value: mid.texture }, uFocus: { value: 20 }, uAperture: { value: 20 }, uMaxCoc: { value: 14 }, uDof: { value: 0 },
-      uLook: { value: 0 }, uVig: { value: 1 }, uLight: { value: 1 }, uTime: { value: 0 }, uBloom: { value: 0.12 }, uBloomR: { value: 20 }, uDebug: { value: 0 } });
+      uLook: { value: 0 }, uVig: { value: 1 }, uLight: { value: 1 }, uTime: { value: 0 }, uBloom: { value: 0.12 }, uBloomR: { value: 20 }, uDebug: { value: 0 },
+      uBlur: { value: 0 }, uMaxBlur: { value: 30 }, uToPrev: { value: new THREE.Matrix4() }, uP00: cam.uP00, uP11: cam.uP11 });
+  // the camera a frame ago (its projection times its view), for the motion blur; none yet
+  const prevViewProj = new THREE.Matrix4(), nowViewProj = new THREE.Matrix4();
+  let hadPrev = false, prevTime = 0;
 
   const uni = (mesh: THREE.Mesh) => (mesh.material as THREE.ShaderMaterial).uniforms;
 
@@ -303,6 +329,20 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       u.uLight.value = look.light;
       u.uDebug.value = look.debug ?? 0;
       u.uTime.value = look.time;
+      // the motion blur: from the view now to the picture a frame ago (on the first frame of it, no way at all)
+      // (the shutter's time over the frame's: the way from a frame ago is the frame's, the smear the shutter's)
+      const frameS = THREE.MathUtils.clamp(look.time - prevTime, 1 / 240, 1 / 15);
+      prevTime = look.time;
+      u.uBlur.value = (look.blur ?? 0) / frameS;
+      if (u.uBlur.value > 0) {
+        camera.updateMatrixWorld();
+        const now = nowViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        if (!hadPrev) prevViewProj.copy(now);
+        u.uToPrev.value.multiplyMatrices(prevViewProj, camera.matrixWorld);
+        u.uMaxBlur.value = 0.08 * height; // (at most so far: a frame that took long, or a cut, is not a smear over half the picture)
+        prevViewProj.copy(now);
+        hadPrev = true;
+      } else hadPrev = false;
       renderer.setRenderTarget(null);
       timed('lens', () => renderer.render(lensPass, camera));
       return done;

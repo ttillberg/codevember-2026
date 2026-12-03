@@ -224,6 +224,36 @@ pnpm -C 28 dev                                                             # htt
   (it lags a touch when the bee speeds off and swings past a little when it stops), the look a touch behind that,
   banks a little into a turn and sways a touch; its up is the way out of the ball, so it is never upside down. A bee
   that goes into a hole is left for another. `f` again lets go to the drift.
+- `g` (or `?field`): the field, the meadow unwrapped (`src/field.ts`). The same species in the same patches, as thick,
+  laid flat on the ground, and grass between them all over (16000 tufts of a dozen blades a hand tall, scattered, in
+  no patches: `GRASS`, the `grass` form no species of the meadow has; deep green, each tuft a green of its own, olive,
+  blue-green, a little dry, in shade: `GRASS_TINTS`). Out in the sun the plants glow less from inside than round the
+  hive, and stand in a lawn instead of fading into the paper at their root (`FIELD_GLOW`; the lawn a square as wide
+  as the tile under the camera, deep green, mottled by where in the field, fading into the paper far off as the
+  plants do: `FIELD_LAWN`), so the greens are deep,
+  not pale: a tile of it 6 m square, drawn again and again round the camera (the vertex shader moves
+  each plant into the copy of the tile nearest the camera, the `FIELD` define in `flowers.ts`; the CPU's sort does the same sum
+  for its culling), so it never ends; from a fifth of the tile away it fades into the paper. The ground is not flat:
+  three low waves cross it, 2.5 to 6 cm high, 1.1 to 2.6 m long (`GROUND`, `fieldGround` in `flowers.ts`, the same sum
+  in JS and GLSL: the plants' roots, the lawn, which is a 160 by 160 grid for it, and the camera all ride them). A scene of its own, under
+  a daylight sun; the hive holds still meanwhile, and `g` again goes back to where it was left. The camera flies on by
+  itself, fast and low: 110 cm/s, 22 cm off the ground, at the flowers' heads (the tallest are some 40), weaving left and
+  right, banking into its turns, looking ahead through a wide lens (62 degrees), shaking a touch. It moves up and down
+  three ways: it nods with the ground's waves ahead (a bee's nod, under half of them: `nod`), hops now and then, the
+  whole body up a few cm over a flower and down, still looking ahead (`hop`), and swoops, long and slow, 11 cm up and
+  down as a ride's curves, looking into them (it looks where it will be by the time it gets there: `swoop`). Only a
+  stem in its way parts for it, and late: from 24 cm ahead, those within 5 cm of its line curve off to their side, out
+  to 7 cm, bending only above four tenths of the camera's height (`PART`, in the vertex shader alone), straight again
+  once it is by; those right at it sink into their roots. A drag or the arrows turn it and take it
+  up or down (the wheel too: up to 1.2 m, over the field), and it weaves on from there. The field has no ambient occlusion (with the lawn every pixel is
+  something: it cost 9 ms) and a motion blur (`?blur=`, s the shutter is open, 0.05: a smear three frames long at 60 a
+  second, as long at any frame rate; in the lens pass, each pixel taken back through the camera of a frame ago, from
+  its depth, and smeared along that way times the shutter over the frame, at most 8% of the picture). And specks rush by, for the speed (`SPECKS`),
+  as racing games do their speed lines: 170 bits of pollen and seed fluff, made in a tube 10 to 55 cm round the
+  camera's way ahead (none in the middle of the picture, where the eye is), coming at it 180 to 380 cm/s faster than it
+  goes, each a soft streak (bright at the head, fading down its tail and across) as long as its way past the camera
+  over 12 ms and no longer than 12 cm, fading in out of the distance and out before the lens, made again ahead once by.
+  About 6.7 ms a frame, 1.5M triangles.
 - Now and then (every 25 to 70 s; `?lens` every few, `?nolens` or `?clean` never, `bee.lens()` one now) a bee walks
   across the camera, as on its glass: seen from under, its feet to us, a third of the picture long. It comes in at an
   edge, wanders over (some stop once to wipe their face) and goes out at another. The focus stays on the hive, so
@@ -325,7 +355,8 @@ pnpm -C 28 dev                                                             # htt
   `eye`; the inner rings' tips a colour of their own), a domed middle (with no petals: a bead), green sepals under
   them (a few long ones, or a ruff of threads), dark stamens round the middle (`stamens`); how large the flowers are
   (`size`, the stem as it is); and how the flowers sit (`form`): one alone, or many small ones on rays
-  from one point (an umbel, and with `umbellet` an umbel of umbels), on forking twigs (a spray) or up a stalk (a
+  from one point (an umbel, and with `umbellet` an umbel of umbels; an umbel's stem branches too, two or three side
+  stems off its upper half, leaning out and curving up, each with a smaller umbel), on forking twigs (a spray) or up a stalk (a
   spike); or, `form: 'grass'`, no flower, long thin straws (the lab can make one; the meadow has none). Many small
   ones are drawn plainer (a petal of four triangles, not 36); a big one finer, the larger its petals the more strips
   to one (up to three times as many each way), and a ruffled one crinkled towards its edge, as tissue.

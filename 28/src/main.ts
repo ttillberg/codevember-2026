@@ -11,6 +11,7 @@ import { makePost, gpuMs } from './post';
 import { noiseTexture } from './noise';
 import { makeBuzz } from './buzz';
 import { makeFloaters } from './floaters';
+import { makeField, FIELD, wobble } from './field';
 import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerCam, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
 
 const query = new URLSearchParams(location.search);
@@ -71,6 +72,33 @@ function plantMeadow(radii: number) {
   showSpecies();
   if (working) hive.view.forage = meadow;
 }
+// ---- the field (field.ts): the meadow unwrapped, flat and endless, flown over. g goes there and back, ?field opens there.
+// Made the first time it is asked for, from the meadow's species as they are; the hive holds still while it is shown
+// (its clock and the camera's place kept, so coming back is to where it was left)
+let field: ReturnType<typeof makeField> | undefined, fieldFocus = 10;
+const FIELD_BLUR = Number(query.get('blur') ?? 0.05); // (the field's motion blur: s the shutter is open, a twentieth; ?blur=0 none)
+const fieldWas = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 30, far: 200 };
+function setField(on: boolean) {
+  if (!hive || demo) return;
+  if (on && !field) {
+    field = makeField(scene.environment, hive.radius * meadowRadii, meadowBase().map((sp, i) => tuned(sp, tweaks[i])), meadowSeed(), meadowSaved?.layout);
+    field.hand(canvas);
+  }
+  if (!field || field.on.value === on) return;
+  field.on.value = on;
+  controls.enabled = !on;
+  if (on) {
+    if (openOn) endOpening(false);
+    fieldWas.pos.copy(camera.position), fieldWas.quat.copy(camera.quaternion), (fieldWas.fov = camera.fov), (fieldWas.far = camera.far);
+    (camera.fov = FIELD.fov), (camera.far = FIELD.tile);
+  } else {
+    camera.position.copy(fieldWas.pos), camera.quaternion.copy(fieldWas.quat), (camera.fov = fieldWas.fov), (camera.far = fieldWas.far);
+  }
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyG' && !(e.target instanceof HTMLInputElement) && !e.metaKey && !e.ctrlKey) setField(!field?.on.value);
+});
 // ---- the hum (buzz.ts): a browser lets a page make sound only after a touch, so the first touch on the scene, or the
 // button, starts it; the button and the m key then switch it. ?mute starts it off.
 const buzz = crowd ? makeBuzz() : undefined;
@@ -1291,9 +1319,10 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
     // bee's height and a little over the bees' backs: frame())
     nearest = home / 4;
     if (query.has('scale')) seen(Number(query.get('scale')) || 1);
-    if (OPENING) openFirst = hive.fillHole(2, 12, 0.6, 1.4)[0] ?? -1; // (the page opens over the hole at the top: a dozen down it, to come up one after another)
+    if (OPENING && !query.has('field')) openFirst = hive.fillHole(2, 12, 0.6, 1.4)[0] ?? -1; // (the page opens over the hole at the top: a dozen down it, to come up one after another)
     camera.far = Math.max(controls.maxDistance * 1.5, home + hive.radius * 7); // (and past the bees out on their rounds)
     camera.updateProjectionMatrix();
+    if (query.has('field')) setField(true);
     await refsReady;
     if (bench && query.has('debug')) hiveBench(); // (the whole panel is for ?debug)
     sparser().then(() => {
@@ -2054,13 +2083,19 @@ const hiveFocus = () => choreFocus ?? Math.max(0.15, camera.position.distanceTo(
 function draw() {
   if (post) {
     // sharp where the camera looks: on a ball the bees' backs on its near side (the ball's radius, and a bee's height, from the middle)
+    if (field?.on.value) {
+      field.flowers.lod(camera, renderer.domElement.height, performance.now() / 1000);
+      const done = post.render(field.scene, camera, { focus: fieldFocus, dof: tune.dof * 0.6, ssao: 0, look: tune.look, light: 1, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: 0, blur: FIELD_BLUR });
+      (drew.tris = done.tris), (drew.calls = done.calls);
+      return;
+    }
     const focus = hiveFocus();
     if (meadow?.group.visible) meadow.lod(camera, renderer.domElement.height, performance.now() / 1000); // (far plants in fewer triangles)
     const done = post.render(scene, camera, { focus, dof: tune.dof * lensOpen, ssao: tune.ssao, look: tune.look, light: lightOn.value, fov: camera.fov, time: performance.now() / 1000, debug: tune.debug, vignette: WHITE ? 0 : 1, dim: hive && tune.dim > 0 ? { centre: hive.group.position, from: hive.radius + 1.8, to: hive.radius * 2.6, amount: tune.dim } : undefined });
     drew.tris = done.tris;
     drew.calls = done.calls;
   } else {
-    renderer.render(scene, camera);
+    renderer.render(field?.on.value ? field.scene : scene, camera);
     drew.tris = renderer.info.render.triangles;
     drew.calls = renderer.info.render.calls;
   }
@@ -2124,7 +2159,9 @@ function frame(t: number) {
   if (meter) fpsMeter(t, t - last);
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
-  if (hive) {
+  const fielding = !!field?.on.value;
+  if (fielding) (sceneT += paused ? 0 : dt), lighting(dt), buzz?.update(0, lightOn.value, paused); // (the hive held, its hum far off; the paper as the room has it)
+  else if (hive) {
     // what each bee wears is by where the camera is, which has moved even if they have not
     hive.view.camera = camera;
     hive.view.height = canvas.clientHeight * Math.min(window.devicePixelRatio, 2); // (what a 2x screen shows: the levels do not change with the pixel ratio the hive is drawn at)
@@ -2141,8 +2178,14 @@ function frame(t: number) {
   }
   else if (parts.length) step(paused ? 0 : dt); // held still, a slider still moves its target
   // the ball turns, not the camera (at 1, six degrees a second, as OrbitControls' turntable was)
-  if (hive && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt * slowNow * ballTurn;
+  if (hive && !fielding && !paused && TURN !== 0) hive.group.rotation.y += THREE.MathUtils.degToRad(6) * TURN * dt * slowNow * ballTurn;
   slowNow += (choreSlow - slowNow) * (1 - Math.exp(-dt * 10)); // (into and out of it in a tenth of a second or so)
+  if (fielding) {
+    fieldFocus = field!.fly(camera, dt, paused);
+    flowerTime.value = sceneT;
+    draw();
+    return requestAnimationFrame(frame);
+  }
   choreograph();
   if (hive) controls.minDistance = Math.max(hive.radius + 0.9, Math.min(nearest, camera.position.distanceTo(controls.target))); // (in no further, never pushed out)
   controls.update();
@@ -2223,8 +2266,6 @@ const choreFrom = new THREE.Vector3(), choreLookFrom = new THREE.Vector3(), chor
 const choreDir = new THREE.Vector3(), choreAt = new THREE.Vector3(), choreTo = new THREE.Vector3(), choreToLook = new THREE.Vector3(), choreWay = new THREE.Vector3();
 const moveFrom = new THREE.Vector3(), moveAxis = new THREE.Vector3(), flyerWas = new THREE.Vector3(), flyerWay = new THREE.Vector3(0, 0, 1);
 const smooth = (t: number) => t * t * (3 - 2 * t);
-/** a hand's shake, -1 to 1, at time t, rate f and phase k: sums of sines at frequencies that do not meet, never twice the same */
-const wobble = (t: number, f: number, k: number) => Math.sin(t * f + k) * 0.6 + Math.sin(t * f * 2.17 + k * 3.1) * 0.4;
 const choreHead = new THREE.Vector3(0, 0, 1), shake = new THREE.Vector3();
 const WORLD_UP = new THREE.Vector3(0, 1, 0), choreUp = new THREE.Vector3(0, 1, 0), choreUpFrom = new THREE.Vector3(0, 1, 0);
 function choreograph() {
@@ -3984,6 +4025,7 @@ if (import.meta.env.DEV) {
       },
       /** how many bees are heroes now (the nearest, with hair) */
       heroes: () => heroes.size,
+      field: () => field, // (the field, when made: g)
       overlaps: () => hive?.overlaps(),
       lens: () => void (lensClock = lensNext), // (a bee onto the lens now)
       order: () => hive && !demo && flashOrder(), // (a moment of order, 5 s from now)
