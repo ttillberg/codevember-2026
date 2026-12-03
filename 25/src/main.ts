@@ -5,14 +5,35 @@ import {
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   BALL, BALL_AT, CLOTHS, DECK, DRUM, FANS, FLOOR, GRID, HALF, N, NET, PARK, ROOM_X, ROOM_Y, SIZE, STEP, SWING, SWING_AT, SWING_BAR, SWING_HALF, SWING_LENGTH, SWING_ROD, TUBE_FLOW, TUBE_RADIUS, TUB_LOW, TUB_RIM, fanAt, fanLevel, fanPuff, headFrame, mood,
   params, positions, probe, reset, roomOf, step, swingAngle, tubes,
 } from './sim';
 import { music } from './music';
 import { makeBalloons } from './balloons';
+import { makeHud, type Part } from './hud';
 
 const query = new URLSearchParams(location.search);
+/** A number from the query, or `otherwise` when it is not there or is not one: a NaN in a uniform is a cloth gone. */
+const asked = (name: string, otherwise: number) => {
+  const raw = query.get(name);
+  const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
+  return Number.isFinite(n) ? n : otherwise;
+};
+// ?debug: what a phone has no console for, written at the bottom of the page: how far it got and when, the GPU it
+// got, and whatever went wrong on the way
+const log = query.has('debug') ? document.body.appendChild(Object.assign(document.createElement('pre'), { className: 'debug' })) : null;
+const say = (line: string) => { if (log) log.textContent += `${(performance.now() / 1000).toFixed(1)}s ${line}\n`; };
+if (log) {
+  say(`page, ${navigator.userAgent.replace(/^.*?\) /, '')}`);
+  window.addEventListener('error', (e) => say(`error: ${e.message} (${String(e.filename).split('/').pop()}:${e.lineno})`));
+  window.addEventListener('unhandledrejection', (e) => say(`rejected: ${e.reason?.message ?? e.reason}`));
+  for (const level of ['error', 'warn'] as const) {
+    const was = console[level];
+    console[level] = (...said: unknown[]) => { say(`${level}: ${said.map(String).join(' ').slice(0, 500)}`); was.apply(console, said); };
+  }
+}
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
 if (query.has('clean')) document.body.classList.add('clean');
 
@@ -22,10 +43,15 @@ const ghost = params.head.value > 0;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 
-if (!('gpu' in navigator)) {
+/** No WebGPU: say so on the page, and why, small under it. A phone has no console to look in. */
+function without(why: string): never {
   document.body.classList.add('nogpu');
-  throw new Error('WebGPU is not available');
+  const small = document.createElement('small');
+  small.textContent = why;
+  document.querySelector('.nogpu-note')!.append(small);
+  throw new Error(`WebGPU is not available: ${why}`);
 }
+if (!('gpu' in navigator)) without(window.isSecureContext ? 'This browser has none.' : 'The page is on plain http, and a browser hands WebGPU out over https only.');
 
 // the cloth is drawn straight from the simulation's storage buffer, read in the vertex stage
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, requiredLimits: { maxStorageBuffersInVertexStage: 1 } });
@@ -755,7 +781,7 @@ if (PARK) {
   const low = vec3(ROOM_X - HALF, ROOM_Y + DECK, -HALF);
   const top = vec3(ROOM_X + HALF, ROOM_Y + HALF, HALF);
   const STEPS = 24;
-  const FOG = Number(query.get('fog') ?? 0.8); // how much a metre of it hides: ?fog=0 is light only
+  const FOG = Math.max(0, asked('fog', 0.8)); // how much a metre of it hides: ?fog=0 is light only
   smoke.colorNode = Fn(() => {
     // how far it is through the box from here: to the first of the three far sides
     const reach = max(low.sub(positionWorld).div(eye), top.sub(positionWorld).div(eye));
@@ -1032,7 +1058,7 @@ const fans = Array.from({ length: FANS }, (_, i) => {
 
 const DIAL_SWEEP = Math.PI * 1.5; // from seven o'clock round to five
 type Panel = 'fans' | 'tub' | 'volume';
-type Control = 'dial' | 'lamp' | 'puff' | 'strobe' | 'spot';
+type Control = 'dial' | 'lamp' | 'puff' | 'strobe' | 'spot' | 'prev' | 'play' | 'next';
 const hot: { mesh: THREE.Object3D; panel: Panel; what: Control; fan: number }[] = [];
 const unseen = new THREE.MeshBasicNodeMaterial();
 /** A dial on the front of a plinth, at x, y, z of `room`: black on a white plinth, pale on a black one. It goes to
@@ -1107,7 +1133,7 @@ const fanDial = DRUM ? null : makeDial('fans', scene, -0.6, FLOOR - 0.004 - PLIN
 const tubDial = PARK ? makeDial('tub', second, -0.56, DECK - 0.95, OUTER, true) : null;
 const MUSIC = PARK && query.get('music') !== '0'; // ?music=0: none, and no dial for it
 const volumeDial = MUSIC ? makeDial('volume', second, 0.78, DECK - 0.32, OUTER, true, 11, 0xff5a1f) : null; // this one goes to eleven
-// the meter: twelve thin bars, the bass on the left, cream and orange over four fifths
+// the meter: twelve thin bars, the bass on the left, cream and orange over four fifths. Under it the tracks' buttons
 const levels = uniformArray(new Array<number>(music.BANDS).fill(0), 'float');
 if (MUSIC) {
   const face = new THREE.MeshBasicNodeMaterial();
@@ -1120,7 +1146,7 @@ if (MUSIC) {
     return mix(color(0x060607), hue.mul(mix(0.07, 1.2, up)), inBar);
   })();
   const meter = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.16), face);
-  meter.position.set(0.32, DECK - 0.32, OUTER + 0.004);
+  meter.position.set(0.32, DECK - 0.25, OUTER + 0.004);
   second.add(meter);
 }
 
@@ -1180,11 +1206,18 @@ if (fanDial) {
 
 // and top left on the black block the lights' buttons: a white one for the stroboscope, and beside it four small
 // ones, one a spot and in its colour. Each is in while its light is on, and lit then
-let strobing = query.has('strobe'); // ?strobe: on from the start
+// ?strobe: on from the start where a script drives the page, for a clip or a grab. For whoever follows a link it
+// waits for their first press or key: nothing flashes at someone who has not touched it
+let strobing = query.has('strobe') && navigator.webdriver;
+if (query.has('strobe') && !navigator.webdriver) {
+  const arm = () => { strobing = true; window.removeEventListener('pointerup', arm); window.removeEventListener('keyup', arm); };
+  window.addEventListener('pointerup', arm);
+  window.addEventListener('keyup', arm);
+}
 const spotOn = [true, true, true, true];
-function makeButton(x: number, r: number, hue: number, what: Control, k: number) {
+function makeButton(x: number, y: number, r: number, hue: number, what: Control, k: number) {
   const group = new THREE.Group();
-  group.position.set(x, DECK - 0.32, OUTER);
+  group.position.set(x, y, OUTER);
   group.rotation.x = Math.PI / 2;
   const plastic = new THREE.MeshPhysicalNodeMaterial({ color: hue, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.15 });
   const glow = uniform(0);
@@ -1213,8 +1246,71 @@ function makeButton(x: number, r: number, hue: number, what: Control, k: number)
   };
   return { set };
 }
-const strobeButton = PARK ? makeButton(-0.82, 0.07, 0xe9e6df, 'strobe', -1) : null;
-const spotButtons = PARK ? [0xff2d95, 0x22d3ee, 0xffd60a, 0x8b5cf6].map((hue, k) => makeButton(-0.62 + k * 0.125, 0.04, hue, 'spot', k)) : [];
+const strobeButton = PARK ? makeButton(-0.82, DECK - 0.32, 0.07, 0xe9e6df, 'strobe', -1) : null;
+const spotButtons = PARK ? [0xff2d95, 0x22d3ee, 0xffd60a, 0x8b5cf6].map((hue, k) => makeButton(-0.62 + k * 0.125, DECK - 0.32, 0.04, hue, 'spot', k)) : [];
+// Under the meter the music's keys, as a stereo has them: back a track, play or pause, on a track. Metal, each with
+// its sign on it in black; the middle one's is lit orange while it plays. Over them the track's number and name
+const TRI = 0.011; // half a sign's height
+const arrow = (cx: number, way: number) => new THREE.Shape([new THREE.Vector2(cx - way * 0.009, TRI), new THREE.Vector2(cx - way * 0.009, -TRI), new THREE.Vector2(cx + way * 0.01, 0)]);
+const bar = (cx: number) => new THREE.Shape([new THREE.Vector2(cx - 0.0026, TRI), new THREE.Vector2(cx - 0.0026, -TRI), new THREE.Vector2(cx + 0.0026, -TRI), new THREE.Vector2(cx + 0.0026, TRI)]);
+const keyMetal = new THREE.MeshStandardNodeMaterial({ color: 0xc9ccd3, roughness: 0.34, metalness: 1 });
+function makeKey(x: number, what: Control, sign: THREE.Shape[]) {
+  const group = new THREE.Group();
+  group.position.set(x, DECK - 0.455, OUTER);
+  group.rotation.x = Math.PI / 2;
+  const cap = new THREE.Mesh(new RoundedBoxGeometry(0.092, 0.03, 0.056, 4, 0.007), keyMetal);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.102, 0.008, 0.066), new THREE.MeshStandardNodeMaterial({ color: 0x25262b, roughness: 0.5 }));
+  seat.position.y = 0.004;
+  const glow = uniform(0);
+  const ink = new THREE.MeshBasicNodeMaterial();
+  ink.colorNode = mix(color(0x17181c), color(0xff5a1f).mul(1.6), glow);
+  const mark = new THREE.Mesh(new THREE.ShapeGeometry(sign).rotateX(-Math.PI / 2), ink);
+  mark.position.y = 0.0153;
+  cap.add(mark);
+  const press = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.09, 0.08), unseen);
+  press.position.y = 0.03;
+  press.visible = false;
+  group.add(seat, cap, press);
+  second.add(group);
+  hot.push({ mesh: press, panel: 'tub', what, fan: -1 });
+  /** In while it is on, further under a finger; its sign lit as far as `lit`. */
+  return { set(isOn: boolean, held: boolean, lit: number) {
+    cap.position.y += (0.021 - (held ? 0.011 : isOn ? 0.005 : 0) - cap.position.y) * 0.4;
+    glow.value = lit;
+  } };
+}
+const prevKey = MUSIC ? makeKey(0.21, 'prev', [bar(-0.0125), arrow(0.003, -1)]) : null;
+const playKey = MUSIC ? makeKey(0.32, 'play', [arrow(-0.0125, 1), bar(0.008), bar(0.0165)]) : null;
+const nextKey = MUSIC ? makeKey(0.43, 'next', [arrow(-0.003, 1), bar(0.0125)]) : null;
+/** The readout between the meter and the keys: which track, redrawn when it is another. */
+let readTrack = () => {};
+if (MUSIC) {
+  const sheet = document.createElement('canvas');
+  sheet.width = 576;
+  sheet.height = 64;
+  const print = new THREE.CanvasTexture(sheet);
+  print.colorSpace = THREE.SRGBColorSpace;
+  print.anisotropy = 8;
+  const readout = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.04), new THREE.MeshBasicNodeMaterial({ map: print, transparent: true, depthWrite: false }));
+  readout.position.set(0.32, DECK - 0.372, OUTER + 0.004);
+  second.add(readout);
+  let shown = -1;
+  const draw = () => {
+    const g = sheet.getContext('2d')!;
+    g.clearRect(0, 0, sheet.width, sheet.height);
+    g.textBaseline = 'middle';
+    g.font = '600 40px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif';
+    g.letterSpacing = '6px';
+    g.fillStyle = '#ff5a1f';
+    g.fillText(String(shown + 1).padStart(2, '0'), 2, 34);
+    g.fillStyle = '#f4f2ec';
+    g.fillText(music.tracks[shown].toUpperCase(), 84, 34);
+    print.needsUpdate = true;
+  };
+  readTrack = () => { if (shown !== music.track) { shown = music.track; draw(); } };
+  readTrack();
+  void document.fonts.load('600 40px Inter').then(draw);
+}
 // The block's front is laid out as a mixing desk's is: a thin white line round each group of controls, open where
 // its name is printed, in English and in Japanese
 if (PARK) {
@@ -1325,8 +1421,9 @@ if (PARK) {
     second.add(plate);
   }
 }
-// someone who has asked for less motion gets it on the beats only, two a second
-const CALM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// someone who has asked for less motion gets the flash on the beats only, two a second, and a room that does not
+// shake or go soft. It is asked every frame: the setting can change while the page is open
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Helium balloons: five of rubber in the first room, tied to the two near rails of the net's frame and clear of the
 // swing, and three of foil in the discotheque, tied to its deck. ?balloons=0 is without, ?balloons=play or
@@ -1373,7 +1470,6 @@ let level = ghost ? 0.5 : 1; // the dial: how hard a running fan blows, 0 … 2 
 
 const LEVEL_MAX = 2;
 const SPIN_MAX = 10;
-const allButton = document.querySelector<HTMLButtonElement>('#fan')!;
 function setTube(run: boolean) {
   piping = run && TUBE;
 }
@@ -1381,22 +1477,15 @@ function setSpin(v: number) {
   spin = THREE.MathUtils.clamp(v, 0, SPIN_MAX);
 }
 // ?spin=5 the drum's speed
-setSpin(query.has('spin') ? Number(query.get('spin')) : spin);
+setSpin(asked('spin', spin));
 // the number row and the number pad both, laid out as the number pad is: 7 8 9 the far row, 1 2 3 the near one
 function fanOfKey(k: number) { return (GRID - 1 - Math.floor((k - 1) / GRID)) * GRID + ((k - 1) % GRID); }
-function refresh() {
-  const any = on.some(Boolean);
-  allButton.classList.toggle('off', !any);
-  allButton.setAttribute('aria-pressed', String(any));
-}
 function setFan(i: number, run: boolean) {
   on[i] = run;
-  refresh();
 }
 /** '101010101', in pad order, or one boolean for all of them. */
 function setFans(pattern: string | boolean) {
   for (let i = 0; i < FANS; i++) on[i] = typeof pattern === 'boolean' ? pattern : pattern[i] === '1';
-  refresh();
 }
 function setLevel(v: number) {
   level = THREE.MathUtils.clamp(v, 0, LEVEL_MAX);
@@ -1409,19 +1498,115 @@ function puff(i?: number, strength = 9) {
 }
 // a blast of air along the ray under the pointer, away from the eye
 const ray = new THREE.Raycaster();
+// The controls again, large, bottom left on the page (./hud.ts): for a finger, which is wider than a dial here is.
+// A tap on a group's part of the desk brings that group up, and so does a finger that finds a control; ?hud has it
+// for a mouse too. Each group's part of a front face is where a tap brings it up, and what is then shown of it: the
+// fans' are on the left of a long plinth. The faces are all at z = OUTER
+const PARTS: Record<string, { tap: Part; view: Part }> = {};
+if (!DRUM) PARTS.fans = { tap: [-OUTER, OUTER, FLOOR - PLINTH, FLOOR], view: [-0.84, 0.44, FLOOR - PLINTH, FLOOR] };
+if (PARK) {
+  PARTS.light = { tap: [ROOM_X - 1.0, ROOM_X - 0.12, ROOM_Y + DECK - 0.57, ROOM_Y + DECK - 0.07], view: [ROOM_X - 1.03, ROOM_X - 0.09, ROOM_Y + DECK - 0.6, ROOM_Y + DECK - 0.04] };
+  PARTS.carousel = { tap: [ROOM_X - 1.0, ROOM_X - 0.12, ROOM_Y + DECK - 1.19, ROOM_Y + DECK - 0.72], view: [ROOM_X - 1.03, ROOM_X - 0.09, ROOM_Y + DECK - 1.22, ROOM_Y + DECK - 0.69] };
+}
+if (MUSIC) PARTS.sound = { tap: [ROOM_X + 0.05, ROOM_X + 1.03, ROOM_Y + DECK - 0.57, ROOM_Y + DECK - 0.07], view: [ROOM_X + 0.02, ROOM_X + 1.06, ROOM_Y + DECK - 0.6, ROOM_Y + DECK - 0.04] };
+const hud = makeHud(Object.fromEntries(Object.entries(PARTS).map(([id, part]) => [id, part.view])), OUTER);
+const HUD_ALWAYS = query.has('hud');
+const at = new THREE.Vector2();
+/** The ray under a point of the page: the eye's, or where the controls are up large, the one that sees those. */
+function aim(clientX: number, clientY: number) {
+  if (hud.aim(clientX, clientY, at)) ray.setFromCamera(at, hud.camera);
+  else ray.setFromCamera(at.set((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  return ray.ray;
+}
+/** The group whose part of the desk is under the pointer: its name, or null. */
+function groupUnder(clientX: number, clientY: number) {
+  const { origin, direction } = aim(clientX, clientY);
+  if (direction.z > -1e-3) return null;
+  const far = (OUTER - origin.z) / direction.z;
+  const x = origin.x + direction.x * far;
+  const y = origin.y + direction.y * far;
+  for (const [id, { tap: [x0, x1, y0, y1] }] of Object.entries(PARTS)) if (x > x0 && x < x1 && y > y0 && y < y1) return id;
+  return null;
+}
 function poke(clientX: number, clientY: number, strength = 10) {
-  ray.setFromCamera(new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  aim(clientX, clientY);
   params.pokeFrom.value.copy(ray.ray.origin);
   params.pokeDir.value.copy(ray.ray.direction);
   params.poke.value = strength;
 }
 
-allButton.addEventListener('click', () => setFans(!on.some(Boolean)));
 // the music starts with the first press or key: a browser plays nothing before one
-if (MUSIC) for (const first of ['pointerdown', 'keydown'] as const) window.addEventListener(first, () => music.start(), { capture: true });
-// ?volume=1 the music's dial, 0 … 1
-if (query.has('volume')) music.setVolume(Number(query.get('volume')));
+let showMute = () => {}; // the page's sound button, kept as the dial is
+let fresh = false; // it began with this very press: a press on the play key is then not also a pause
+if (MUSIC) {
+  // When a gesture did not open the sound (a browser that wants a plain tap, a phone after a call or the lock screen),
+  // a button in the middle of the page says so: one tap on it and it plays. As on days 14 and 18
+  const soundButton = document.createElement('button');
+  soundButton.type = 'button';
+  soundButton.className = 'start';
+  soundButton.innerHTML =
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Tap for sound';
+  document.body.append(soundButton);
+  let asking = 0;
+  const ask = () => {
+    clearTimeout(asking);
+    // a moment after the gesture: is it playing? Playing, the button goes at once
+    if (!music.locked) soundButton.classList.remove('show');
+    else asking = window.setTimeout(() => soundButton.classList.toggle('show', music.locked), 500);
+  };
+  music.watch(() => { say(`audio ${music.state}`); ask(); });
+  document.addEventListener('visibilitychange', ask);
+
+  // Before anything else a frosted card in the middle: this one is with sound. A click or a tap anywhere, or a key,
+  // takes it away and, being a press, starts the music; that press does nothing else. Every visit, since every visit
+  // starts silent (days 14 and 18). ?nocard leaves it out, and a script that drives the page never gets it: grabs
+  const SPEAKER = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>';
+  const WAVES = '<path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>';
+  if (!query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
+    const card = document.createElement('div');
+    card.className = 'soundcard';
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Experience with sound</b><i lang="ja">サウンドオンで体験</i></div>`;
+    const lift = () => {
+      card.classList.add('gone');
+      window.removeEventListener('keydown', lift);
+      window.setTimeout(() => card.remove(), 500);
+    };
+    card.addEventListener('pointerdown', (e) => e.stopPropagation());
+    card.addEventListener('click', lift, { once: true });
+    window.addEventListener('keydown', lift);
+    document.body.append(card);
+  }
+
+  // and top right on the page a button for the sound: off, and on again where the dial was
+  const muteButton = document.createElement('button');
+  muteButton.type = 'button';
+  muteButton.id = 'mute';
+  muteButton.className = 'round';
+  muteButton.title = 'Sound on or off';
+  document.body.append(muteButton);
+  let quiet: boolean | null = null;
+  showMute = () => {
+    if (quiet === (music.volume === 0)) return;
+    quiet = music.volume === 0;
+    muteButton.setAttribute('aria-pressed', String(!quiet));
+    muteButton.classList.toggle('off', quiet);
+    muteButton.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${quiet ? '<path d="M16 9.5l5 5M21 9.5l-5 5"/>' : WAVES}</svg>`;
+  };
+  showMute();
+  muteButton.addEventListener('click', () => { music.mute(); showMute(); });
+  // a finger coming down is not a gesture to a phone's browser: one lifted is, and a click. All of them are tried
+  for (const first of ['pointerdown', 'pointerup', 'keydown', 'touchend', 'click'] as const) {
+    window.addEventListener(first, () => {
+      if (music.start()) { fresh = true; setTimeout(() => { fresh = false; }, 0); }
+      ask();
+    }, { capture: true, passive: true });
+  }
+}
+// ?volume=1 the music's dial, 0 … 1; ?track=2 which track, 1 … 3
+music.setVolume(asked('volume', music.volume));
+if (asked('track', 0) >= 1) music.setTrack(asked('track', 1) - 1);
 window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return; // the browser's own: back, save, reload
   const digit = e.code.match(/^(?:Digit|Numpad)([1-9])$/);
   if (digit) {
     const i = fanOfKey(Number(digit[1]));
@@ -1433,6 +1618,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowDown') { e.preventDefault(); setLevel(level - 0.1); }
   if (e.code === 'KeyR') { reset(); for (const set of balloonSets) set.reset(); }
   if (e.code === 'KeyM' && !e.repeat) music.mute();
+  if (e.code === 'KeyN' && !e.repeat && MUSIC) music.setTrack(music.track + 1);
+  if (e.code === 'KeyB' && !e.repeat && MUSIC) music.setTrack(music.track - 1);
+  if (e.code === 'KeyP' && !e.repeat && MUSIC && !fresh) music.pause();
   if (e.code === 'KeyS' && !e.repeat && PARK) strobing = !strobing;
   if (e.code === 'KeyT' && !e.repeat) setTube(!piping);
   if ((DRUM || PARK) && e.code === 'ArrowRight') { e.preventDefault(); setSpin(spin + 0.2); }
@@ -1443,7 +1631,7 @@ window.addEventListener('keydown', (e) => {
 const plateAt = new THREE.Plane();
 const hit = new THREE.Vector3();
 function fanUnder(clientX: number, clientY: number) {
-  ray.setFromCamera(new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  aim(clientX, clientY);
   // by the drum the plate stands on its edge, to the left
   if (ray.ray.intersectPlane(plateAt.set(DRUM ? V3(1, 0, 0) : V3(0, 1, 0), -FLOOR), hit)) {
     for (let i = 0; i < FANS; i++) {
@@ -1457,7 +1645,7 @@ function fanUnder(clientX: number, clientY: number) {
 }
 /** The balloon under the pointer, the nearest of either room's: a press on it, or null. */
 function balloonUnder(clientX: number, clientY: number) {
-  ray.setFromCamera(new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  aim(clientX, clientY);
   let best: { press: () => void; along: number } | null = null;
   for (const set of balloonSets) {
     const found = set.under(ray.ray);
@@ -1465,28 +1653,36 @@ function balloonUnder(clientX: number, clientY: number) {
   }
   return best;
 }
+const groupOf = (h: { panel: Panel; what: Control }) => (h.panel === 'fans' ? 'fans' : h.panel === 'volume' || h.what === 'prev' || h.what === 'play' || h.what === 'next' ? 'sound' : h.what === 'dial' ? 'carousel' : 'light');
 // a press that does not turn into a drag: on a fan it turns it on or off (the tub's goes off once), anywhere else
 // it is a poke. A drag stays the camera's
 let down: { x: number; y: number; t: number } | null = null;
 // A press on a dial, a lamp or the button on the plinths is theirs, and not the camera's: a dial is turned by
 // dragging up or to the right, a lamp turns its fan on or off, the button is a puff as it goes down
-let grab: { panel: Panel; what: Control; fan: number; x: number; y: number; from: number; moved: boolean } | null = null;
+let grab: { panel: Panel; what: Control; fan: number; id: number; x: number; y: number; from: number; moved: boolean } | null = null;
 const panelUnder = (clientX: number, clientY: number) => {
-  ray.setFromCamera(new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), camera);
+  aim(clientX, clientY);
   const found = ray.intersectObjects(hot.map((h) => h.mesh), false)[0];
   return found ? hot.find((h) => h.mesh === found.object)! : null;
 };
 canvas.addEventListener('pointerdown', (e) => {
   const on = panelUnder(e.clientX, e.clientY);
   if (!on) return;
-  grab = { ...on, x: e.clientX, y: e.clientY, from: on.panel === 'fans' ? level : on.panel === 'tub' ? spin : music.volume, moved: false };
+  grab = { ...on, id: e.pointerId, x: e.clientX, y: e.clientY, from: on.panel === 'fans' ? level : on.panel === 'tub' ? spin : music.volume, moved: false };
   if (on.what === 'puff') puff();
   if (on.what === 'strobe') strobing = !strobing;
   if (on.what === 'spot') spotOn[on.fan] = !spotOn[on.fan];
+  if (on.what === 'play' && !fresh) music.pause();
+  if (on.what === 'prev') music.setTrack(music.track - 1);
+  if (on.what === 'next') music.setTrack(music.track + 1);
   controls.enabled = false;
+  // a finger hides what it is on: the group comes up large, where it can be seen and gone on with
+  if (e.pointerType === 'touch' || HUD_ALWAYS) hud.show(groupOf(on));
+  // the pointer is the control's until it is let go of, wherever that is: over a button of the page, or off it
+  canvas.setPointerCapture(e.pointerId);
 }, { capture: true });
 canvas.addEventListener('pointermove', (e) => {
-  if (!grab) return;
+  if (!grab || e.pointerId !== grab.id) return;
   const by = e.clientX - grab.x + grab.y - e.clientY;
   if (Math.abs(by) > 4) grab.moved = true;
   if (grab.what !== 'dial' || !grab.moved) return;
@@ -1494,22 +1690,54 @@ canvas.addEventListener('pointermove', (e) => {
   else if (grab.panel === 'tub') setSpin(grab.from + (by / 150) * SPIN_MAX);
   else music.setVolume(grab.from + by / 150);
 });
-function release() {
+/** Let go of the control. `done` is a finger lifted; a press that was taken away (cancelled, the capture lost) does nothing. */
+function release(done: boolean) {
   if (!grab) return false;
-  if (grab.what === 'lamp' && !grab.moved) setFan(grab.fan, !on[grab.fan]);
+  if (done && grab.what === 'lamp' && !grab.moved) setFan(grab.fan, !on[grab.fan]);
+  if (canvas.hasPointerCapture(grab.id)) canvas.releasePointerCapture(grab.id);
   grab = null;
   controls.enabled = true;
   return true;
 }
-canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointercancel', () => release(false));
+canvas.addEventListener('lostpointercapture', () => release(false));
+// Under a finger the machine is there to be pressed, poked and turned up, and a finger never comes down and lifts on
+// the same spot: one that comes down on the rooms or their plinths does not turn the view, one on the black round
+// them does. Two fingers zoom wherever they are
+const BODIES = PARK
+  ? [new THREE.Box3(V3(-OUTER, FLOOR - PLINTH, -OUTER), V3(OUTER, HALF, OUTER)), new THREE.Box3(V3(ROOM_X - OUTER, ROOM_Y + FLOOR - PLINTH, -OUTER), V3(ROOM_X + OUTER, ROOM_Y + HALF, OUTER))]
+  : [FRAME];
+const onMachine = (clientX: number, clientY: number) => {
+  aim(clientX, clientY);
+  return BODIES.some((body) => ray.ray.intersectsBox(body));
+};
+const fingers = new Set<number>(); // down on the machine
+canvas.addEventListener('pointerdown', (e) => {
+  // nor does anything that comes down on the controls where they are up large
+  if (!hud.has(e.clientX, e.clientY) && (e.pointerType !== 'touch' || !onMachine(e.clientX, e.clientY))) return;
+  fingers.add(e.pointerId);
+  controls.enableRotate = false;
+}, { capture: true });
+for (const lifted of ['pointerup', 'pointercancel'] as const) {
+  window.addEventListener(lifted, (e) => { if (fingers.delete(e.pointerId) && !fingers.size) controls.enableRotate = true; });
+}
 canvas.addEventListener('pointerdown', (e) => { down = grab ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', (e) => {
-  if (release()) return;
-  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 350) {
+  if (grab && e.pointerId !== grab.id) return; // another finger
+  if (release(true)) return;
+  // a finger is not as still as a mouse, nor as quick
+  const touch = e.pointerType === 'touch';
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (touch ? 16 : 6) && performance.now() - down.t < (touch ? 600 : 350)) {
     const fan = fanUnder(e.clientX, e.clientY);
     const balloon = balloonUnder(e.clientX, e.clientY);
+    // beside a control, on its group's part of the desk: the group comes up large, and beside one where it is up
+    // already it stays. Anywhere else puts it away
+    const group = hud.has(e.clientX, e.clientY) ? hud.open : touch || HUD_ALWAYS ? groupUnder(e.clientX, e.clientY) : null;
+    if (group) hud.show(group);
+    else hud.hide();
+    if (group) { /* that was all */ }
     // a balloon is let go of, and goes up under the lid
-    if (balloon) balloon.press();
+    else if (balloon) balloon.press();
     else if (fan === FANS) burst = GEYSER;
     else if (fan >= 0) setFan(fan, !on[fan]);
     else poke(e.clientX, e.clientY);
@@ -1524,10 +1752,9 @@ canvas.addEventListener('pointermove', (e) => {
 
 // ?fan=0.6 the level, ?fans=101010101 which ones run (pad order), ?puff=2 a puff from all every 2 s:
 // for clips, where nobody is there to press
-setLevel(query.has('fan') ? Number(query.get('fan')) : level);
+setLevel(asked('fan', level));
 if (query.has('fans')) setFans(query.get('fans')!);
-else refresh();
-if (query.has('puff')) setInterval(() => puff(), Number(query.get('puff')) * 1000);
+if (asked('puff', 0) > 0) setInterval(() => puff(), Math.max(0.2, asked('puff', 0)) * 1000);
 
 function resize() {
   const w = window.innerWidth;
@@ -1598,20 +1825,25 @@ function tick() {
     const kick = MUSIC ? music.beat(t) : 0;
     const thump = kick * (0.15 + music.volume * 1.5) * (0.7 + 0.3 * shot);
     for (const cone of speakers) cone.position.y = 0.004 + Math.min(thump, 1.6) * 0.012;
-    const rattle = kick * music.over * (music.playing ? 1 : 0);
+    const rattle = calm.matches ? 0 : kick * music.over * (music.playing ? 1 : 0);
     second.position.set(ROOM_X + (Math.random() - 0.5) * 0.03 * rattle, ROOM_Y + (Math.random() - 0.5) * 0.03 * rattle, (Math.random() - 0.5) * 0.03 * rattle);
     const soft = rattle > 0.08 ? `blur(${(rattle * 2.4).toFixed(1)}px)` : '';
     if (soft !== fuzzed) canvas.style.filter = fuzzed = soft;
     // the stroboscope: a flash on every sixteenth of the music, two frames long, with a little afterglow
     const sixteenth = music.sixteenths(t);
     // the cloths in here dance, as far as there is something to dance to
-    const lively = MUSIC ? Math.min(1, music.volume * 2) : 0;
+    const lively = MUSIC && !music.paused ? Math.min(1, music.volume * 2) : 0;
     bob.value = Math.abs(Math.sin((Math.PI * sixteenth) / 4)) * 0.03 * lively;
     sway.value = Math.sin((Math.PI * sixteenth) / 8) * 0.014 * lively;
-    const lit = strobing && (CALM ? (sixteenth / 4) % 1 < 0.075 : sixteenth % 1 < 0.3);
+    const lit = strobing && sixteenth >= 0 && (calm.matches ? (sixteenth / 4) % 1 < 0.075 : sixteenth % 1 < 0.3);
     flash.value = lit ? 1 : flash.value * 0.3;
     strobeLight.intensity = flash.value * 45;
     strobeButton?.set(strobing, grab?.what === 'strobe', strobing ? 0.35 + flash.value * 0.65 : 0);
+    playKey?.set(music.playing, grab?.what === 'play', music.playing ? 0.7 + kick * 0.3 : 0);
+    prevKey?.set(false, grab?.what === 'prev', grab?.what === 'prev' ? 1 : 0);
+    nextKey?.set(false, grab?.what === 'next', grab?.what === 'next' ? 1 : 0);
+    readTrack();
+    showMute();
     const loud = music.bands();
     for (let b = 0; b < music.BANDS; b++) levels.array[b] = Math.max(loud[b], (levels.array[b] as number) - 0.05);
     // never quite along an axis: the smoke divides by this
@@ -1639,14 +1871,65 @@ function tick() {
   swing.rotation.z = swingAngle(params.time.value);
 }
 
-await renderer.init();
+// with no adapter, or none that has what is asked for, three goes on under WebGL 2, where none of this runs: say so
+await renderer.init().catch(() => {});
+if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) {
+  // ask again, as three did, for what there is to tell
+  const adapter: { limits: Record<string, number> } | null = await (navigator as any).gpu.requestAdapter({ featureLevel: 'compatibility' }).catch(() => null);
+  const has = adapter?.limits.maxStorageBuffersInVertexStage ?? 0;
+  say(`no WebGPU backend: adapter ${adapter ? 'yes' : 'no'}, vertex stage storage buffers ${has}`);
+  without(!adapter ? 'The browser has it, and no adapter for this GPU.' : has < 1 ? 'This GPU gives the vertex stage no storage buffer, and the cloth is drawn from one.' : 'The GPU gave no device.');
+}
+if (log) {
+  const backend = renderer.backend as any;
+  const info = backend.device?.adapterInfo ?? {};
+  say(`device: ${[info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ') || 'unnamed'}${backend.compatibilityMode ? ', compatibility mode' : ''}, canvas ${canvas.width}x${canvas.height}`);
+  void backend.device?.lost.then((lost: { reason: string; message: string }) => say(`device lost: ${lost.reason} ${lost.message}`));
+}
+// Before the picture, a drawing of it: the whole scene in one thin wire material, a handful of small shaders where
+// the picture is a hundred. It is on the page at once and stands there while the rest is built, which on a phone
+// takes its time; then the picture fades in under it. ?loader stays on the drawing
+const drawing = document.createElement('canvas');
+drawing.className = 'drawing';
+{
+  const wire = new THREE.MeshBasicNodeMaterial({ color: 0xf4f2ec, wireframe: true, transparent: true, opacity: 0.16, depthWrite: false });
+  // what is a line already stays out of it: a wire material makes an index for a line strip, and that is not drawn
+  const lines: THREE.Object3D[] = [];
+  scene.traverse((thing) => { if ((thing as THREE.Line).isLine && thing.visible) lines.push(thing); });
+  for (const line of lines) line.visible = false;
+  scene.overrideMaterial = wire;
+  renderer.render(scene, camera);
+  scene.overrideMaterial = null;
+  for (const line of lines) line.visible = true;
+  wire.dispose();
+  // the canvas keeps the drawing until the picture is drawn on it; a copy on top is what fades
+  drawing.width = canvas.width;
+  drawing.height = canvas.height;
+  drawing.getContext('2d')!.drawImage(canvas, 0, 0);
+  document.body.append(drawing);
+  say('drawing up');
+}
+if (query.has('loader')) await new Promise(() => {});
 // something for the steel and the mirror ball to reflect, and a soft light for the rest
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.55;
 
 let last = performance.now();
 let owed = 0;
+let frames = 0; // drawn so far, for ?debug
+let since = 0;
+// the pipelines are built off the main thread, so the page is not frozen while a phone takes its time over them
+await renderer.compileAsync(scene, camera);
+say('set up, first frame next');
 renderer.setAnimationLoop((now: number) => {
+  // the page says it is warming up until the first frame is through the GPU
+  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); setTimeout(() => drawing.remove(), 1600); });
+  if (log) {
+    if (frames === 0) since = now;
+    if (frames === 1) say('first frame drawn');
+    if (frames > 0 && frames % 120 === 0 && frames <= 600) { say(`${frames} frames, ${(120000 / (now - since)).toFixed(0)} fps`); since = now; }
+  }
+  frames++;
   owed += Math.min((now - last) / 1000, 0.05);
   last = now;
   let n = 0;
@@ -1654,6 +1937,7 @@ renderer.setAnimationLoop((now: number) => {
   owed = Math.min(owed, STEP); // a slow frame drops time, it does not queue it
   controls.update();
   renderer.render(scene, camera);
+  hud.draw(renderer, scene);
 });
 
 // dev: step the scene without waiting for frames (the preview pane throttles them when hidden), and read the cloth back
@@ -1671,15 +1955,17 @@ Object.assign(window, {
     setSpin,
     puff,
     music,
+    hud,
     setStrobe: (run: boolean) => { strobing = run; },
     balloons: balloonSets,
     spotOn,
-    state: () => ({ on: on.map(Number).join(''), level, spin, volume: music.volume, strobing, flash: flash.value, puff: Math.max(...fanPuff.map((p) => p.value)) }),
+    state: () => ({ on: on.map(Number).join(''), level, spin, volume: music.volume, track: music.track, paused: music.paused, strobing, flash: flash.value, puff: Math.max(...fanPuff.map((p) => p.value)) }),
     poke,
     probe: (deep = false) => probe(renderer, deep),
     run(seconds: number) {
       for (let i = 0, n = Math.round(seconds / STEP); i < n; i++) tick();
       renderer.render(scene, camera);
+      hud.draw(renderer, scene);
     },
   },
 });

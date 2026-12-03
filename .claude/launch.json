@@ -169,6 +169,19 @@
       ],
       "port": 5225,
       "url": "http://localhost:5225"
+    },
+    {
+      "name": "25-claude-https",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5325"
+      ],
+      "port": 5325,
+      "url": "https://localhost:5325"
     }
   ]
 }

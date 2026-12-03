@@ -1,42 +1,22 @@
-// The discotheque's music: a little minimal techno on the happy side, in F major at 124 beats a minute. Nothing is
-// loaded, every sound is made here: a kick, hats, a clap, a bass on the off beats and a plucked tune with an echo.
-// It starts with the first press or key, as a browser wants it, and its dial is on the black block.
+// The discotheque's music: three tracks to choose from, and nothing loaded, every sound is made here from an
+// oscillator or from noise through a filter. It starts with the first press or key, as a browser wants it; its dial
+// and its three buttons are on the black block.
+//   Tresillo  minimal techno on the happy side, F major at 124: a plucked tune that goes three, three, two
+//   Tide      A minor at 120, four chords of four bars each under a rolling arpeggio whose filter opens over a phrase
+//   Phase     D at 118: a figure of five notes against one of seven, so they never meet the bar the same way twice
 
-const BPM = 124;
-const SIXTEENTH = 60 / BPM / 4;
-const BEAT = SIXTEENTH * 4;
-const SWING = 0.012; // every other sixteenth comes that much late
-const PHRASE = 16; // bars: the last two of them are without the kick, and a hiss rises into the next
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
-
 const _ = null;
-// the tune, a bar a row, in semitones over the F above middle C: three, three and two, as a tresillo goes
-const TUNE: (number | null)[][] = [
-  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
-  [0, _, _, 7, _, _, 4, _, _, 7, _, 12, _, 9, _, _],
-  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
-  [4, _, _, 7, _, _, 0, _, _, 4, _, _, 7, _, _, _],
-  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
-  [0, _, _, 7, _, _, 4, _, _, 12, _, 16, _, 12, _, _],
-  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
-  [7, _, _, 11, _, _, 14, _, _, 11, _, _, 7, _, 4, 2],
-];
-const ROOTS = [0, 0, 5, 0, 0, 0, 5, 7]; // F F B♭ F, F F B♭ C
-const BASS = [2, 3, 6, 10, 11, 14]; // never where the kick is
 
-/** Is there a kick on the beats of this bar. */
-const kicked = (bar: number) => bar % PHRASE < PHRASE - 2;
-
-/** The instruments, on any context: a live one, or one that renders to a buffer. */
+/** The instruments, on any context: a live one, or one that renders to a buffer. They know no song. */
 function rig(ctx: BaseAudioContext) {
   const out = ctx.createGain();
   const drums = ctx.createGain();
   const tune = ctx.createGain(); // everything with a pitch: it ducks under the kick
   drums.connect(out);
   tune.connect(out);
-  // an echo three sixteenths long, each time round a little duller
+  // an echo, each time round a little duller: how long is the track's to say
   const echo = ctx.createDelay(1);
-  echo.delayTime.value = SIXTEENTH * 3;
   const back = ctx.createGain();
   back.gain.value = 0.36;
   const dull = ctx.createBiquadFilter();
@@ -66,6 +46,15 @@ function rig(ctx: BaseAudioContext) {
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + lasts);
     return g;
   };
+  /** One that swells to `peak`, holds, and goes: for what is held `lasts` long. */
+  const swelling = (t: number, peak: number, lasts: number, attack: number, release: number) => {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.setValueAtTime(peak, t + Math.max(attack, lasts));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(attack, lasts) + release);
+    return g;
+  };
   const voice = (type: OscillatorType, freq: number, t: number, lasts: number, detune = 0) => {
     const osc = ctx.createOscillator();
     osc.type = type;
@@ -83,91 +72,252 @@ function rig(ctx: BaseAudioContext) {
     f.frequency.exponentialRampToValueAtTime(to, t + lasts);
     return f;
   };
-
-  function kick(t: number) {
-    const osc = voice('sine', 160, t, 0.42);
-    osc.frequency.setValueAtTime(160, t);
-    osc.frequency.exponentialRampToValueAtTime(47, t + 0.09);
-    osc.connect(fading(t, 1, 0.38)).connect(drums);
-    tune.gain.setValueAtTime(0.4, t);
-    tune.gain.linearRampToValueAtTime(1, t + 0.2);
-  }
-  function hat(t: number, loud: number, open = false) {
-    const high = ctx.createBiquadFilter();
-    high.type = 'highpass';
-    high.frequency.value = open ? 6500 : 8000;
-    noise(t, open ? 0.2 : 0.06).connect(high).connect(fading(t, loud, open ? 0.16 : 0.035)).connect(drums);
-  }
-  function clap(t: number) {
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.frequency.value = 1500;
-    band.Q.value = 1.1;
+  const send = (from: AudioNode, much: number) => {
     const g = ctx.createGain();
-    // three hands, not quite together
-    for (const late of [0, 0.011, 0.022]) {
-      g.gain.setValueAtTime(0.55, t + late);
-      g.gain.exponentialRampToValueAtTime(0.08, t + late + 0.009);
-    }
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-    noise(t, 0.22).connect(band).connect(g).connect(drums);
-  }
-  function bass(t: number, midi: number) {
-    const low = sweep('lowpass', 760, 190, t, 0.13, 4);
-    const g = fading(t, 0.42, 0.17, 0.004);
-    voice('sawtooth', hz(midi), t, 0.2).connect(low);
-    voice('sine', hz(midi), t, 0.2).connect(low);
-    low.connect(g).connect(tune);
-  }
-  function pluck(t: number, midi: number, loud: number) {
-    const low = sweep('lowpass', 4200, 750, t, 0.13, 1.5);
-    const g = fading(t, loud, 0.24, 0.004);
-    voice('triangle', hz(midi), t, 0.3).connect(low);
-    const edge = ctx.createGain();
-    edge.gain.value = 0.22;
-    voice('square', hz(midi), t, 0.3, 6).connect(edge).connect(low);
-    low.connect(g);
-    g.connect(tune);
-    const send = ctx.createGain();
-    send.gain.value = 0.5;
-    g.connect(send).connect(echo);
-  }
-  function stab(t: number, root: number) {
-    const low = sweep('lowpass', 1900, 520, t, 0.25, 2);
-    const g = fading(t, 0.075, 0.3, 0.006);
-    for (const [k, note] of [0, 4, 7, 14].entries()) voice('sawtooth', hz(53 + root + note), t, 0.36, (k - 1.5) * 7).connect(low);
-    low.connect(g);
-    g.connect(tune);
-    g.connect(echo);
-  }
-  function rise(t: number, lasts: number) {
-    const band = sweep('bandpass', 500, 7000, t, lasts, 0.9);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.2, t + lasts);
-    g.gain.linearRampToValueAtTime(0, t + lasts + 0.03);
-    noise(t, lasts + 0.05).connect(band).connect(g).connect(drums);
-  }
+    g.gain.value = much;
+    from.connect(g).connect(echo);
+  };
 
-  /** Sixteenth n of the song, at time t. It comes in by layers: the tune after four bars, the chords after eight. */
-  function step(n: number, at: number) {
+  return {
+    out,
+    setEcho(seconds: number) { echo.delayTime.setValueAtTime(seconds, 0); },
+    /** `soft` is rounder and lower, for a track that is not in a hurry. */
+    kick(t: number, soft = false) {
+      const top = soft ? 128 : 160;
+      const osc = voice('sine', top, t, 0.5);
+      osc.frequency.setValueAtTime(top, t);
+      osc.frequency.exponentialRampToValueAtTime(soft ? 44 : 47, t + (soft ? 0.11 : 0.09));
+      osc.connect(fading(t, soft ? 0.86 : 1, soft ? 0.44 : 0.38)).connect(drums);
+      tune.gain.setValueAtTime(soft ? 0.5 : 0.4, t);
+      tune.gain.linearRampToValueAtTime(1, t + (soft ? 0.26 : 0.2));
+    },
+    hat(t: number, loud: number, open = false) {
+      const high = ctx.createBiquadFilter();
+      high.type = 'highpass';
+      high.frequency.value = open ? 6500 : 8000;
+      noise(t, open ? 0.2 : 0.06).connect(high).connect(fading(t, loud, open ? 0.16 : 0.035)).connect(drums);
+    },
+    /** A dry click, between a rim and a shaker. */
+    tick(t: number, loud: number) {
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = 5200;
+      band.Q.value = 3;
+      noise(t, 0.04).connect(band).connect(fading(t, loud, 0.022)).connect(drums);
+    },
+    clap(t: number, loud = 0.55) {
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = 1500;
+      band.Q.value = 1.1;
+      const g = ctx.createGain();
+      // three hands, not quite together
+      for (const late of [0, 0.011, 0.022]) {
+        g.gain.setValueAtTime(loud, t + late);
+        g.gain.exponentialRampToValueAtTime(loud * 0.15, t + late + 0.009);
+      }
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+      noise(t, 0.22).connect(band).connect(g).connect(drums);
+    },
+    bass(t: number, midi: number) {
+      const low = sweep('lowpass', 760, 190, t, 0.13, 4);
+      const g = fading(t, 0.42, 0.17, 0.004);
+      voice('sawtooth', hz(midi), t, 0.2).connect(low);
+      voice('sine', hz(midi), t, 0.2).connect(low);
+      low.connect(g).connect(tune);
+    },
+    /** A long low note, all sine: the floor under a chord. */
+    sub(t: number, midi: number, lasts: number) {
+      voice('sine', hz(midi), t, lasts + 0.3).connect(swelling(t, 0.2, lasts, 0.05, 0.22)).connect(tune);
+    },
+    pluck(t: number, midi: number, loud: number) {
+      const low = sweep('lowpass', 4200, 750, t, 0.13, 1.5);
+      const g = fading(t, loud, 0.24, 0.004);
+      voice('triangle', hz(midi), t, 0.3).connect(low);
+      const edge = ctx.createGain();
+      edge.gain.value = 0.22;
+      voice('square', hz(midi), t, 0.3, 6).connect(edge).connect(low);
+      low.connect(g);
+      g.connect(tune);
+      send(g, 0.5);
+    },
+    /** A short bright note whose filter is the caller's to open: `cutoff` in Hz. */
+    arp(t: number, midi: number, loud: number, cutoff: number) {
+      const low = sweep('lowpass', cutoff * 1.7, cutoff * 0.6, t, 0.11, 3);
+      const g = fading(t, loud, 0.2, 0.003);
+      voice('sawtooth', hz(midi), t, 0.26).connect(low);
+      const edge = ctx.createGain();
+      edge.gain.value = 0.3;
+      voice('square', hz(midi), t, 0.26, 7).connect(edge).connect(low);
+      low.connect(g);
+      g.connect(tune);
+      send(g, 0.45);
+    },
+    /** A bell: one sine bent by another, three times as fast, less and less as it rings. */
+    bell(t: number, midi: number, loud: number) {
+      const f = hz(midi);
+      const carrier = voice('sine', f, t, 1.1);
+      const bend = ctx.createGain();
+      bend.gain.setValueAtTime(f * 1.5, t);
+      bend.gain.exponentialRampToValueAtTime(f * 0.02, t + 0.4);
+      voice('sine', f * 3.01, t, 1.1).connect(bend).connect(carrier.frequency);
+      const g = fading(t, loud, 0.95, 0.004);
+      carrier.connect(g);
+      g.connect(tune);
+      send(g, 0.6);
+    },
+    stab(t: number, root: number) {
+      const low = sweep('lowpass', 1900, 520, t, 0.25, 2);
+      const g = fading(t, 0.075, 0.3, 0.006);
+      for (const [k, note] of [0, 4, 7, 14].entries()) voice('sawtooth', hz(53 + root + note), t, 0.36, (k - 1.5) * 7).connect(low);
+      low.connect(g);
+      g.connect(tune);
+      g.connect(echo);
+    },
+    /** A chord held `lasts` long, soft: two saws a note, a little apart, well under a filter. */
+    pad(t: number, midis: number[], lasts: number) {
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 950;
+      low.Q.value = 0.7;
+      const g = swelling(t, 0.045, lasts, 0.32, 0.5);
+      for (const midi of midis) for (const off of [-6, 6]) voice('sawtooth', hz(midi), t, lasts + 0.9, off).connect(low);
+      low.connect(g).connect(tune);
+    },
+    rise(t: number, lasts: number) {
+      const band = sweep('bandpass', 500, 7000, t, lasts, 0.9);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.2, t + lasts);
+      g.gain.linearRampToValueAtTime(0, t + lasts + 0.03);
+      noise(t, lasts + 0.05).connect(band).connect(g).connect(drums);
+    },
+  };
+}
+type Kit = ReturnType<typeof rig>;
+
+type Track = {
+  name: string;
+  bpm: number;
+  swing: number; // every other sixteenth comes that much late, seconds
+  echo: number; // sixteenths
+  phrase: number; // bars: the last `rest` of them are without the kick, and a hiss rises into the next
+  rest: number;
+  from: number; // the bar the kick comes in at
+  /** Sixteenth n of the song at time t, a sixteenth being `six` long. */
+  step: (n: number, t: number, kit: Kit, six: number, full: boolean) => void;
+};
+/** Is there a kick on the beats of this bar. */
+const kicked = (track: Track, bar: number) => bar >= track.from && bar % track.phrase < track.phrase - track.rest;
+
+// ---- Tresillo. The tune, a bar a row, in semitones over the F above middle C
+const TUNE: (number | null)[][] = [
+  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
+  [0, _, _, 7, _, _, 4, _, _, 7, _, 12, _, 9, _, _],
+  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
+  [4, _, _, 7, _, _, 0, _, _, 4, _, _, 7, _, _, _],
+  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
+  [0, _, _, 7, _, _, 4, _, _, 12, _, 16, _, 12, _, _],
+  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
+  [7, _, _, 11, _, _, 14, _, _, 11, _, _, 7, _, 4, 2],
+];
+const ROOTS = [0, 0, 5, 0, 0, 0, 5, 7]; // F F B♭ F, F F B♭ C
+const OFF = [2, 3, 6, 10, 11, 14]; // never where the kick is
+const tresillo: Track = {
+  name: 'Tresillo', bpm: 124, swing: 0.012, echo: 3, phrase: 16, rest: 2, from: 0,
+  // it comes in by layers: the tune after four bars, the chords after eight
+  step(n, t, kit, six, full) {
     const bar = Math.floor(n / 16);
     const s = n % 16;
-    const t = at + (s % 2 ? SWING : 0);
     const root = ROOTS[bar % 8];
-    const full = kicked(bar);
-    if (full && s % 4 === 0) kick(t);
-    if (s % 4 === 2) hat(t, 0.2, s === 14 && bar % 2 === 1);
-    else if (s % 2 === 1) hat(t, 0.05 + 0.04 * Math.random());
-    if (bar >= 2 && full && (s === 4 || s === 12)) clap(t);
-    if (bar >= 2 && full && BASS.includes(s)) bass(t, 41 + root + (s === 11 ? 12 : 0));
+    if (full && s % 4 === 0) kit.kick(t);
+    if (s % 4 === 2) kit.hat(t, 0.2, s === 14 && bar % 2 === 1);
+    else if (s % 2 === 1) kit.hat(t, 0.05 + 0.04 * Math.random());
+    if (bar >= 2 && full && (s === 4 || s === 12)) kit.clap(t);
+    if (bar >= 2 && full && OFF.includes(s)) kit.bass(t, 41 + root + (s === 11 ? 12 : 0));
     const note = TUNE[bar % 8][s];
-    if (bar >= 4 && note !== null) pluck(t, 65 + note, s % 4 === 0 ? 0.2 : 0.15);
-    if (bar >= 8 && bar % 2 === 1 && s === 10) stab(t, root);
-    if (!full && bar % PHRASE === PHRASE - 2 && s === 0) rise(t, BEAT * 8);
-  }
-  return { out, step };
-}
+    if (bar >= 4 && note !== null) kit.pluck(t, 65 + note, s % 4 === 0 ? 0.2 : 0.15);
+    if (bar >= 8 && bar % 2 === 1 && s === 10) kit.stab(t, root);
+    if (!full && bar % 16 === 14 && s === 0) kit.rise(t, six * 32);
+  },
+};
+
+// ---- Tide. Four chords, four bars each: the five notes the arpeggio rolls over, the bass under them, the chord as
+// it is held, and a slow line of bells over it, as [bar of the four, sixteenth, note]
+const CHORDS: { tones: number[]; root: number; held: number[]; line: [number, number, number][] }[] = [
+  { tones: [57, 64, 69, 72, 76], root: 33, held: [57, 60, 64, 71], line: [[0, 0, 76], [0, 12, 74], [1, 8, 72], [2, 0, 76], [2, 12, 79], [3, 8, 76]] }, // A minor
+  { tones: [57, 65, 69, 72, 77], root: 29, held: [53, 57, 60, 67], line: [[0, 0, 77], [0, 12, 76], [1, 8, 72], [2, 0, 77], [2, 12, 81], [3, 8, 79]] }, // F
+  { tones: [55, 64, 67, 72, 76], root: 24, held: [55, 60, 64, 67], line: [[0, 0, 76], [0, 12, 74], [1, 8, 72], [2, 0, 79], [2, 12, 76], [3, 8, 74]] }, // C
+  { tones: [55, 62, 67, 71, 74], root: 31, held: [55, 59, 62, 69], line: [[0, 0, 74], [0, 12, 71], [1, 8, 74], [2, 0, 79], [2, 12, 76], [3, 8, 74]] }, // G
+];
+const ROLL = [0, 2, 3, 1, 2, 4, 3, 2, 0, 2, 3, 1, 2, 3, 4, 3]; // which of the five, sixteenth by sixteenth
+const LEAN = [0, 3, 6, 10, 12]; // the ones it leans on
+const tide: Track = {
+  name: 'Tide', bpm: 120, swing: 0.006, echo: 3, phrase: 32, rest: 4, from: 4,
+  // the arpeggio alone to begin with, dull; the kick after four bars, the bass and the hats after eight, the bells
+  // after sixteen. Its filter opens all the way through the first phrase; after that it is widest where the kick
+  // comes back, and closes and opens once in between
+  step(n, t, kit, six, full) {
+    const bar = Math.floor(n / 16);
+    const s = n % 16;
+    const chord = CHORDS[Math.floor(bar / 4) % 4];
+    const through = ((bar % 32) + s / 16) / 32;
+    const open = bar < 32 ? 0.2 + 0.8 * through : 0.6 + 0.4 * Math.cos(through * Math.PI * 2);
+    kit.arp(t, chord.tones[ROLL[s]], LEAN.includes(s) ? 0.16 : 0.105, 430 * 11 ** open);
+    if (s === 0) kit.pad(t, chord.held, six * 16);
+    if (full && s % 4 === 0) kit.kick(t, true);
+    if (bar >= 4 && s === 0) kit.sub(t, chord.root + 12, six * 13);
+    if (bar >= 8) {
+      if (s % 4 === 2) kit.hat(t, 0.14, s === 14 && bar % 4 === 3);
+      else if (s % 2 === 1) kit.tick(t, 0.03 + 0.03 * Math.random());
+      if (full && (s % 4 === 2 || (s === 11 && bar % 2 === 1))) kit.bass(t, chord.root + (s === 11 ? 24 : 12));
+    }
+    if (bar >= 16) {
+      if (full && (s === 4 || s === 12)) kit.clap(t, 0.3);
+      for (const [at, when, note] of chord.line) if (at === bar % 4 && when === s) kit.bell(t, note, 0.085);
+    }
+    if (bar % 32 === 28 && s === 0) kit.rise(t, six * 64);
+  },
+};
+
+// ---- Phase. Two figures that are not as long as each other or as the bar, over a bass that moves every eight bars
+const FIVE = [66, 69, 74, 71, 69];
+const SEVEN = [78, _, 81, 76, _, 83, _];
+const GROUND: { root: number; held: number[] }[] = [
+  { root: 38, held: [50, 57, 62, 66] }, // D
+  { root: 35, held: [47, 54, 59, 62] }, // B minor
+  { root: 43, held: [43, 55, 59, 62] }, // G
+  { root: 45, held: [45, 52, 57, 62] }, // A, with its fourth
+];
+const LIMP = [0, 3, 6, 10, 13]; // where the bass falls
+const phase: Track = {
+  name: 'Phase', bpm: 118, swing: 0, echo: 3, phrase: 32, rest: 4, from: 4,
+  // the five alone, then the seven over it and the kick after four bars, the bass after eight, the hats after twelve
+  step(n, t, kit, six, full) {
+    const bar = Math.floor(n / 16);
+    const s = n % 16;
+    const ground = GROUND[Math.floor(bar / 8) % 4];
+    const breath = 0.5 - 0.5 * Math.cos(((bar + s / 16) / 24) * Math.PI * 2);
+    kit.arp(t, FIVE[n % 5], n % 5 === 0 ? 0.15 : 0.1, 650 * 6.5 ** breath);
+    const high = SEVEN[n % 7];
+    if (bar >= 4 && high !== null) kit.bell(t, high, 0.06);
+    if (s === 0) kit.pad(t, ground.held, six * 16);
+    if (full && s % 4 === 0) kit.kick(t, true);
+    if (bar >= 8) {
+      if (s === 3 || s === 11) kit.tick(t, 0.085);
+      if (full && LIMP.includes(s)) kit.bass(t, ground.root + (s === 13 ? 12 : 0));
+      if (s === 0) kit.sub(t, ground.root, six * 10);
+    }
+    if (bar >= 12 && s % 4 === 2) kit.hat(t, 0.13, s === 14 && bar % 4 === 3);
+    if (bar >= 16 && full && s === 12) kit.clap(t, 0.26);
+    if (bar % 32 === 28 && s === 0) kit.rise(t, six * 64);
+  },
+};
+
+const TRACKS = [tresillo, tide, phase];
+const sixteenth = (track: Track) => 60 / track.bpm / 4;
+/** One sixteenth of a track played into a kit, late if it is the track's to swing. */
+const play = (track: Track, kit: Kit, n: number, at: number) => track.step(n, at + (n % 2 ? track.swing : 0), kit, sixteenth(track), kicked(track, Math.floor(n / 16)));
 
 /** How loud for a dial at v, 0 … 1: the middle of it is a room's worth. */
 const loudness = (v: number) => v ** 1.6 * 0.9;
@@ -178,7 +328,8 @@ const overdrive = (v: number) => {
 };
 
 /** From the instruments to the speakers: a fuzz beside the clean sound, the dial, and a limiter to be safe. */
-function desk(ctx: BaseAudioContext, from: AudioNode, v: number) {
+function desk(ctx: BaseAudioContext, v: number) {
+  const from = ctx.createGain(); // what the instruments are plugged into
   const clean = ctx.createGain();
   const push = ctx.createGain();
   push.gain.value = 5;
@@ -197,42 +348,69 @@ function desk(ctx: BaseAudioContext, from: AudioNode, v: number) {
   limiter.ratio.value = 20;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.12;
-  // a compressor makes up for what it takes off, here nearly twice over: take that back
+  // a compressor makes up for what it takes off, here nearly twice over: take that back, and some more, so that the
+  // dial all the way up is loud and not a phone's speaker at its end
   const trim = ctx.createGain();
-  trim.gain.value = 0.6;
+  trim.gain.value = 0.4;
   level.connect(limiter).connect(trim).connect(ctx.destination);
   const set = (to: number, soon = 0) => {
     const d = overdrive(to);
     const aim = (p: AudioParam, value: number) => (soon > 0 ? p.setTargetAtTime(value, ctx.currentTime, soon) : p.setValueAtTime(value, 0));
     aim(level.gain, loudness(to));
     aim(clean.gain, 1 - d * 0.55);
-    aim(dirty.gain, d * 0.5);
+    aim(dirty.gain, d * 0.36);
   };
   set(v);
-  return { level, set };
+  return { input: from, level, set };
 }
 
 const BANDS = 12;
 const OCTAVES = 8; // that the bands share, from 45 Hz up
 let ctx: AudioContext | null = null;
+let kit: Kit | null = null;
 let live: ReturnType<typeof desk> | null = null;
 let analyser: AnalyserNode | null = null;
 let bins: Uint8Array<ArrayBuffer> | null = null;
-let began = 0; // the context's time at sixteenth 0
+let chosen = 0; // which track
+let began = 0; // the context's time at the track's sixteenth 0
+let next = 0; // the sixteenth to be scheduled next
 let volume = 0.5;
 let before = 0.5; // what it was, while it is muted
+let paused = false; // by its key: a tab that comes back does not start it again
+let told: (() => void) | null = null; // whoever wants to know that it began to play, or stopped
 const heard = new Float32Array(BANDS);
+/** Seconds into the track, as it is heard now; silent, by `clock`. */
+const heardAt = (clock: number) => (ctx && ctx.state === 'running' ? ctx.currentTime - (ctx.outputLatency || 0) - began : clock);
 
 export const music = {
   BANDS,
+  tracks: TRACKS.map((track) => track.name),
+  get track() { return chosen; },
   get volume() { return volume; },
   get playing() { return ctx?.state === 'running'; },
-  /** Call it from a press or a key: before one a browser plays nothing. */
+  get paused() { return paused; },
+  /** As the browser has it: running, suspended, or none yet. */
+  get state() { return ctx ? `${ctx.state}, ${ctx.sampleRate} Hz` : 'none'; },
+  /** It should be playing and the browser has not let it: no gesture yet that counts, or a call, or the lock screen. */
+  get locked() { return ctx !== null && ctx.state !== 'running' && !paused && !document.hidden; },
+  /** Call `fn` whenever it begins to play or stops. */
+  watch(fn: () => void) { told = fn; },
+  /** Call it from every press and key: before one a browser plays nothing, and which of them count is the browser's
+   *  to say. True the time it begins. */
   start() {
-    if (ctx) { if (ctx.state === 'suspended' && !document.hidden) void ctx.resume(); return; }
+    if (ctx) { if (ctx.state !== 'running' && !document.hidden && !paused) void ctx.resume().catch(() => {}); return false; } // an iPhone's may be 'interrupted'
+    // on an iPhone: through the silent switch, as a player's sound is and not a ringtone's
+    try {
+      const session = (navigator as { audioSession?: { type: string } }).audioSession;
+      if (session) session.type = 'playback';
+    } catch {}
     ctx = new AudioContext({ latencyHint: 'playback' });
-    const band = rig(ctx);
-    live = desk(ctx, band.out, volume);
+    ctx.addEventListener('statechange', () => told?.());
+    void ctx.resume().catch(() => {});
+    live = desk(ctx, volume);
+    kit = rig(ctx);
+    kit.setEcho(sixteenth(TRACKS[chosen]) * TRACKS[chosen].echo);
+    kit.out.connect(live.input);
     analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.55;
@@ -241,17 +419,44 @@ export const music = {
     live.level.connect(analyser);
     bins = new Uint8Array(analyser.frequencyBinCount);
     began = ctx.currentTime + 0.12;
-    let n = 0;
+    next = 0;
     setInterval(() => {
-      if (!ctx || ctx.state !== 'running') return;
+      if (!ctx || !kit || ctx.state !== 'running') return;
+      const track = TRACKS[chosen];
+      const six = sixteenth(track);
       // a tab that slept has missed some: skip them, and stay on the beat
-      const behind = Math.floor((ctx.currentTime - (began + n * SIXTEENTH)) / SIXTEENTH);
-      if (behind > 0) n += behind + 1;
-      while (began + n * SIXTEENTH < ctx.currentTime + 0.18) { band.step(n, began + n * SIXTEENTH); n++; }
+      const behind = Math.floor((ctx.currentTime - (began + next * six)) / six);
+      if (behind > 0) next += behind + 1;
+      while (began + next * six < ctx.currentTime + 0.18) { play(track, kit, next, began + next * six); next++; }
     }, 25);
-    document.addEventListener('visibilitychange', () => { if (ctx) void (document.hidden ? ctx.suspend() : ctx.resume()); });
+    document.addEventListener('visibilitychange', () => { if (ctx && (document.hidden || !paused)) void (document.hidden ? ctx.suspend() : ctx.resume()); });
+    return true;
+  },
+  /** Stopped where it is, and on again from there. */
+  pause(stop = !paused) {
+    if (!ctx) return;
+    paused = stop;
+    void (paused ? ctx.suspend() : ctx.resume());
+  },
+  /** Another track, from its beginning, and playing if it was stopped. The band that played is faded out and
+   *  unplugged, with whatever of it was still to ring, and a new one plays the next. */
+  setTrack(i: number) {
+    const to = ((Math.round(i) % TRACKS.length) + TRACKS.length) % TRACKS.length;
+    if (to === chosen) return;
+    chosen = to;
+    if (!ctx || !kit || !live) return;
+    this.pause(false);
+    const old = kit.out;
+    old.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+    setTimeout(() => old.disconnect(), 600);
+    kit = rig(ctx);
+    kit.setEcho(sixteenth(TRACKS[chosen]) * TRACKS[chosen].echo);
+    kit.out.connect(live.input);
+    began = ctx.currentTime + 0.35;
+    next = 0;
   },
   setVolume(v: number) {
+    if (!Number.isFinite(v)) return;
     volume = Math.min(1, Math.max(0, v));
     live?.set(volume, 0.03);
   },
@@ -262,18 +467,15 @@ export const music = {
   get over() { return overdrive(volume); },
   /** The kick as it is heard now, 1 on the beat and gone before the next. Silent, it keeps time by `clock`, seconds. */
   beat(clock: number) {
-    let at = clock;
-    if (ctx && ctx.state === 'running') {
-      at = ctx.currentTime - (ctx.outputLatency || 0) - began;
-      if (at < 0) return 0;
-    }
-    const beats = at / BEAT;
-    return ctx && !kicked(Math.floor(beats / 4)) ? 0 : Math.exp(-(beats % 1) * 6.5);
+    const track = TRACKS[chosen];
+    const beats = heardAt(clock) / (sixteenth(track) * 4);
+    if (beats < 0 || paused) return 0;
+    return ctx && !kicked(track, Math.floor(beats / 4)) ? 0 : Math.exp(-(beats % 1) * 6.5);
   },
-  /** Where in the song it is, in sixteenths, as it is heard now. Silent, it keeps time by `clock`, seconds. */
+  /** Where in the track it is, in sixteenths, as it is heard now: under 0 in the moment before a track's first.
+   *  Silent, it keeps time by `clock`, seconds. */
   sixteenths(clock: number) {
-    const at = ctx && ctx.state === 'running' ? Math.max(0, ctx.currentTime - (ctx.outputLatency || 0) - began) : clock;
-    return at / SIXTEENTH;
+    return heardAt(clock) / sixteenth(TRACKS[chosen]);
   },
   /** What is playing, in twelve bands from the bass up, each 0 … 1. */
   bands() {
@@ -290,13 +492,16 @@ export const music = {
     }
     return heard;
   },
-  /** dev: the first seconds of it rendered to a buffer, and how loud that came out. Nothing is played. */
-  async measure(seconds = 8, at = 0.5, fromBar = 0) {
+  /** dev: some seconds of a track rendered to a buffer, and how loud that came out. Nothing is played. */
+  async measure(seconds = 8, at = 0.5, fromBar = 0, which = chosen) {
     const rate = 44100;
+    const track = TRACKS[which];
+    const six = sixteenth(track);
     const off = new OfflineAudioContext(1, Math.round(seconds * rate), rate);
     const band = rig(off);
-    desk(off, band.out, at);
-    for (let n = 0; n * SIXTEENTH < seconds; n++) band.step(fromBar * 16 + n, n * SIXTEENTH);
+    band.setEcho(six * track.echo);
+    band.out.connect(desk(off, at).input);
+    for (let n = 0; n * six < seconds; n++) play(track, band, fromBar * 16 + n, n * six);
     const data = (await off.startRendering()).getChannelData(0);
     let peak = 0;
     let sum = 0;
@@ -307,9 +512,9 @@ export const music = {
       if (!Number.isFinite(x)) { nan++; continue; }
       peak = Math.max(peak, Math.abs(x));
       sum += x * x;
-      const k = Math.floor(i / rate / BEAT);
+      const k = Math.floor(i / rate / (six * 4));
       perBeat[k] = (perBeat[k] ?? 0) + x * x;
     }
-    return { peak, rms: Math.sqrt(sum / data.length), nan, perBeat: perBeat.map((e) => Math.round(Math.sqrt(e / (rate * BEAT)) * 1000) / 1000) };
+    return { peak, rms: Math.sqrt(sum / data.length), nan, perBeat: perBeat.map((e) => Math.round(Math.sqrt(e / (rate * six * 4)) * 1000) / 1000) };
   },
 };
