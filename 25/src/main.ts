@@ -2201,10 +2201,20 @@ class ScenePass extends THREE.PassNode {
 }
 const scenePass = new ScenePass(THREE.PassNode.COLOR, scene, camera);
 const lit = scenePass.getTextureNode();
-const glow = bloom(lit, graded.bloom, graded.radius, graded.threshold);
+// One pixel brighter than the picture can hold (a glint will do: past what a half float goes to it is infinite), or
+// one that is no number at all, and the bloom bleeds it over all of the picture: a whole frame of one colour, now
+// and then. Which colour says what ran over: blue alone infinite is a frame of yellow, and a frame of blue, as a
+// phone showed, is red and green. So what the scene drew is capped, and what is still no number is black, before
+// anything is made of it
+const CAP = 32;
+const capped = Fn(() => {
+  const c = min(lit.rgb, CAP).toVar();
+  return vec4(select(abs(c.r.add(c.g).add(c.b)).lessThanEqual(CAP * 3), c, vec3(0)), 1);
+})();
+const glow = bloom(capped, graded.bloom, graded.radius, graded.threshold);
 /** The picture weighed, with the bloom in it or not: the bloom is twelve small pictures a frame, so at 0 it is left out. */
 const weighed = (bled: boolean) => Fn(() => {
-  const shown = renderOutput((bled ? lit.add(glow) : lit).mul(graded.exposure));
+  const shown = renderOutput((bled ? capped.add(glow) : capped).mul(graded.exposure));
   const c = max(shown.rgb.sub(0.5).mul(graded.contrast).add(0.5), 0).toVar();
   c.assign(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, graded.saturation));
   c.mulAssign(vec3(float(1).add(graded.warmth), 1, float(1).sub(graded.warmth)));
