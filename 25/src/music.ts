@@ -1,7 +1,7 @@
 // The discotheque's music: three tracks to choose from, Tresillo, Mantra and Click (?tracks=all has the two that are put by, too), and nothing loaded, every sound is made here from an
 // oscillator or from noise through a filter. It starts with the first press or key, as a browser wants it; its dial
 // and its three buttons are on the black block.
-//   Tresillo  minimal techno on the happy side, F major at 124: a plucked tune that goes three, three, two
+//   Tresillo  minimal techno, F minor at 124: one figure of three notes that goes three, three, two, its filter opening and shutting
 //   Tide      A minor at 120, four chords of four bars each under a rolling arpeggio whose filter opens over a phrase
 //   Phase     D at 118: a figure of five notes against one of seven, so they never meet the bar the same way twice
 //   Mantra    the hypnotic one, G minor (F Mixolydian) at 120: G minor, D minor, F, C minor seventh, held in a hall over a low note that throbs
@@ -186,17 +186,6 @@ function rig(ctx: BaseAudioContext) {
     sub(t: number, midi: number, lasts: number) {
       voice('sine', hz(midi), t, lasts + 0.3).connect(swelling(t, 0.2, lasts, 0.05, 0.22)).connect(tune);
     },
-    pluck(t: number, midi: number, loud: number) {
-      const low = sweep('lowpass', 4200, 750, t, 0.13, 1.5);
-      const g = fading(t, loud, 0.24, 0.004);
-      voice('triangle', hz(midi), t, 0.3).connect(low);
-      const edge = ctx.createGain();
-      edge.gain.value = 0.22;
-      voice('square', hz(midi), t, 0.3, 6).connect(edge).connect(low);
-      low.connect(g);
-      g.connect(tune);
-      send(g, 0.5);
-    },
     /** A short bright note whose filter is the caller's to open: `cutoff` in Hz. */
     arp(t: number, midi: number, loud: number, cutoff: number) {
       const low = sweep('lowpass', cutoff * 1.7, cutoff * 0.6, t, 0.11, 3);
@@ -225,7 +214,7 @@ function rig(ctx: BaseAudioContext) {
     stab(t: number, root: number) {
       const low = sweep('lowpass', 1900, 520, t, 0.25, 2);
       const g = fading(t, 0.075, 0.3, 0.006);
-      for (const [k, note] of [0, 4, 7, 14].entries()) voice('sawtooth', hz(53 + root + note), t, 0.36, (k - 1.5) * 7).connect(low);
+      for (const [k, note] of [0, 3, 7, 10].entries()) // a minor seventh voice('sawtooth', hz(53 + root + note), t, 0.36, (k - 1.5) * 7).connect(low);
       low.connect(g);
       g.connect(tune);
       g.connect(echo);
@@ -325,22 +314,16 @@ type Track = {
 /** Is there a kick on the beats of this bar. */
 const kicked = (track: Track, bar: number) => bar >= track.from && bar % track.phrase < track.phrase - track.rest;
 
-// ---- Tresillo. The tune, a bar a row, in semitones over the F above middle C
-const TUNE: (number | null)[][] = [
-  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
-  [0, _, _, 7, _, _, 4, _, _, 7, _, 12, _, 9, _, _],
-  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
-  [4, _, _, 7, _, _, 0, _, _, 4, _, _, 7, _, _, _],
-  [0, _, _, 7, _, _, 4, _, _, 7, _, _, 9, _, 7, _],
-  [0, _, _, 7, _, _, 4, _, _, 12, _, 16, _, 12, _, _],
-  [5, _, _, 9, _, _, 12, _, _, 9, _, _, 14, _, 12, _],
-  [7, _, _, 11, _, _, 14, _, _, 11, _, _, 7, _, 4, 2],
-];
-const ROOTS = [0, 0, 5, 0, 0, 0, 5, 7]; // F F B♭ F, F F B♭ C
+// ---- Tresillo. No tune: one figure of a bar, three, three, two and again, on three notes of F minor's seventh, in
+// semitones over the F above middle C. It is the same whatever the bass does under it, and what changes is its
+// filter, which opens and shuts over sixteen bars. Its echo, three sixteenths long, falls on its own next notes
+const FIGURE: (number | null)[] = [0, _, _, 7, _, _, 10, _, 0, _, _, 7, _, _, 10, _];
+const FIGURE_IN = 4; // the bar it comes in at, shut
+const ROOTS = [0, 0, 5, 0, 0, 0, 5, 7]; // F F B♭ F, F F B♭ C, each a minor chord
 const OFF = [2, 3, 6, 10, 11, 14]; // never where the kick is
 const tresillo: Track = {
   name: 'Tresillo', bpm: 124, swing: 0.012, echo: 3, phrase: 16, rest: 2, from: 0,
-  // it comes in by layers: the tune after four bars, the chords after eight
+  // it comes in by layers: the figure after four bars, the chords after eight
   step(n, t, kit, six, full) {
     const bar = Math.floor(n / 16);
     const s = n % 16;
@@ -350,8 +333,12 @@ const tresillo: Track = {
     else if (s % 2 === 1) kit.hat(t, 0.05 + 0.04 * Math.random());
     if (bar >= 2 && full && (s === 4 || s === 12)) kit.clap(t);
     if (bar >= 2 && full && OFF.includes(s)) kit.bass(t, 41 + root + (s === 11 ? 12 : 0));
-    const note = TUNE[bar % 8][s];
-    if (bar >= 4 && note !== null) kit.pluck(t, 65 + note, s % 4 === 0 ? 0.2 : 0.15);
+    // once in four bars its last note is the one over it, and that is all that happens to it
+    const note = bar % 4 === 3 && s === 14 ? 12 : FIGURE[s];
+    if (bar >= FIGURE_IN && note !== null) {
+      const breath = 0.5 - 0.5 * Math.cos(((bar - FIGURE_IN + s / 16) / 16) * Math.PI * 2);
+      kit.arp(t, 65 + note, s % 8 === 0 ? 0.17 : 0.12, 480 * 6.5 ** breath);
+    }
     if (bar >= 8 && bar % 2 === 1 && s === 10) kit.stab(t, root);
     if (!full && bar % 16 === 14 && s === 0) kit.rise(t, six * 32);
   },
