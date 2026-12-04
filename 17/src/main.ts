@@ -21,9 +21,10 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 // the camera orbits the cup
 const FOV_TAN = Math.tan((30 * Math.PI) / 360);
-// ?study: one plant alone on white, seen from the front (?seed= picks which)
+// ?study: one plant alone on white, seen from the front (?seed= picks which). ?study=slick: the stone and its tuft
 const STUDY = params.has('study');
-const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY ? 0.38 : 1.12)), 0];
+const STUDY_SLICK = params.get('study') === 'slick';
+const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY_SLICK ? 0.3 : STUDY ? 0.38 : 1.12)), 0];
 const cam = {
   yaw: Number(params.get('yaw') ?? (STUDY ? 0 : 0.35)),
   pitch: Number(params.get('pitch') ?? (STUDY ? 0 : 0.2)),
@@ -229,7 +230,7 @@ async function init() {
     const up = cross(right, fwd);
     uniforms.set([w, h, time, FOV_TAN], 0);
     uniforms.set(pos, 4);
-    uniforms[7] = STUDY ? 1 : 0;
+    uniforms[7] = STUDY_SLICK ? 2 : STUDY ? 1 : 0;
     uniforms[11] = Number(params.get('seed') ?? 1);
     uniforms.set(right, 8);
     uniforms.set(up, 12);

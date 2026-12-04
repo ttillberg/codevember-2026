@@ -62,7 +62,7 @@ const FUCUS: array<vec4f, 5> = array<vec4f, 5>(
   vec4f( 0.19, -0.15, 1.08, 2.3),
   vec4f( 0.24,  0.09, 0.85, 4.1),
   vec4f(-0.04,  0.25, 0.74, 5.6),
-  vec4f(-0.27,  0.11, 0.66, 7.2),
+  vec4f( 0.03, -0.29, 0.66, 7.2),
 );
 
 struct VsOut {
@@ -198,11 +198,90 @@ fn rockLocal(p: vec3f) -> vec3f {
   return (p - vec3f(-0.17, 0.195 + 0.055 * SC, 0.10)) / SC;
 }
 
-fn sdRock(p: vec3f) -> f32 {
-  let q = rockLocal(p);
+fn sdRockQ(q: vec3f) -> f32 {
   var d = sdEllipsoid(q, vec3f(0.15, 0.105, 0.12));
   d = smin(d, sdEllipsoid(q - vec3f(0.115, -0.03, 0.05), vec3f(0.08, 0.06, 0.07)), 0.04);
-  return (d + (noise3(q * 13.0) - 0.5) * 0.014) * SC;
+  return d + (noise3(q * 13.0) - 0.5) * 0.014;
+}
+
+fn sdRock(p: vec3f) -> f32 {
+  return sdRockQ(rockLocal(p)) * SC;
+}
+
+// Green hair algae (Cladophora) on the stone. Its threads are finer than a pixel, so it is not a surface
+// but a haze: a density and a colour at each point, gathered along the ray. In the stone's own space.
+const SLICK_ROOT: vec3f = vec3f(-0.02, 0.05, 0.0);
+const SLICK_H: f32 = 0.92;
+var<private> gJitter: f32 = 0.5;
+
+// rgb: colour, a: density
+fn slickAt(q0: vec3f) -> vec4f {
+  var q = q0 - SLICK_ROOT;
+  let v = q.y / SLICK_H; // 0 at the root, 1 at the tip
+  if (v < 0.0 || v > 1.0) { return vec4f(0.0); }
+  let t = u.time;
+  // the water leans it, and a slow wave runs up it
+  // held at the root: nothing moves where it grips the stone
+  let free = smoothstep(0.0, 0.4, v);
+  q.x -= (0.06 + 0.07 * sin(t * 0.7)) * v * v + 0.02 * free * sin(v * 11.0 - t * 1.3);
+  q.z -= 0.06 * cos(t * 0.55 + 1.0) * v * v + 0.015 * free * sin(v * 13.0 - t * 1.1 + 2.0);
+  // the outline: it covers the top of the stone, is widest a third of the way up and thins to a wisp
+  let wide = 0.21 * (0.5 + 0.5 * smoothstep(0.0, 0.3, v)) * pow(1.0 - pow(v, 1.5), 0.7) + 0.012;
+  // tongues: the edge is ragged, in long licks
+  let rag = noise3(vec3f(q.x * 8.0, q.y * 2.6, q.z * 8.0) + 3.0);
+  let rad = length(vec2f(q.x, q.z * 1.3)) / (wide * mix(0.5 + 1.0 * rag, 2.6 * rag * rag, smoothstep(0.45, 0.95, v)));
+  if (rad > 1.0) { return vec4f(0.0); }
+  let body = 1.0 - rad; // 0 at the edge, 1 on the axis
+  // the threads: noise drawn out along the flow, frizzing across it
+  let fz = vec2f(sin(q.y * 41.0 + q.x * 60.0 + q.z * 45.0), cos(q.y * 37.0 - q.x * 50.0 + q.z * 55.0)) * 0.006;
+  let th = noise3(vec3f((q.x + fz.x) * 150.0, q.y * 7.0, (q.z + fz.y) * 150.0));
+  // few threads at the edge, more further in, and low in the middle a thick dark heart
+  let inside = smoothstep(0.0, 0.28, body);
+  let need = mix(0.80, 0.56, inside);
+  let thread = smoothstep(need, need + 0.05, th);
+  let core = smoothstep(0.08, 0.4, body + (th - 0.5) * 0.3) * smoothstep(0.8, 0.35, v);
+  let dens = thread + core * 1.6;
+  var col = mix(vec3f(0.56, 0.66, 0.07), vec3f(0.15, 0.28, 0.03), inside);
+  col = mix(col, vec3f(0.035, 0.13, 0.025), smoothstep(0.1, 0.8, core));
+  col *= 0.6 + 0.7 * th;
+  return vec4f(col, dens);
+}
+
+// what the tuft lays over a ray from o along rd up to tmax, all in the stone's space: colour (already
+// weighted) and cover
+fn slickRay(o: vec3f, rd: vec3f, tmax: f32) -> vec4f {
+  // a ball squeezed round it
+  let rr = vec3f(0.40, SLICK_H * 0.5 + 0.02, 0.32);
+  let oc = (o - SLICK_ROOT - vec3f(0.04, SLICK_H * 0.5, 0.0)) / rr;
+  let dr = rd / rr;
+  let a = dot(dr, dr);
+  let b = dot(oc, dr);
+  let disc = b * b - a * (dot(oc, oc) - 1.0);
+  if (disc < 0.0) { return vec4f(0.0); }
+  let sq = sqrt(disc);
+  let t0 = max((-b - sq) / a, 0.0);
+  let t1 = min((-b + sq) / a, tmax);
+  if (t1 <= t0) { return vec4f(0.0); }
+  const N: i32 = 24;
+  let dt = (t1 - t0) / f32(N);
+  var col = vec3f(0.0);
+  var cover = 0.0;
+  for (var i = 0; i < N; i++) {
+    let q = o + rd * (t0 + (f32(i) + gJitter) * dt);
+    let sm = slickAt(q);
+    if (sm.a <= 0.0) { continue; }
+    let al = 1.0 - exp(-sm.a * 110.0 * dt);
+    // lit from above, and through: the thin parts glow
+    let lit = 0.62 + 0.55 * clamp((q.y - SLICK_ROOT.y) / SLICK_H, 0.0, 1.0);
+    col += (1.0 - cover) * al * sm.rgb * lit;
+    cover += (1.0 - cover) * al;
+    if (cover > 0.97) { break; }
+  }
+  return vec4f(col, cover);
+}
+
+fn slick(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
+  return slickRay(rockLocal(ro), rd, tmax / SC);
 }
 
 fn shellLocal(p: vec3f) -> vec3f {
@@ -636,8 +715,11 @@ fn traceCup(hit: vec3f, rd0: vec3f, n0: vec3f) -> vec3f {
     let h = marchIn(p, rd, medium);
     let hp = p + rd * h.x;
     if (medium > 0.5) {
-      fog += trans * (1.0 - exp(-h.x * 0.9)) * WATER_SCATTER * 0.7;
-      trans *= exp(-WATER_ABS * h.x);
+      // the hair algae hangs in the water in front of whatever the leg ends on
+      let sl = slick(p, rd, h.x);
+      col += trans * sl.rgb;
+      fog += trans * (1.0 - exp(-h.x * 0.9)) * WATER_SCATTER * 0.7 * (1.0 - 0.6 * sl.a);
+      trans *= exp(-WATER_ABS * h.x) * (1.0 - sl.a);
     }
     if (h.y < ID_WALL + 0.5) {
       let nOut = cupNormal(hp);
@@ -721,6 +803,30 @@ fn renderStudy(ro: vec3f, rd: vec3f) -> vec3f {
   return col;
 }
 
+// the stone and its tuft alone on white
+fn renderStudySlick(ro: vec3f, rd: vec3f) -> vec3f {
+  var t = 0.0;
+  var hit = false;
+  for (var i = 0; i < 90; i++) {
+    let d = sdRockQ(ro + rd * t);
+    if (d < 0.0005) { hit = true; break; }
+    t += d;
+    if (t > 12.0) { break; }
+  }
+  var col = vec3f(1.0);
+  if (hit) {
+    let p = ro + rd * t;
+    let e = vec2f(0.001, -0.001);
+    let n = normalize(
+      e.xyy * sdRockQ(p + e.xyy) + e.yyx * sdRockQ(p + e.yyx) +
+      e.yxy * sdRockQ(p + e.yxy) + e.xxx * sdRockQ(p + e.xxx));
+    let alb = mix(vec3f(0.56, 0.54, 0.66), vec3f(0.74, 0.72, 0.80), noise3(p * 26.0));
+    col = alb * (0.45 + 0.75 * clamp(dot(n, normalize(vec3f(0.35, 0.6, 0.72))) * 0.6 + 0.4, 0.0, 1.0));
+  }
+  let sl = slickRay(ro, rd, select(100.0, t, hit));
+  return col * (1.0 - sl.a) + sl.rgb * 1.25;
+}
+
 fn render(ro: vec3f, rd: vec3f) -> vec3f {
   let tc = marchCup(ro, rd);
   let ts = hitStrawTop(ro, rd);
@@ -750,7 +856,10 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let aspect = u.res.x / u.res.y;
   let rd = normalize(u.camFwd + u.camRight * (in.ndc.x * aspect * u.fovTan) + u.camUp * (in.ndc.y * u.fovTan));
   var col = vec3f(0.0);
-  if (u.study > 0.5) {
+  gJitter = fract(sin(dot(in.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453);
+  if (u.study > 1.5) {
+    col = renderStudySlick(u.camPos, rd);
+  } else if (u.study > 0.5) {
     col = renderStudy(u.camPos, rd);
   } else {
     col = render(u.camPos, rd);
