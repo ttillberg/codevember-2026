@@ -2507,9 +2507,40 @@ let since = 0;
 if (postOn) { scenePass.camera = seen(); await scenePass.compileAsync(renderer); }
 else await renderer.compileAsync(scene, seen());
 say('set up, first frame next');
+// The first frame through the GPU is not yet a picture that moves. A phone that has never seen these shaders goes on
+// building them for a good while after it, twenty seconds of a frame now and then, and that was what a first visit
+// saw: the cloths thrown in at three frames a second. So the drawing stays up, with the scene drawn and stepped under
+// it, until the frames come as they will go on coming: two dozen in a row in good time. A phone that never does that
+// well is not kept waiting for it: after a while, frames that have stopped getting quicker will do, and after
+// half a minute any
+const GOOD = 40, ROW = 24, PATIENCE = 6000, ENOUGH = 30000; // ms a frame, frames, ms, ms
+let through = 0; // when the first frame was through the GPU, by the page's clock
+let row = 0; // frames in a row that came in good time
+let lot = 0, lotTook = 0, lotBefore = 0; // the frames of this lot, how long they took, and how long the lot before did
+function settle(gap: number) {
+  row = gap < GOOD ? row + 1 : 0;
+  lot++;
+  lotTook += gap;
+  const waited = performance.now() - through;
+  let slow = false; // no quicker than the lot before: this is what the phone does
+  if (lot === ROW) {
+    slow = waited > PATIENCE && lotBefore > 0 && lotTook > lotBefore * 0.9;
+    lotBefore = lotTook;
+    lot = lotTook = 0;
+  }
+  if (row < ROW && !slow && waited < ENOUGH) return;
+  say(`frames flow after ${(waited / 1000).toFixed(1)} s${row < ROW ? (slow ? ', as well as they will' : ', waited long enough') : ''}`);
+  document.body.classList.add('ready');
+  drawn = true;
+  whenDrawn();
+  begin();
+  setTimeout(() => music.hold(false), 3000);
+  setTimeout(() => drawing.remove(), 1600);
+}
 renderer.setAnimationLoop((now: number) => {
-  // the page says it is warming up until the first frame is through the GPU
-  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; whenDrawn(); begin(); setTimeout(() => music.hold(false), 3000); setTimeout(() => drawing.remove(), 1600); });
+  // the page says it is warming up until the first frame is through the GPU, and then until the frames flow
+  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { say('first frame on the GPU'); through = performance.now(); });
+  if (through && !drawn) settle(now - last);
   if (log) {
     if (frames === 0) since = now;
     if (frames === 1) say('first frame drawn');
