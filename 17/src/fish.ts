@@ -1,11 +1,15 @@
-// The two fish and the plants they stir. All of it is worked out here, a few numbers a frame: where each
-// fish is, which way it points, how its tail stands, and how far each plant is pushed over. The shader only
-// reads them. The fish stroll among the plants, then one hides in the bladderwrack while the other counts
+// The two fish and the plants. All of it is worked out here, a few numbers a frame: where each fish is,
+// which way it points, how its tail stands, and how far each plant is pushed over. The shader only reads
+// them. Neither touches the other: a fish drags the water along (water.ts) and a plant leans with the water. The fish stroll among the plants, then one hides in the bladderwrack while the other counts
 // with its nose in the milfoil and comes looking; found, it bolts and they chase round the straw.
+
+import type { Water } from './water';
 
 type V3 = [number, number, number];
 
 const WY = 1.4; // water level, as in scene.wgsl
+const WAKE = 0.6;  // how much of its own speed a fish gives the water round it
+const DRAG = 450;  // how hard moving water pulls on a plant
 const SC = 0.5;
 
 const sandH = (x: number, z: number) =>
@@ -56,7 +60,7 @@ interface Fish {
 export const FISH_FLOATS = 24;
 export const SWAY_FLOATS = PLANTS.length * 4;
 
-export function createFish(seed = 7) {
+export function createFish(water: Water, seed = 7) {
   // mulberry32: the same game every time
   let s = seed >>> 0;
   const rnd = () => {
@@ -259,6 +263,8 @@ export function createFish(seed = 7) {
     const push = Math.min(1, ((0.18 + f.pace * 3.5) * dt) / dl);
     f.v = [f.v[0] + dv[0] * push, f.v[1] + dv[1] * push, f.v[2] + dv[2] * push];
     f.p = inside([f.p[0] + f.v[0] * dt, f.p[1] + f.v[1] * dt, f.p[2] + f.v[2] * dt]);
+    // and it takes some of the water with it
+    water.stir(f.p[0], f.p[1], f.p[2], f.v[0] * WAKE, f.v[1] * WAKE, f.v[2] * WAKE, 0.13 * f.size, 6, dt);
 
     // it points where it goes, and bends into the turn
     const sp = Math.hypot(f.v[0], f.v[1], f.v[2]);
@@ -275,22 +281,18 @@ export function createFish(seed = 7) {
     f.tail += (3.5 + 62 * sp) * dt;
   }
 
+  // a plant leans with the water round it, read at three heights, the top counting most
+  const HEIGHTS = [0.45, 0.75, 1];
+  const WEIGHTS = [0.2, 0.3, 0.5];
   function sway(dt: number) {
     for (const pl of PLANTS) {
       let fx = 0;
       let fz = 0;
-      for (const f of fishes) {
-        if (f.p[1] > pl.top + 0.06) continue;
-        const dx = pl.x - f.p[0];
-        const dz = pl.z - f.p[2];
-        const d = Math.hypot(dx, dz) || 1e-4;
-        if (d > 0.14) continue;
-        const w = (1 - d / 0.14) ** 2;
-        const sp = Math.hypot(f.v[0], f.v[2]);
-        // dragged along in its wake, and parted out of its way
-        fx += f.v[0] * w * 130 + (dx / d) * w * sp * 70;
-        fz += f.v[2] * w * 130 + (dz / d) * w * sp * 70;
-      }
+      HEIGHTS.forEach((h, i) => {
+        const flow = water.sample(pl.x, 0.2 + (pl.top - 0.2) * h, pl.z);
+        fx += flow[0] * WEIGHTS[i] * DRAG;
+        fz += flow[2] * WEIGHTS[i] * DRAG;
+      });
       const k = pl.stiff * pl.stiff;
       const c = 2 * 0.22 * pl.stiff;
       pl.vel[0] += (fx - k * pl.off[0] - c * pl.vel[0]) * dt;
@@ -308,6 +310,7 @@ export function createFish(seed = 7) {
       direct(dt);
       swim(fishes[0], fishes[1], dt);
       swim(fishes[1], fishes[0], dt);
+      water.step(dt);
       sway(dt);
     },
     // into the uniforms: three vec4 a fish, then one a plant

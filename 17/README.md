@@ -19,7 +19,8 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 - **The hair algae** on the stone (*Cladophora*, grönslick) is not a surface. Its threads are finer than a pixel, so it is a haze: a density and a colour at each point (noise drawn out along the flow, few threads at the edge, a thick dark heart), gathered in 24 jittered samples along each wet leg of the ray, inside a squeezed ball round the tuft.
 - **The milfoil** (*Myriophyllum spicatum*, axslinga) is not marched either. Each stem is a card that turns to face the ray: where the ray passes the stem nearest, a whorl of feathered leaves is drawn as lines, as wide as a pixel at least. A whorl has two pairs of leaves at right angles, and each whorl is turned from the last, so as the camera goes round one pair shortens while the other opens.
 - **The fish** are not animated in the shader. `src/fish.ts` moves them, a few numbers a frame: each steers toward a place it wants to be, round the straw and the stone and off the wall, points where it goes, curls into its turns and beats its tail as fast as it swims. A small game sets the places: they stroll among the plants, one hides between a bladderwrack and the wall while the other counts with its nose in the milfoil and then looks behind the wrong plants first; found, it bolts and they chase round the straw, and then it is the other's turn.
-- **The plants give way.** Each has a spring. A fish passing close drags it along in its wake and parts it, and it swings back and settles. The shader bends the plant by that much, the top the most, the root not at all.
+- **The water moves.** `src/water.ts` is a coarse grid of velocities over the inside of the cup, 12 × 14 × 12 cells, solved on the CPU the way Jos Stam's stable fluids are: the flow is carried along itself, then what would pile up is taken out. A stir becomes a swirl that turns for ten seconds or so. The wall is not cut out of the cells (a round wall in square cells is a staircase): each step the flow near it is just told it may not go outward. Half a millisecond a step.
+- **The plants lean with the water.** Each has a spring, pulled by the flow read at three heights of it, and the shader bends the plant by that much, the top the most, the root not at all. The fish do not touch the plants: a fish drags the water round it along, and the plant feels the water.
 - **Light**: one sun with soft shadows and occlusion from the same field, a tileable caustic (after Dave Hoskins) projected down the sun's direction with its red and blue a little apart. The water's own colour lies thick on the water and thin on the things in it, so they keep their colours.
 - **The glass** mirrors tall light panels that turn with the camera, so it has its streaks from every side. The shadow on the floor is the colour of the water.
 
@@ -27,7 +28,7 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 
 - **Drag**: turn the cup. **Wheel / pinch**: come closer.
 - `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?dpr=1` a lighter frame, `?clean` no title.
-- `?study` one plant alone on white (`&seed=` picks it), `?study=slick` the stone and its tuft, `?study=milfoil` a clump of milfoil, `?ty=` the height the camera looks at, `?fps` the frame rate in the corner.
+- `?study` one plant alone on white (`&seed=` picks it), `?study=slick` the stone and its tuft, `?study=milfoil` a clump of milfoil, `?ty=` the height the camera looks at, `?fps` the frame rate in the corner, `?stir` a spoon goes round the cup for a few seconds at the start.
 
 ## Learned
 
@@ -35,4 +36,5 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 - Baking the frond into a texture did not make the frame faster. The cost was never the shape: it is the number of steps a ray takes past thin leaves, times the plants it has to ask at each one.
 - Things finer than a pixel should not be marched or sampled at all. Sampling a thin sheet at random gave stipple; one look at the nearest point of a card that faces the ray gave clean lines for nothing.
 - Behaviour does not belong in the shader. A fish that has to decide where to go next is twenty lines of state on the CPU and a vec4 on the GPU; the same thing as a function of time alone would have been a circle.
+- A fluid does not need the GPU or a fine grid to be worth having. Each plant can only lean as a whole, so two thousand cells already say more than the plants can show.
 - Sand met at the wall is sand in section: it wants the wall's normal and no shadow, not the bed's.

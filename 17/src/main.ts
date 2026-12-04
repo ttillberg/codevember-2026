@@ -3,6 +3,7 @@ import sceneWgsl from './scene.wgsl?raw';
 import bakeWgsl from './bake.wgsl?raw';
 import postWgsl from './post.wgsl?raw';
 import { createFish, FISH_FLOATS, SWAY_FLOATS } from './fish';
+import { createWater } from './water';
 
 const params = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -198,13 +199,21 @@ async function init() {
 
   // ---- frame
   let time = Number(params.get('t') ?? 0);
-  // the fish and the plants they push; ?t= starts the game that far in
-  const fish = createFish();
-  for (let i = 0; i < Math.min(time, 240) * 60; i++) fish.step(1 / 60);
+  // the water, and the fish and plants in it; ?t= starts the game that far in
+  const water = createWater();
+  const fish = createFish(water);
+  for (let i = 0; i < Math.min(time, 60) * 60; i++) fish.step(1 / 60);
+  // ?stir: a moment in, a spoon goes round for a few seconds, to see the water take it up
+  let spoon = params.has('stir') ? -1.5 : 99;
 
   function update(dt: number) {
     time += dt;
     held += dt;
+    if (spoon < 2.5) {
+      spoon += dt;
+      const a = spoon * 5;
+      if (spoon > 0) for (const y of [0.45, 0.75, 1.05]) water.stir(Math.cos(a) * 0.22, y, Math.sin(a) * 0.22, -Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5, 0.2, 8, dt);
+    }
     fish.step(dt);
     if (pointers.size === 0) {
       // let go: it coasts, then the slow turn takes over
@@ -285,6 +294,7 @@ async function init() {
   (window as any).__soda = {
     cam,
     fish,
+    water,
     run(seconds: number) {
       for (let i = 0; i < Math.round(seconds * 60); i++) update(1 / 60);
       draw();
