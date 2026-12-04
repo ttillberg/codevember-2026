@@ -86,7 +86,9 @@ let lensOn = query.has('fov');
 const seen = () => (lensOn ? lens : camera);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
-controls.enablePan = false;
+// two fingers move the view as well as zoom it (and the right button of a mouse): zoomed in, there is more machine
+// than page. What it turns about stays in the machine, though, so the picture is never lost off the page
+controls.enablePan = true;
 controls.minZoom = 0.6;
 controls.maxZoom = 5;
 // what has to be in frame is the rooms and the plinths they stand on: the tubes may run out of it
@@ -1954,13 +1956,12 @@ function balloonUnder(clientX: number, clientY: number) {
   }
   return best;
 }
-const groupOf = (h: { panel: Panel; what: Control }) => (h.panel === 'fans' ? 'fans' : h.panel === 'volume' || h.what === 'prev' || h.what === 'play' || h.what === 'next' ? 'sound' : h.what === 'dial' ? 'carousel' : 'light');
 // a press that does not turn into a drag: on a fan it turns it on or off (the tub's goes off once), anywhere else
 // it is a poke. A drag stays the camera's
 let down: { x: number; y: number; t: number } | null = null;
 // A press on a dial, a lamp or the button on the plinths is theirs, and not the camera's: a dial is turned by
 // dragging up or to the right, a lamp turns its fan on or off, the button is a puff as it goes down
-let grab: { panel: Panel; what: Control; fan: number; id: number; x: number; y: number; from: number; moved: boolean } | null = null;
+let grab: { panel: Panel; what: Control; fan: number; id: number; x: number; y: number; from: number; moved: boolean; far: boolean; touch: boolean } | null = null;
 const panelUnder = (clientX: number, clientY: number) => {
   aim(clientX, clientY);
   const found = ray.intersectObjects(hot.map((h) => h.mesh), false)[0];
@@ -1969,7 +1970,7 @@ const panelUnder = (clientX: number, clientY: number) => {
 canvas.addEventListener('pointerdown', (e) => {
   const on = panelUnder(e.clientX, e.clientY);
   if (!on) return;
-  grab = { ...on, id: e.pointerId, x: e.clientX, y: e.clientY, from: on.panel === 'fans' ? level : on.panel === 'tub' ? spin : music.volume, moved: false };
+  grab = { ...on, id: e.pointerId, x: e.clientX, y: e.clientY, from: on.panel === 'fans' ? level : on.panel === 'tub' ? spin : music.volume, moved: false, far: false, touch: e.pointerType === 'touch' };
   if (on.what === 'puff') puff();
   if (on.what === 'strobe') strobing = !strobing;
   if (on.what === 'spot') spotOn[on.fan] = !spotOn[on.fan];
@@ -1977,8 +1978,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (on.what === 'prev') music.setTrack(music.track - 1);
   if (on.what === 'next') music.setTrack(music.track + 1);
   controls.enabled = false;
-  // a finger hides what it is on: the group comes up large, where it can be seen and gone on with
-  if (e.pointerType === 'touch' || HUD_ALWAYS) hud.show(groupOf(on));
+  // and that is all: what was hit is what was meant. The group comes up large for a tap beside its controls, not on one
   // the pointer is the control's until it is let go of, wherever that is: over a button of the page, or off it
   canvas.setPointerCapture(e.pointerId);
 }, { capture: true });
@@ -1986,6 +1986,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (!grab || e.pointerId !== grab.id) return;
   const by = e.clientX - grab.x + grab.y - e.clientY;
   if (Math.abs(by) > 4) grab.moved = true;
+  // a finger on a lamp is not as still as a mouse: it has to go somewhere to have meant something else
+  if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > (grab.touch ? 16 : 4)) grab.far = true;
   if (grab.what !== 'dial' || !grab.moved) return;
   if (grab.panel === 'fans') setLevel(grab.from + (by / 150) * LEVEL_MAX);
   else if (grab.panel === 'tub') setSpin(grab.from + (by / 150) * SPIN_MAX);
@@ -1994,7 +1996,7 @@ canvas.addEventListener('pointermove', (e) => {
 /** Let go of the control. `done` is a finger lifted; a press that was taken away (cancelled, the capture lost) does nothing. */
 function release(done: boolean) {
   if (!grab) return false;
-  if (done && grab.what === 'lamp' && !grab.moved) setFan(grab.fan, !on[grab.fan]);
+  if (done && grab.what === 'lamp' && !grab.far) setFan(grab.fan, !on[grab.fan]);
   if (canvas.hasPointerCapture(grab.id)) canvas.releasePointerCapture(grab.id);
   grab = null;
   controls.enabled = true;
@@ -2120,6 +2122,16 @@ function resize() {
   focus();
 }
 /** The lens where the first camera is, as far off as frames what that one frames at the point it looks at. */
+let roam = false; // ?debug: the view may be moved anywhere
+const kept = new THREE.Vector3();
+/** What the view turns about is held in the machine's box, and the eye moved with it: a view moved, not turned. */
+function keepIn() {
+  if (roam) return;
+  kept.copy(controls.target).clamp(FRAME.min, FRAME.max).sub(controls.target);
+  if (kept.lengthSq() === 0) return;
+  controls.target.add(kept);
+  camera.position.add(kept);
+}
 function focus() {
   lensed.value = lensOn ? 1 : 0;
   if (!lensOn) return;
@@ -2268,9 +2280,9 @@ if (log) {
   for (const type of ['pointerdown', 'pointerup', 'click'] as const) bar.addEventListener(type, (e) => e.stopPropagation());
   show();
   document.body.append(bar);
-  // And the view can be moved, to frame a preset: two fingers on a screen (which also zoom), two fingers on a
-  // trackpad, where a pinch is still the zoom, or the right button of a mouse. The picture goes with the fingers
-  controls.enablePan = true;
+  // And the view can be moved anywhere, to frame a preset, and with two fingers on a trackpad too, where a pinch
+  // is still the zoom. The picture goes with the fingers
+  roam = true;
   window.addEventListener('wheel', (e) => {
     if (e.target !== canvas || e.ctrlKey) return;
     e.preventDefault();
@@ -2500,6 +2512,7 @@ renderer.setAnimationLoop((now: number) => {
   while (owed >= STEP && n++ < 2) { owed -= STEP; tick(); }
   owed = Math.min(owed, STEP); // a slow frame drops time, it does not queue it
   controls.update();
+  keepIn();
   focus();
   draw();
   spent += performance.now() - t0;

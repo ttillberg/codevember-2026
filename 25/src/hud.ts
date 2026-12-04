@@ -1,5 +1,6 @@
 // On a phone the desk's controls are a few millimetres across, and a finger hides the one it is on. A tap beside a
-// group of them, or a finger on one, brings that group up again large in the bottom left corner of the page. Not a
+// group of them brings that group up again large in the bottom left corner of the page; a finger that does hit one
+// has what it came for, and nothing comes up. Not a
 // drawing of it: the machine itself, that part of its front seen square on by a second camera and drawn into a
 // corner of the same canvas. So what is pressed and turned there is the dial and the button on the machine, found by
 // the same ray as anywhere else. A tap anywhere else puts it away.
