@@ -2,7 +2,7 @@
 // plate; R (or a click on it) makes it big, over the right half of the screen, R again hides it, and again brings
 // it back small. Its clicks and keys are its own: not a throw.
 const CSS = `
-.reference { position: fixed; z-index: 19; left: 24px; top: 128px; width: min(30vw, 420px); aspect-ratio: 1080 / 607;
+.reference { position: fixed; z-index: 19; left: 24px; top: 128px; width: min(30vw, 420px); aspect-ratio: 16 / 9;
   border-radius: 6px; overflow: hidden; cursor: zoom-in; box-shadow: 0 0 0 1px rgba(244, 244, 242, 0.35), 0 10px 30px rgba(0, 0, 0, 0.5);
   transition: width 0.25s ease, top 0.25s ease, left 0.25s ease; }
 .reference img { width: 100%; height: 100%; object-fit: cover; display: block; }

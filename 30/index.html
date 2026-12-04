@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#b3d7d9" />
+    <title>30 · Dissolve · Codevember 2026</title>
+    <meta name="description" content="A clear acrylic & brushed stainless-steel pill bathtub with 3D WebGPU fluid dynamics — drop porous marbled bath bombs, swirl water, overflow foam, run the tap, and drain down the spiral tube" />
+    <meta name="author" content="Theo Tillberg" />
+    <meta property="og:title" content="30 · Dissolve · Codevember 2026" />
+    <meta property="og:description" content="A clear acrylic & brushed stainless-steel pill bathtub with 3D WebGPU fluid dynamics — drop porous marbled bath bombs, swirl colors, and draw a bath" />
+    <meta property="og:image" content="https://ttillberg.github.io/codevember-2026/30/screengrab.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="1200" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@700&family=Inter:wght@400;600&display=swap" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body class="loading">
+    <canvas id="c"></canvas>
+    <canvas id="wire" aria-hidden="true"></canvas>
+
+    <div class="plate">
+      <div class="head">
+        <b>30 Dissolve</b>
+        <i><a class="home" href="https://ttillberg.github.io/codevember-2026/">Codevember 2026 <span lang="ja">溶解</span></a> · <a class="home" href="https://x.com/theo_t">@theo_t</a></i>
+        <i class="loading-label">Loading <span>…</span></i>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="icon-btn" id="btn-sound" title="Toggle sound (M)" aria-label="Toggle sound">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5L6 9H3v6h3l5 4V5z"/>
+          <path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7"/>
+          <path class="wave" d="M18.5 5.5a9 9 0 0 1 0 13"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="btn-fresh" title="Fresh clean bath (R)" aria-label="Fresh bath">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+          <path d="M3 3v5h5"/>
+        </svg>
+      </button>
+      <div class="settings-wrap">
+        <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings" aria-expanded="false" aria-haspopup="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <div class="settings-pop" id="settings-pop" role="dialog" aria-label="Render settings" hidden>
+          <span class="settings-label">DPR</span>
+          <div class="dpr-group" role="group" aria-label="Device pixel ratio">
+            <button class="dpr-btn" type="button" data-dpr="1" aria-pressed="false">1×</button>
+            <button class="dpr-btn" type="button" data-dpr="1.5" aria-pressed="false">1.5×</button>
+            <button class="dpr-btn active" type="button" data-dpr="2" aria-pressed="true">2×</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3D-tracked onboarding tooltips (dismiss cleanly on interaction) -->
+    <div class="onboard-tips" id="onboard-tips" aria-live="polite">
+      <button class="tip tip-right" id="tip-fill" type="button" aria-label="Turn tap to add water">
+        <span class="tip-dot" aria-hidden="true"></span>
+        <span class="tip-stem" aria-hidden="true"></span>
+        <span class="tip-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 5h6"/>
+            <path d="M11 5v4"/>
+            <path d="M4 9h10a3.5 3.5 0 0 1 3.5 3.5V13.5"/>
+            <path d="M17.5 16c-.9 1.1-2 2.2-2 3.1a2 2 0 1 0 4 0c0-.9-1.1-2-2-3.1z"/>
+          </svg>
+          <span>Add water</span>
+        </span>
+      </button>
+      <button class="tip tip-down" id="tip-drain" type="button" aria-label="Pull the plug to drain">
+        <span class="tip-dot" aria-hidden="true"></span>
+        <span class="tip-stem" aria-hidden="true"></span>
+        <span class="tip-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="7.5" r="2.5"/>
+            <path d="M12 10v3"/>
+            <path d="M7.5 13h9l-1.2 4.5h-6.6L7.5 13z"/>
+            <path d="M5 20h14"/>
+          </svg>
+          <span>Pull the plug</span>
+        </span>
+      </button>
+      <div class="water-meter" id="water-meter" aria-live="off">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 2.2C5.9 5.2 3.8 7.5 3.8 9.8a4.2 4.2 0 0 0 8.4 0C12.2 7.5 10.1 5.2 8 2.2z"/>
+        </svg>
+        <span id="water-liters">0 L used</span>
+      </div>
+    </div>
+
+    <!-- Original 3-color marbled bath bomb tray -->
+    <div class="tray-wrap">
+      <div class="bomb-label" id="bomb-label">CORAL REEF · AQUA, CORAL &amp; CREAM</div>
+      <div class="tray" role="toolbar" aria-label="Bath bombs">
+        <div class="bomb-strip" id="bomb-strip">
+          <button class="bomb-arrow bomb-arrow-prev" id="bomb-prev" type="button" aria-label="Previous bath bombs">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div class="bomb-viewport" id="bomb-viewport">
+            <div class="bomb-track" id="bomb-track">
+              <button class="bomb-btn active" data-bomb="0" title="Coral Reef (1)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.45), transparent 55%), linear-gradient(162deg, #14b8c2 0%, #14b8c2 36%, #fc6b61 38%, #fc6b61 52%, #fcf2d6 54%, #fcf2d6 68%, #10a4ae 70%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="1" title="Iris Cloud (2)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.42), transparent 55%), linear-gradient(158deg, #7585eb 0%, #7585eb 34%, #eb75d6 36%, #eb75d6 50%, #a8e6fa 52%, #a8e6fa 68%, #6374e0 70%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="2" title="Peony Sorbet (3)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.45), transparent 55%), linear-gradient(165deg, #f299b8 0%, #f299b8 36%, #fcf5ed 38%, #fcf5ed 54%, #c23d7a 56%, #c23d7a 70%, #ea89aa 72%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="3" title="Yuzu Fizz (4)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.45), transparent 55%), linear-gradient(160deg, #fc9e47 0%, #fc9e47 35%, #fce85c 37%, #fce85c 52%, #fcf5e6 54%, #fcf5e6 68%, #f08e35 70%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="4" title="Eucalyptus Dew (5)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.45), transparent 55%), linear-gradient(164deg, #57b899 0%, #57b899 36%, #ebf7eb 38%, #ebf7eb 54%, #8fe0a8 56%, #8fe0a8 70%, #48a688 72%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="5" title="Midnight Tide (6)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 28%, rgba(255,255,255,0.40), transparent 55%), linear-gradient(160deg, #2947c2 0%, #2947c2 36%, #a85ceb 38%, #a85ceb 53%, #f557a3 55%, #f557a3 69%, #213cb0 71%)"></span>
+              </button>
+              <button class="bomb-btn" data-bomb="6" title="Cloud Foam (7)">
+                <span class="orb" style="background:radial-gradient(circle at 30% 26%, #ffffff 0%, rgba(255,255,255,0.85) 36%, transparent 62%), radial-gradient(circle at 68% 72%, rgba(190,224,248,0.85), transparent 56%), linear-gradient(155deg, #ffffff 0%, #eef6fc 48%, #fbf5ea 100%)"></span>
+              </button>
+            </div>
+          </div>
+          <button class="bomb-arrow bomb-arrow-next" id="bomb-next" type="button" aria-label="Next bath bombs">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M6 3.25L10.75 8L6 12.75" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <span class="sep"></span>
+        <button class="drop-btn" id="btn-drop" title="Drop bath bomb (Space)" aria-label="Drop bath bomb">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="6.8" r="4.1" fill="currentColor" stroke="none"/>
+            <path d="M12 13.4v6.6"/>
+            <path d="M8.4 16.6L12 20.2l3.6-3.6"/>
+          </svg>
+        </button>
+        <span class="sep"></span>
+        <button class="action-pill" id="btn-drain" title="Open/close drain plug (D)" aria-label="Drain">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="7.5" r="2.5"/>
+            <path d="M12 10v3"/>
+            <path d="M7.5 13h9l-1.2 4.5h-6.6L7.5 13z"/>
+            <path d="M5 20h14"/>
+          </svg>
+        </button>
+        <button class="action-pill" id="btn-fill" title="Toggle water fill tap (F)" aria-label="Fill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 5h6"/>
+            <path d="M11 5v4"/>
+            <path d="M4 9h10a3.5 3.5 0 0 1 3.5 3.5V13.5"/>
+            <path d="M17.5 16c-.9 1.1-2 2.2-2 3.1a2 2 0 1 0 4 0c0-.9-1.1-2-2-3.1z"/>
+          </svg>
+        </button>
+        <span class="sep"></span>
+        <button class="action-pill view-btn" id="btn-view" data-view="perspective" title="Switch camera view: Perspective (V)" aria-label="Switch camera view: Perspective">
+          <svg class="ico-perspective" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+            <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+          </svg>
+          <svg class="ico-side" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 8.5h18v3.5a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8.5z"/>
+            <path d="M2 20h20"/>
+          </svg>
+          <svg class="ico-top" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="6.5" width="18" height="11" rx="5.5"/>
+            <rect x="6.5" y="9.2" width="11" height="5.6" rx="2.8"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="fallback" id="fallback" hidden>
+      <div>
+        <h2>WebGPU required</h2>
+        <p>This experiment runs a 3D WebGPU Navier-Stokes fluid bath. Try Chrome, Edge, or Safari 26+.</p>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

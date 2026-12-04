@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#100f0c" />
+    <title>16 · Spore — Live 3D Asset Studio</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" />
+  </head>
+  <body>
+    <div id="app" class="studio">
+      <!-- Left Sidebar: Categorized Asset Library -->
+      <aside class="sidebar" aria-label="Asset Library">
+        <header class="brand">
+          <div class="brand-row">
+            <div class="brand-title">
+              <span class="brand-day">16 / SPORE</span>
+              <h1>Asset Studio</h1>
+            </div>
+            <a class="forest-link" href="./" title="Open full forest">Forest ↗</a>
+          </div>
+          <div class="search-wrap">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input id="search" type="search" placeholder="Search assets… (/)" autocomplete="off" spellcheck="false" />
+          </div>
+        </header>
+        <nav id="asset-list" class="asset-list"></nav>
+        <footer class="sidebar-foot">
+          <span><kbd>↑</kbd><kbd>↓</kbd> or <kbd>[</kbd><kbd>]</kbd> switch</span>
+          <span><kbd>R</kbd> reroll · <kbd>Space</kbd> play</span>
+        </footer>
+      </aside>
+
+      <!-- Center 3D Viewport -->
+      <main class="viewport">
+        <canvas id="canvas"></canvas>
+
+        <!-- Specimen title overlay -->
+        <div class="viewport-head">
+          <div class="spec-meta">
+            <div class="spec-title-row">
+              <h2 id="spec-name">—</h2>
+              <span id="spec-source" class="spec-source"></span>
+            </div>
+            <p id="spec-subtitle" class="spec-subtitle"></p>
+          </div>
+        </div>
+
+        <!-- Camera Presets Toolbar -->
+        <div class="cam-bar" role="toolbar" aria-label="Camera Presets">
+          <button type="button" data-cam="threeQuarter" class="active" title="3/4 Studio Angle (1)">3/4</button>
+          <button type="button" data-cam="below" title="Worm's-eye view from below (2)">From Below</button>
+          <button type="button" data-cam="front" title="Front elevation (3)">Front</button>
+          <button type="button" data-cam="top" title="Top-down plan view (4)">Top</button>
+          <span class="cam-sep" aria-hidden="true"></span>
+          <button type="button" data-cam="fit" title="Reset camera fit (5)">Reset Fit</button>
+        </div>
+
+        <!-- Live HMR Toast -->
+        <div id="hmr-toast" class="hmr-toast" role="status" aria-live="polite"></div>
+
+        <!-- Live Stats Footer -->
+        <footer class="stats-bar" aria-label="Viewport Statistics">
+          <div class="stats-group">
+            <span><label>Tris</label><b id="stat-tris">0</b></span>
+            <span><label>Calls</label><b id="stat-calls">0</b></span>
+            <span><label>Geos</label><b id="stat-geos">0</b></span>
+            <span><label>Tex</label><b id="stat-tex">0</b></span>
+            <span><label>FPS</label><b id="stat-fps">60</b></span>
+          </div>
+          <div class="hmr-pill" id="hmr-status" title="Vite Hot Module Replacement active">
+            <i class="hmr-dot" aria-hidden="true"></i>
+            <span>HMR Ready</span>
+          </div>
+        </footer>
+      </main>
+
+      <!-- Right Inspector Panel -->
+      <aside class="inspector" aria-label="Inspector">
+        <section class="panel-section">
+          <div class="section-head">
+            <h3>Specimen</h3>
+            <div class="seed-inline">
+              <label for="seed-input">Seed</label>
+              <input id="seed-input" type="number" min="1" max="99999" step="1" value="1" />
+              <button id="reroll-btn" type="button" class="mini-btn" title="Reroll random seed (R)">Reroll</button>
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Time / Wind</span>
+              <output id="val-speed">1.00×</output>
+            </div>
+            <div class="inline-range">
+              <input id="ctrl-speed" type="range" min="0" max="3" step="0.05" value="1" />
+              <button id="play-btn" type="button" class="mini-btn active" title="Play / Pause simulation (Space)">Pause</button>
+            </div>
+          </div>
+
+          <div id="asset-controls" class="dynamic-controls"></div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-head">
+            <h3>Lighting &amp; Stage</h3>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Backdrop</span>
+            </div>
+            <select id="ctrl-backdrop">
+              <option value="forest">Forest Sky</option>
+              <option value="dusk">Dusk</option>
+              <option value="backlight">Bright Backlight</option>
+              <option value="studio">Studio Dark</option>
+            </select>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Sun Azimuth</span>
+              <output id="val-az">27°</output>
+            </div>
+            <input id="ctrl-az" type="range" min="-180" max="180" step="1" value="27" />
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Sun Elevation</span>
+              <output id="val-el">38°</output>
+            </div>
+            <input id="ctrl-el" type="range" min="4" max="85" step="1" value="38" />
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Exposure</span>
+              <output id="val-exp">1.45</output>
+            </div>
+            <input id="ctrl-exp" type="range" min="0.5" max="2.6" step="0.05" value="1.45" />
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label">
+              <span>Rim Light</span>
+              <output id="val-rim">2.10</output>
+            </div>
+            <input id="ctrl-rim" type="range" min="0" max="4" step="0.05" value="2.1" />
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle-item">
+              <input id="ctrl-shadows" type="checkbox" checked />
+              <span>Shadows</span>
+            </label>
+            <label class="toggle-item">
+              <input id="ctrl-plinth" type="checkbox" checked />
+              <span>Plinth &amp; Grid</span>
+            </label>
+            <label class="toggle-item">
+              <input id="ctrl-dapple" type="checkbox" />
+              <span>Canopy Dapple</span>
+            </label>
+            <label class="toggle-item">
+              <input id="ctrl-wireframe" type="checkbox" />
+              <span>Wireframe</span>
+            </label>
+            <label class="toggle-item">
+              <input id="ctrl-turntable" type="checkbox" />
+              <span>Turntable Spin</span>
+            </label>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <script type="module" src="./src/preview.ts"></script>
+  </body>
+</html>

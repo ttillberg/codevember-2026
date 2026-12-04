@@ -8,6 +8,7 @@
 // haze leave it alone, and it never goes into the moss), into a multisampled target since the scene has no
 // antialiasing, then laid over the screen.
 import * as THREE from 'three';
+import { COARSE } from './perf';
 
 const WOOD = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
 const CORD = new THREE.MeshStandardMaterial({ color: 0x3e2a1a, roughness: 0.7 }); // the leather thong of the grip
@@ -96,8 +97,8 @@ export class Slingshot {
   private load: THREE.Mesh;
   private bands: THREE.Mesh[] = [];
   private tips: THREE.Vector3[];
-  private rt: THREE.WebGLRenderTarget;
-  private quad: THREE.Mesh;
+  private rt: THREE.WebGLRenderTarget | null;
+  private quad: THREE.Mesh | null;
   private quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private sun: THREE.DirectionalLight;
   // the pouch on a spring along the line of the shot (0 at rest, negative drawn back at you)
@@ -154,7 +155,7 @@ export class Slingshot {
         return peeled(t, a, HL);
       }
       return peeled(t, a, HL);
-    }, 160, 48, [true, false]);
+    }, COARSE ? 48 : 160, COARSE ? 16 : 48, [true, false]);
     this.fork.add(handle);
     // the grip: a leather thong wound round the bottom of the handle, a helix of it
     const turns = 11, h0 = -0.0455, h1 = -0.0265;
@@ -162,7 +163,7 @@ export class Slingshot {
       const u = i / (turns * 16), y = h0 + (h1 - h0) * u, a = u * turns * Math.PI * 2, r = 0.0042;
       return v(0.0011 - 0.0007 * u + Math.cos(a) * r, y, Math.sin(a) * r);
     }));
-    this.fork.add(new THREE.Mesh(new THREE.TubeGeometry(helix, turns * 24, 0.00085, 8, false), CORD));
+    this.fork.add(new THREE.Mesh(new THREE.TubeGeometry(helix, turns * (COARSE ? 10 : 24), 0.00085, COARSE ? 5 : 8, false), CORD));
     // the arms, in their bark, peeled near the tips where the bands go round, a notch cut for them to sit in
     const arm = (pts: THREE.Vector3[], seed: number) => {
       const c = new THREE.CatmullRomCurve3(pts), L = c.getLength();
@@ -173,34 +174,34 @@ export class Slingshot {
           return peeled(t, a, L);
         }
         return bark(t, a, L, seed); // (the bump at 0.42 a knot where a twig was taken off)
-      }, 120, 32, [false, true]);
+      }, COARSE ? 36 : 120, COARSE ? 12 : 32, [false, true]);
     };
     this.fork.add(arm([v(0, -0.002), v(-0.008, 0.008), v(-0.015, 0.02), v(-0.016, 0.033)], 5));
     this.fork.add(arm([v(0, -0.002), v(0.008, 0.009), v(0.014, 0.021), v(0.015, 0.032)], 9));
     // the crotch: a swelling of bark where the arms part
-    const knot = whittle(new THREE.CatmullRomCurve3([v(0, -0.006), v(0, -0.001), v(0, 0.004)]), (t) => 0.0036 + 0.0012 * Math.sin(t * Math.PI), (t, a) => { const b = bark(t, a, 0.01, 3); b.cut *= 0.25; return b; }, 20, 32, [false, false]); // smoothed: the fissures crossed there in a jumble
+    const knot = whittle(new THREE.CatmullRomCurve3([v(0, -0.006), v(0, -0.001), v(0, 0.004)]), (t) => 0.0036 + 0.0012 * Math.sin(t * Math.PI), (t, a) => { const b = bark(t, a, 0.01, 3); b.cut *= 0.25; return b; }, COARSE ? 8 : 20, COARSE ? 12 : 32, [false, false]); // smoothed: the fissures crossed there in a jumble
     this.fork.add(knot);
     this.tips = [v(-0.0158, 0.0298), v(0.0148, 0.0288)];
     // the bands are wound round just below the tips
     for (const t of this.tips) {
-      const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.0029, 0.0009, 12, 32), RUBBER);
+      const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.0029, 0.0009, COARSE ? 6 : 12, COARSE ? 16 : 32), RUBBER);
       wrap.position.copy(t);
       wrap.rotation.x = Math.PI / 2;
       this.fork.add(wrap);
     }
     // the pouch: a patch of leather cupped round the load
     this.pouchMesh = new THREE.Group();
-    const leather = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 48, 32, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65), LEATHER);
+    const leather = new THREE.Mesh(new THREE.SphereGeometry(0.0065, COARSE ? 16 : 48, COARSE ? 12 : 32, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65), LEATHER);
     leather.rotation.x = -Math.PI / 2;
     leather.scale.set(1.0, 0.75, 0.6);
     leather.material = LEATHER.clone();
     (leather.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
     this.pouchMesh.add(leather);
-    this.load = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 40, 28), LOAD);
+    this.load = new THREE.Mesh(new THREE.SphereGeometry(0.0038, COARSE ? 14 : 40, COARSE ? 10 : 28), LOAD);
     this.load.position.set(0, 0.0032, -0.001); // peeking over the leather's edge
     this.pouchMesh.add(this.load);
     for (let i = 0; i < 2; i++) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0008, 0.0008, 1, 14), RUBBER);
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0008, 0.0008, 1, COARSE ? 8 : 14), RUBBER);
       this.bands.push(b);
       this.rig.add(b);
     }
@@ -212,13 +213,19 @@ export class Slingshot {
     this.scene.add(new THREE.HemisphereLight(0x9c8a68, 0x1e1a10, 0.75));
     this.sun = new THREE.DirectionalLight(0xffd7a0, 2.2);
     this.scene.add(this.sun, this.sun.target);
-    this.rt = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType });
-    const mat = new THREE.MeshBasicMaterial({ map: this.rt.texture, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false });
-    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    if (COARSE) {
+      // On phones skip the extra full-screen 4x MSAA HalfFloat RT + resolve + blit quad; draw straight to screen after clearing depth
+      this.rt = null;
+      this.quad = null;
+    } else {
+      this.rt = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType });
+      const mat = new THREE.MeshBasicMaterial({ map: this.rt.texture, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false });
+      this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    }
   }
 
   setSize(w: number, h: number, fov: number, aspect: number) {
-    this.rt.setSize(w, h);
+    this.rt?.setSize(w, h);
     this.cam.fov = fov;
     this.cam.aspect = aspect;
     this.cam.updateProjectionMatrix();
@@ -234,8 +241,9 @@ export class Slingshot {
 
   /** Let go: the pouch snaps out, the fork kicks, it is empty a moment. */
   fire() {
-    // a flick on a phone fires without a draw: as if drawn halfway
-    if (this.x > -PULL * 0.4) this.x = -PULL * 0.5;
+    // a quick shot without a held draw still pops the fork up slightly and snaps from half draw
+    if (this.x > -PULL * 0.4) this.x = -PULL * 0.55;
+    if (this.up < 0.65) this.up = 0.65;
     this.draw = 0;
     this.kickV += 9;
     this.loaded = 0;
@@ -311,6 +319,14 @@ export class Slingshot {
 
   render(renderer: THREE.WebGLRenderer) {
     if (!this.visible) return;
+    if (!this.rt || !this.quad) {
+      const auto = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(this.scene, this.cam);
+      renderer.autoClear = auto;
+      return;
+    }
     const clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
     renderer.setRenderTarget(this.rt);
     renderer.setClearColor(0x000000, 0);

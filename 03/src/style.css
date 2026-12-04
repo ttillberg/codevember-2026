@@ -1,0 +1,1013 @@
+/* Light studio backdrop (#d5c5bc) with monochrome dark ink (#1c1c1c) per docs/DESIGN.md */
+:root {
+  --bg: #d5c5bc;
+  --ink: #1c1c1c;
+  --ink-muted: rgba(28, 28, 28, 0.62);
+  --pill-bg: rgba(255, 250, 246, 0.42);
+  --pill-hover: rgba(255, 250, 246, 0.72);
+  --pill-active: rgba(28, 28, 28, 0.88);
+  --pill-border: rgba(28, 28, 28, 0.14);
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  color: var(--ink);
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  touch-action: none;
+}
+
+:where(button, a, select, input, summary):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed;
+  z-index: 2;
+  top: max(24px, env(safe-area-inset-top));
+  left: max(24px, env(safe-area-inset-left));
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--ink);
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block;
+  white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+}
+.plate .head > i {
+  display: block;
+  margin-top: 6px;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.15;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.plate .home {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.plate .home span[lang="ja"] {
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif;
+  letter-spacing: 0.06em;
+}
+.plate .head > .loading-label {
+  display: none;
+  opacity: 0.65;
+}
+body.loading .plate .head > .loading-label {
+  display: block;
+  animation: loading-breathe 1.2s ease-in-out infinite alternate;
+}
+.plate .loading-label span {
+  letter-spacing: 0;
+}
+@keyframes loading-breathe {
+  from { opacity: 0.72; }
+  to { opacity: 0.28; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.loading .plate .head > .loading-label { animation: none; }
+}
+
+/* === UNIFIED BOTTOM DOCK: PRESETS | Ingredient · Tastes · Toppings === */
+.preset-dock {
+  --peek-shift: 0px;
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%) translateY(0) scale(1);
+  transform-origin: center bottom;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow:
+    0 8px 28px rgba(28, 20, 18, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    0 0 0 1px rgba(28, 28, 28, 0.06);
+  max-width: calc(100vw - 24px);
+  overflow: visible;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    opacity 420ms ease,
+    background 260ms ease,
+    border-color 260ms ease,
+    box-shadow 260ms ease;
+}
+
+/* Invisible hover apron covers peeking popsicles & prevents flicker while sliding up */
+.preset-dock::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: -40px;
+  bottom: -24px;
+  pointer-events: none;
+}
+
+.preset-dock.is-peeking::before {
+  pointer-events: auto;
+}
+
+body.loading .preset-dock {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(14px) scale(0.97);
+}
+
+/* Auto-hidden state: frosted panel tucks down to a quiet bottom lip with items peeking cleanly up */
+.preset-dock.is-peeking {
+  transform: translateX(-50%) translateY(56px) scale(0.96);
+  background: rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow:
+    0 4px 18px rgba(28, 20, 18, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+.preset-dock.is-peeking .preset-btn,
+.preset-dock.is-peeking .recipe-slot-btn {
+  pointer-events: auto;
+}
+
+.preset-dock.is-peeking .preset-btn img,
+.preset-dock.is-peeking .preset-btn[aria-pressed="true"] img,
+.preset-dock.is-peeking .recipe-slot-btn .slot-visual {
+  transform: translateY(-22px) scale(1.06);
+  filter: drop-shadow(0 5px 9px rgba(28, 16, 12, 0.20));
+}
+
+.preset-dock.is-peeking .preset-sep {
+  opacity: 0.35;
+}
+
+.preset-dock.is-peeking .preset-btn::after,
+.preset-dock.is-peeking .recipe-slot-btn::after {
+  opacity: 0 !important;
+}
+
+.preset-sep {
+  width: 1px;
+  height: 28px;
+  margin: 0 5px;
+  flex: 0 0 1px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to bottom,
+    rgba(28, 28, 28, 0.04),
+    rgba(28, 28, 28, 0.18) 30%,
+    rgba(28, 28, 28, 0.18) 70%,
+    rgba(28, 28, 28, 0.04)
+  );
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.55);
+  transition: opacity 220ms ease;
+}
+
+/* Keep dock completely steady when a popover is open so toggling items never shifts under the pointer! */
+@media (hover: hover) {
+  .preset-dock:not(.is-peeking):not(.has-popover):hover {
+    transform: translateX(-50%) translateY(0) scale(1.08);
+    background: rgba(255, 255, 255, 0.30);
+    box-shadow:
+      0 14px 36px rgba(28, 20, 18, 0.11),
+      inset 0 1px 0 rgba(255, 255, 255, 0.78),
+      0 0 0 1px rgba(28, 28, 28, 0.07);
+  }
+}
+
+.preset-dock.has-popover {
+  background: rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 12px 34px rgba(28, 20, 18, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 0 0 1px rgba(28, 28, 28, 0.07);
+}
+
+/* Responsive preset carousel strip (shows all 9 on desktop; 7 / 5 / 3 with arrows on narrower screens) */
+.preset-strip {
+  --preset-w: 38px;
+  --preset-gap: 4px;
+  --preset-visible: 9;
+  --preset-offset: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.preset-viewport {
+  position: relative;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.preset-strip.is-paginated .preset-viewport {
+  width: calc(
+    var(--preset-visible) * var(--preset-w) +
+    (var(--preset-visible) - 1) * var(--preset-gap) +
+    6px
+  );
+  padding: 12px 3px 8px;
+  margin: -12px 0 -8px;
+  overflow-x: clip;
+  overflow-y: visible;
+  box-sizing: border-box;
+}
+
+.preset-track {
+  display: flex;
+  align-items: center;
+  gap: var(--preset-gap);
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform 300ms cubic-bezier(0.22, 1.08, 0.36, 1);
+}
+
+.preset-strip.is-paginated .preset-track {
+  transform: translate3d(
+    calc(var(--preset-offset) * -1 * (var(--preset-w) + var(--preset-gap))),
+    0,
+    0
+  );
+}
+
+.preset-arrow {
+  appearance: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(28, 28, 28, 0.72);
+  cursor: pointer;
+  transition:
+    opacity 180ms ease,
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    color 160ms ease;
+}
+
+.preset-strip.is-paginated .preset-arrow {
+  display: inline-flex;
+}
+
+@media (hover: hover) {
+  .preset-arrow:hover:not(:disabled) {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.42);
+    border-color: rgba(255, 255, 255, 0.62);
+  }
+}
+
+.preset-arrow:active:not(:disabled) {
+  transform: scale(0.9);
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.preset-arrow:disabled {
+  opacity: 0.22;
+  cursor: default;
+  pointer-events: none;
+}
+
+.preset-strip.is-paginated .preset-btn.is-offscreen {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preset-track { transition: none; }
+}
+
+.preset-btn {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  width: var(--preset-w, 38px);
+  height: 48px;
+  padding: 3px 2px 2px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  overflow: visible;
+  transition:
+    opacity 240ms ease,
+    background 180ms ease,
+    border-color 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    box-shadow 180ms ease;
+}
+
+.preset-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  transform-origin: center 78%;
+  filter: drop-shadow(0 2px 4px rgba(28, 16, 12, 0.18));
+  transition: transform 240ms cubic-bezier(0.22, 1.24, 0.36, 1), filter 180ms ease;
+}
+
+.preset-btn:hover {
+  z-index: 3;
+}
+
+.preset-btn:hover img {
+  transform: translateY(-7px) scale(1.36);
+  filter: drop-shadow(0 10px 15px rgba(28, 16, 12, 0.28));
+}
+
+.preset-btn:active {
+  transform: scale(0.95);
+}
+
+.preset-btn[aria-pressed="true"] {
+  z-index: 2;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Subtle dot indicator right underneath the selected preset or open recipe slot */
+.preset-btn::before,
+.recipe-slot-btn::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(28, 28, 28, 0.72);
+  transform: translateX(-50%) scale(0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1.3, 0.36, 1);
+}
+
+.preset-btn[aria-pressed="true"]::before,
+.recipe-slot-btn[aria-expanded="true"]::before {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+.preset-dock.is-peeking .preset-btn[aria-pressed="true"]::before,
+.preset-dock.is-peeking .recipe-slot-btn[aria-expanded="true"]::before {
+  opacity: 0;
+  transform: translateX(-50%) scale(0);
+}
+
+.preset-btn[aria-pressed="true"] img {
+  transform: translateY(0) scale(1.16);
+  filter: drop-shadow(0 4px 8px rgba(28, 16, 12, 0.22));
+}
+
+@media (hover: hover) {
+  .preset-dock:not(.is-peeking):hover .preset-btn[aria-pressed="true"] img {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 2px 4px rgba(28, 16, 12, 0.18));
+  }
+
+  .preset-dock:not(.is-peeking):hover .preset-btn[aria-pressed="true"]:hover {
+    z-index: 4;
+  }
+
+  .preset-dock:not(.is-peeking):hover .preset-btn[aria-pressed="true"]:hover img {
+    transform: translateY(-7px) scale(1.36);
+    filter: drop-shadow(0 10px 15px rgba(28, 16, 12, 0.28));
+  }
+}
+
+.preset-btn::after,
+.recipe-slot-btn::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 20px);
+  transform: translateX(-50%) translateY(4px);
+  padding: 6px 13px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 252, 249, 0.72);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow:
+    0 8px 22px rgba(28, 18, 14, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 0 1px rgba(28, 28, 28, 0.05);
+  color: rgba(28, 28, 28, 0.88);
+  font: 500 11px/1.1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.preset-btn:hover::after,
+.preset-btn:focus-visible::after,
+.recipe-slot-btn:not([aria-expanded="true"]):hover::after,
+.recipe-slot-btn:not([aria-expanded="true"]):focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.preset-dock.has-popover .preset-btn::after,
+.preset-dock.has-popover .recipe-slot-btn::after {
+  opacity: 0 !important;
+}
+
+/* === RIGHT HALF OF BOTTOM BAR: 3 LIVE RECIPE SLOTS (Ingredient · Tastes · Toppings) === */
+.recipe-slots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.recipe-slot-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.recipe-slot-btn {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  width: 46px;
+  height: 48px;
+  padding: 3px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  transition:
+    background 180ms ease,
+    border-color 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    box-shadow 180ms ease;
+}
+
+.recipe-slot-btn:hover {
+  z-index: 3;
+}
+
+.recipe-slot-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.recipe-slot-btn:active {
+  transform: scale(0.94);
+}
+
+.slot-visual {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transform-origin: center 75%;
+  transition: transform 240ms cubic-bezier(0.22, 1.24, 0.36, 1), filter 180ms ease;
+}
+
+.recipe-slot-btn:hover .slot-visual {
+  transform: translateY(-5px) scale(1.18);
+}
+
+.recipe-slot-btn[aria-expanded="true"] .slot-visual {
+  transform: translateY(-1px) scale(1.08);
+}
+
+/* Empty slot indicator (e.g. pure milk with 0 tastes, or 0 toppings) */
+.slot-empty-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px dashed rgba(28, 28, 28, 0.28);
+  background: rgba(255, 252, 248, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 13px/1 Inter, system-ui, sans-serif;
+  color: rgba(28, 28, 28, 0.44);
+}
+
+.slot-empty-milk {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 34% 30%, #fffaf2 0%, #f1e3ce 65%, #d9c5a8 100%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 6px rgba(28, 16, 12, 0.16), inset 0 1px 2px rgba(255, 255, 255, 0.85);
+}
+
+/* Multi-item layouts inside bottom-bar slots: clean, generous, overlapping studio compositions! */
+.slot-visual img.slot-thumb {
+  position: absolute;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 5px rgba(28, 16, 12, 0.22));
+  transition: transform 220ms cubic-bezier(0.22, 1.2, 0.36, 1), opacity 180ms ease;
+}
+
+/* 1 item: bold centered hero */
+.slot-visual[data-count="1"] img.slot-thumb {
+  width: 34px;
+  height: 34px;
+  left: 3px;
+  top: 3px;
+}
+
+.slot-visual.slot-tastes[data-count="1"] img.slot-thumb {
+  width: 32px;
+  height: 32px;
+  left: 4px;
+  top: 4px;
+}
+
+/* 2 items: artful overlapping diagonal pair */
+.slot-visual[data-count="2"] img.slot-thumb {
+  width: 25px;
+  height: 25px;
+}
+.slot-visual[data-count="2"] img.slot-thumb:nth-child(1) {
+  left: 2px;
+  top: 2px;
+  z-index: 1;
+}
+.slot-visual[data-count="2"] img.slot-thumb:nth-child(2) {
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  filter: drop-shadow(0 3px 6px rgba(28, 16, 12, 0.28));
+}
+
+/* 3 items: tight triangular trio cluster */
+.slot-visual[data-count="3"] img.slot-thumb {
+  width: 22px;
+  height: 22px;
+}
+.slot-visual[data-count="3"] img.slot-thumb:nth-child(1) {
+  left: 9px;
+  top: 0px;
+  z-index: 1;
+}
+.slot-visual[data-count="3"] img.slot-thumb:nth-child(2) {
+  left: 1px;
+  bottom: 1px;
+  z-index: 2;
+}
+.slot-visual[data-count="3"] img.slot-thumb:nth-child(3) {
+  right: 1px;
+  bottom: 1px;
+  z-index: 3;
+}
+
+/* 4+ items: tidy 2×2 mini cluster + subtle +N counter badge when 5+ */
+.slot-visual[data-count="4"] img.slot-thumb {
+  width: 20px;
+  height: 20px;
+}
+.slot-visual[data-count="4"] img.slot-thumb:nth-child(1) { left: 1px; top: 1px; z-index: 1; }
+.slot-visual[data-count="4"] img.slot-thumb:nth-child(2) { right: 1px; top: 1px; z-index: 2; }
+.slot-visual[data-count="4"] img.slot-thumb:nth-child(3) { left: 1px; bottom: 1px; z-index: 3; }
+.slot-visual[data-count="4"] img.slot-thumb:nth-child(4) { right: 1px; bottom: 1px; z-index: 4; }
+
+.slot-more-badge {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  z-index: 6;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: rgba(28, 28, 28, 0.86);
+  color: #faf6f2;
+  font: 700 8.5px/15px Inter, system-ui, sans-serif;
+  text-align: center;
+  box-shadow: 0 2px 5px rgba(28, 16, 12, 0.25);
+  pointer-events: none;
+}
+
+/* === FRAMELESS STACKED 3D OBJECT POPOVERS (NO BACKGROUND BOX!) === */
+.dock-popover {
+  position: fixed;
+  bottom: 80px;
+  left: 50%;
+  z-index: 5;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.dock-popover[hidden] {
+  display: none;
+}
+
+.pop-grid {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+/* Ingredient: 2 big stacked 3D cubes */
+.pop-grid-base {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+/* Tastes: 2 crisp vertical columns of 5 big textured circles */
+.pop-grid-taste {
+  grid-template-columns: repeat(2, clamp(52px, 7.2vh, 66px));
+  gap: 6px 10px;
+}
+
+/* Toppings: tall playful vertical stack of big berries & toppings! */
+.pop-grid-toppings {
+  grid-template-columns: 1fr;
+  gap: 0px;
+}
+
+/* Individual big floating 3D object in the stack */
+.pop-item {
+  appearance: none;
+  position: relative;
+  width: clamp(54px, 7.4vh, 68px);
+  height: clamp(54px, 7.4vh, 68px);
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, var(--rise-from, 90px), 0) scale(0.28) rotate(var(--rise-rot, 0deg));
+  will-change: transform, opacity;
+}
+
+.pop-grid-base .pop-item {
+  width: clamp(66px, 9vh, 84px);
+  height: clamp(66px, 9vh, 84px);
+}
+
+.pop-grid-toppings .pop-item {
+  width: clamp(62px, 8.6vh, 84px);
+  height: clamp(58px, 8vh, 76px);
+  margin-top: -6px;
+}
+
+.pop-grid-toppings .pop-item:first-child {
+  margin-top: 0;
+}
+
+/* Opening: spring straight up from the bottom-bar slot into its playful stacked position! */
+.dock-popover.is-open .pop-item {
+  pointer-events: auto;
+  animation: stack-pop-in 440ms cubic-bezier(0.2, 1.34, 0.36, 1) var(--stagger-in, 0ms) both;
+}
+
+/* Closing: release & tumble straight down under gravity! */
+.dock-popover.is-closing .pop-item {
+  pointer-events: none;
+  animation: stack-fall-out 420ms cubic-bezier(0.42, 0.0, 0.88, 0.36) var(--stagger-out, 0ms) both;
+}
+
+@keyframes stack-pop-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, var(--rise-from, 90px), 0) scale(0.26) rotate(var(--rise-rot, 0deg));
+  }
+  58% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(var(--stack-x, 0px), 0, 0) scale(1) rotate(var(--stack-rot, 0deg));
+  }
+}
+
+@keyframes stack-fall-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--stack-x, 0px), 0, 0) scale(1) rotate(var(--stack-rot, 0deg));
+  }
+  78% {
+    opacity: 0.96;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(
+        calc(var(--stack-x, 0px) + var(--fall-drift, 0px)),
+        var(--fall-dist, 260px),
+        0
+      )
+      scale(0.72)
+      rotate(calc(var(--stack-rot, 0deg) + var(--fall-rot, 24deg)));
+  }
+}
+
+/* Inner wrapper handles gentle in-place ambient levitation without fighting outer enter/fall transforms */
+.pop-item-float {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dock-popover.is-open .pop-item-float {
+  animation: stack-float var(--float-dur, 3.4s) ease-in-out var(--float-delay, 0s) infinite alternate;
+}
+
+.dock-popover.is-open .pop-item:hover .pop-item-float {
+  animation-play-state: paused;
+}
+
+@keyframes stack-float {
+  from { transform: translateY(2.5px); }
+  to   { transform: translateY(-2.5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-popover.is-open .pop-item-float { animation: none; }
+}
+
+.pop-item img {
+  width: 96%;
+  height: 96%;
+  object-fit: contain;
+  pointer-events: none;
+  transform: scale(0.86);
+  opacity: 0.78;
+  filter: saturate(0.84) drop-shadow(0 8px 12px rgba(28, 16, 12, 0.18));
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.3, 0.36, 1),
+    opacity 180ms ease,
+    filter 200ms ease;
+}
+
+.pop-item:hover {
+  z-index: 4;
+}
+
+.pop-item:hover img {
+  transform: translateY(-3px) scale(1.06);
+  opacity: 0.98;
+  filter: saturate(1.02) drop-shadow(0 14px 20px rgba(28, 16, 12, 0.26));
+}
+
+.pop-item:active img {
+  transform: scale(0.82);
+}
+
+/* Selected items stand out purely through generous scale, full saturation & lifted studio shadow (no circle!) */
+.pop-item[aria-pressed="true"] {
+  z-index: 3;
+}
+
+.pop-item[aria-pressed="true"] img {
+  transform: scale(1.22);
+  opacity: 1;
+  filter: saturate(1.06) drop-shadow(0 16px 24px rgba(28, 16, 12, 0.34));
+}
+
+.pop-item[aria-pressed="true"]:hover img {
+  transform: translateY(-3px) scale(1.29);
+  filter: saturate(1.08) drop-shadow(0 20px 28px rgba(28, 16, 12, 0.38));
+}
+
+/* Frosted-glass full-pill hover label to the SIDE of stacked items (counter-rotated level!) */
+.pop-item::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%) translateX(5px) rotate(calc(var(--stack-rot, 0deg) * -1));
+  padding: 6px 13px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 252, 249, 0.72);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow:
+    0 8px 22px rgba(28, 18, 14, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 0 1px rgba(28, 28, 28, 0.05);
+  color: rgba(28, 28, 28, 0.88);
+  font: 500 11px/1.1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 8;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* For the right column of the 2-col Tastes stack, float the label to the right so it never overlaps column 1! */
+.pop-grid-taste .pop-item[data-col="1"]::after {
+  right: auto;
+  left: calc(100% + 14px);
+  transform: translateY(-50%) translateX(-5px) rotate(calc(var(--stack-rot, 0deg) * -1));
+}
+
+.dock-popover.is-open .pop-item:hover::after,
+.dock-popover.is-open .pop-item:focus-visible::after {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0) rotate(calc(var(--stack-rot, 0deg) * -1));
+}
+
+/* === RESPONSIVE MOBILE & TABLET === */
+@media (max-width: 860px) {
+  .preset-dock {
+    gap: 2px;
+    padding: 5px 6px;
+    max-width: calc(100vw - 16px);
+    overflow: visible;
+  }
+
+  .preset-btn::after,
+  .recipe-slot-btn::after,
+  .pop-item::after {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: clamp(22px, 6.8vw, 34px); }
+  .plate .head > i { font-size: 9px; letter-spacing: 0.06em; }
+
+  .preset-strip {
+    --preset-w: 40px;
+    --preset-gap: 4px;
+  }
+
+  .preset-btn {
+    height: 46px;
+    border-radius: 11px;
+  }
+
+  .recipe-slot-btn {
+    width: 40px;
+    height: 46px;
+    border-radius: 11px;
+  }
+
+  .slot-visual {
+    width: 34px;
+    height: 34px;
+  }
+
+  .slot-visual[data-count="1"] img.slot-thumb { width: 29px; height: 29px; left: 2.5px; top: 2.5px; }
+  .slot-visual.slot-tastes[data-count="1"] img.slot-thumb { width: 28px; height: 28px; left: 3px; top: 3px; }
+  .slot-visual[data-count="2"] img.slot-thumb { width: 21px; height: 21px; }
+  .slot-visual[data-count="3"] img.slot-thumb { width: 19px; height: 19px; }
+  .slot-visual[data-count="3"] img.slot-thumb:nth-child(1) { left: 7.5px; top: 0px; }
+  .slot-visual[data-count="4"] img.slot-thumb { width: 17px; height: 17px; }
+}
+
+@media (max-width: 440px) {
+  .plate { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); }
+  .plate b { font-size: 22px; }
+  .plate .head > i { font-size: 8px; letter-spacing: 0.03em; margin-top: 4px; }
+  .preset-dock {
+    bottom: max(14px, env(safe-area-inset-bottom));
+    padding: 5px 6px;
+    gap: 2px;
+    border-radius: 16px;
+  }
+  .preset-strip {
+    --preset-w: 38px;
+    --preset-gap: 4px;
+  }
+  .preset-arrow {
+    width: 26px;
+    height: 42px;
+  }
+  .preset-btn {
+    height: 44px;
+    padding: 2px 1px;
+  }
+  .preset-sep {
+    height: 24px;
+    margin: 0 4px;
+  }
+  .recipe-slots {
+    gap: 2px;
+  }
+  .recipe-slot-btn {
+    width: 38px;
+    height: 44px;
+    padding: 2px;
+  }
+  .slot-visual {
+    width: 32px;
+    height: 32px;
+  }
+  .slot-visual[data-count="1"] img.slot-thumb { width: 27px; height: 27px; left: 2.5px; top: 2.5px; }
+  .slot-visual.slot-tastes[data-count="1"] img.slot-thumb { width: 26px; height: 26px; left: 3px; top: 3px; }
+  .slot-visual[data-count="2"] img.slot-thumb { width: 20px; height: 20px; }
+  .slot-visual[data-count="3"] img.slot-thumb { width: 18px; height: 18px; }
+  .slot-visual[data-count="3"] img.slot-thumb:nth-child(1) { left: 7px; top: 0px; }
+  .slot-visual[data-count="4"] img.slot-thumb { width: 16px; height: 16px; }
+  .pop-grid-taste {
+    grid-template-columns: repeat(2, clamp(46px, 6.4vh, 56px));
+    gap: 4px 6px;
+  }
+  .pop-grid-toppings .pop-item {
+    width: clamp(50px, 7.2vh, 62px);
+    height: clamp(48px, 6.8vh, 58px);
+  }
+  .pop-grid-base .pop-item {
+    width: clamp(58px, 8vh, 70px);
+    height: clamp(58px, 8vh, 70px);
+  }
+}
+
+@media (max-width: 360px) {
+  .preset-strip {
+    --preset-w: 34px;
+    --preset-gap: 2px;
+  }
+  .preset-arrow {
+    width: 22px;
+    height: 38px;
+  }
+  .recipe-slot-btn {
+    width: 34px;
+    height: 40px;
+  }
+}
+
+/* ?clean: the scene alone */
+.clean .plate,
+.clean .preset-dock,
+.clean .dock-popover {
+  display: none !important;
+}

@@ -68,15 +68,15 @@
       "url": "https://localhost:5104"
     },
     {
-      "name": "04-snakes",
+      "name": "24",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": [
         "-C",
-        "04-snakes",
+        "24",
         "dev"
       ],
-      "port": 5140,
-      "url": "http://localhost:5140"
+      "port": 5124,
+      "url": "http://localhost:5124"
     },
     {
       "name": "14",
@@ -121,6 +121,67 @@
       ],
       "port": 5119,
       "url": "https://localhost:5119"
+    },
+    {
+      "name": "20",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "20",
+        "dev"
+      ],
+      "port": 5120,
+      "url": "http://localhost:5120"
+    },
+    {
+      "name": "28",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "28",
+        "dev"
+      ],
+      "port": 5128,
+      "url": "http://localhost:5128"
+    },
+    {
+      "name": "29",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "29",
+        "dev"
+      ],
+      "port": 5129,
+      "url": "http://localhost:5129"
+    },
+    {
+      "name": "25-claude",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "HTTP=1",
+        "pnpm",
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5225"
+      ],
+      "port": 5225,
+      "url": "http://localhost:5225"
+    },
+    {
+      "name": "25-claude-https",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "-C",
+        "25",
+        "dev",
+        "--port",
+        "5325"
+      ],
+      "port": 5325,
+      "url": "https://localhost:5325"
     }
   ]
 }

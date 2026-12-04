@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#eae7e0" />
+    <title>13 · Labyrinth · Codevember 2026</title>
+    <meta name="description" content="A minimalist Swedish two-layer adaptive sphere labyrinth with 10 progressive puzzles, diaphragm shutters, underneath half-pipe tubes, and mechanical floor switches" />
+    <meta name="author" content="Theo Tillberg" />
+    <!-- share image: 13/about/screengrab.png, copied next to the build by scripts/build.mjs -->
+    <meta property="og:title" content="13 · Labyrinth · Codevember 2026" />
+    <meta property="og:description" content="A minimalist Swedish two-layer adaptive sphere labyrinth with 10 progressive puzzles, diaphragm shutters, underneath half-pipe tubes, and mechanical floor switches" />
+    <meta property="og:image" content="https://ttillberg.github.io/codevember-2026/13/screengrab.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="1200" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Doto:ROND,wght@0,600;0,700&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@700&family=Inter:wght@400;600&display=swap" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <canvas class="telemetry-canvas" id="telemetry-canvas" aria-hidden="true"></canvas>
+
+    <!-- Title plate (docs/DESIGN.md) -->
+    <div class="plate">
+      <div class="head">
+        <b>13 Labyrinth</b>
+        <i><a class="home" href="https://ttillberg.github.io/codevember-2026/">Codevember 2026 <span lang="ja">迷宮</span></a> · <a class="home" href="https://x.com/theo_t">@theo_t</a></i>
+      </div>
+    </div>
+
+    <!-- Top-right frosted controls -->
+    <div class="actions">
+      <button class="icon-btn" id="btn-sound" type="button" title="Toggle sound (M)" aria-label="Toggle sound" aria-pressed="true">
+        <svg class="ico-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5 6 9H2v6h4l5 4V5z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.8 5.5a9.2 9.2 0 0 1 0 13" />
+        </svg>
+        <svg class="ico-off" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5 6 9H2v6h4l5 4V5z" />
+          <path d="m22 9-6 6" />
+          <path d="m16 9 6 6" />
+        </svg>
+      </button>
+      <button class="icon-btn" id="btn-help" type="button" title="Help (?)" aria-label="Help" aria-expanded="false">?</button>
+      <button class="icon-btn settings-btn" id="btn-settings" type="button" title="Studio settings" aria-label="Studio settings" hidden>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Bottom HUD (widescreen: left/center/right; vertical/square: left-aligned stack with pixel spheres beside LEVEL) -->
+    <div class="bottom-hud" id="bottom-hud">
+      <div class="bottom-main-row">
+        <div class="level-hud" id="level-hud">
+          <div class="level-picker" id="level-picker" role="menu" aria-label="Select level" hidden>
+            <button class="lvl-btn active" type="button" data-level="1">01</button>
+            <button class="lvl-btn" type="button" data-level="2">02</button>
+            <button class="lvl-btn" type="button" data-level="3">03</button>
+            <button class="lvl-btn" type="button" data-level="4">04</button>
+            <button class="lvl-btn" type="button" data-level="5">05</button>
+            <button class="lvl-btn" type="button" data-level="6">06</button>
+            <button class="lvl-btn" type="button" data-level="7">07</button>
+            <button class="lvl-btn" type="button" data-level="8">08</button>
+            <button class="lvl-btn" type="button" data-level="9">09</button>
+            <button class="lvl-btn" type="button" data-level="10">10</button>
+          </div>
+          <div class="level-top">
+            <button class="level-num" id="level-num" type="button" disabled aria-expanded="false">LEVEL1</button>
+            <div class="level-title" id="level-title">FIRST ROLL <span lang="ja">初転</span></div>
+          </div>
+        </div>
+
+        <nav class="level-progress" id="level-progress" aria-label="Level progression">
+          <div class="lp-track" id="lp-track">
+            <button class="lp-seg" type="button" data-level="1" aria-label="Level 1"></button>
+            <button class="lp-seg" type="button" data-level="2" aria-label="Level 2"></button>
+            <button class="lp-seg" type="button" data-level="3" aria-label="Level 3"></button>
+            <button class="lp-seg" type="button" data-level="4" aria-label="Level 4"></button>
+            <button class="lp-seg" type="button" data-level="5" aria-label="Level 5"></button>
+            <button class="lp-seg" type="button" data-level="6" aria-label="Level 6"></button>
+            <button class="lp-seg" type="button" data-level="7" aria-label="Level 7"></button>
+            <button class="lp-seg" type="button" data-level="8" aria-label="Level 8"></button>
+            <button class="lp-seg" type="button" data-level="9" aria-label="Level 9"></button>
+            <button class="lp-seg" type="button" data-level="10" aria-label="Level 10"></button>
+          </div>
+        </nav>
+      </div>
+
+      <div class="time-hud" id="time-hud">
+        <div class="level-timer" id="level-timer" aria-label="Level time">00:00.0</div>
+      </div>
+    </div>
+
+    <!-- Subtle bottom-center tap prompt shown only while seated on/under an open hole -->
+    <button class="tap-cue" id="tap-cue" type="button" hidden>TAP TO ENTER</button>
+
+    <!-- Minimalist help popover -->
+    <div class="help-card" id="help-card" hidden>
+      <p class="help-title">ADAPTIVE SPHERE LABYRINTH NO. 13</p>
+      <p>Gravity pulls the steel ball toward the center of the screen. Light the checkpoint LEDs <strong>in exact order</strong> (only the active next LED glows).</p>
+      <p>Pause over or under any open <strong>diaphragm hole</strong> (including the South Pole exit once unlocked) or colored <strong>SW A / SW B</strong> switch to feel the gentle detent, then <strong>tap once or rest 1s</strong> to activate.</p>
+      <div class="help-keys">
+        <div><span class="key">DRAG</span> Slide sphere · <span class="key">TAP</span> / <span class="key">REST 1S</span> Use hole or switch</div>
+        <div><span class="key">⌘ + DRAG</span> / <span class="key">2 FINGERS</span> Orbit camera to inspect</div>
+        <div><span class="key">SCROLL</span> / <span class="key">PINCH</span> Zoom · <span class="key">R</span> Reset · <span class="key">M</span> Mute</div>
+      </div>
+    </div>
+
+    <!-- Dev / ?debug workbench -->
+    <div class="settings-panel" id="settings-panel" hidden>
+      <label>SSAO <input id="opt-ssao" type="range" min="0" max="1" step="0.02" value="0.56" /></label>
+      <label>COLOR GRADE <input id="opt-grade" type="range" min="0" max="1.5" step="0.05" value="1.0" /></label>
+      <label>PLASTIC SHELL <input id="opt-plastic" type="range" min="0" max="1.8" step="0.05" value="1.0" /></label>
+      <label>SCRATCHES <input id="opt-scratches" type="range" min="0" max="2" step="0.05" value="1.0" /></label>
+      <label>TRACKING HUD <input id="opt-telemetry" type="checkbox" checked /></label>
+      <button class="settings-reset-btn" id="btn-test-finale" type="button">Test finale</button>
+      <button class="settings-reset-btn" id="btn-factory-reset" type="button">Reset to factory</button>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
