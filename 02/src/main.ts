@@ -47,7 +47,9 @@ function applySettings() {
   if (settled && (again || layers[layers.length - 1].tempered !== V.temper >= 0.5)) reset(); // another set-up: new panes
 }
 const simCfg = (): SimConfig => ({ pace: V.pace, contacts: V.contacts, gravity: V.gravity, ballDensity: V.ballDensity, pushBack: V.pushBack, pushOut: V.pushOut, reach: V.reach, spin: V.spin, front: V.front, bounce: V.bounce, friction: V.friction, stuck: V.stuck, seconds: V.seconds, again: V.again });
-if (params.has('layers')) V.layered = V.studio = 1;
+// the painted panes in the studio's light, as it comes; ?wall is the frosted wall in its dark room
+if (params.has('wall')) V.layered = V.studio = 0;
+else if (params.has('layers')) V.layered = V.studio = 1;
 if (params.has('debug') || params.has('settings') || location.hash === '#debug') mountPanel(V, applySettings);
 
 // Window glass is green in its thickness: what a pane lets through seen from the front, and the colour its edges
