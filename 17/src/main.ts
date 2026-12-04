@@ -37,6 +37,55 @@ const cam = {
   spin: params.has('still') || STUDY ? 0 : 1, // the slow turn when nobody holds it
 };
 
+// where the camera is and its axes, for a frame of the given shape
+function camera(aspect: number) {
+  // a narrow screen steps back until the cup fits across
+  const dist = cam.dist * Math.max(1, 0.52 / aspect);
+  const cp = Math.cos(cam.pitch);
+  const pos: Vec3 = [
+    TARGET[0] + Math.sin(cam.yaw) * cp * dist,
+    TARGET[1] + Math.sin(cam.pitch) * dist,
+    TARGET[2] + Math.cos(cam.yaw) * cp * dist,
+  ];
+  if (pos[1] < 0.06 && !STUDY) pos[1] = 0.06;
+  const fwd = norm(sub(TARGET, pos));
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  return { pos, fwd, right, up };
+}
+
+// The water a pointer is over: the stretch of its ray that lies in the water, or null. The water is a cone
+// (the cup's wall) between the sand and the surface; the bend at the glass is left out, a finger is not that fine
+function waterUnder(x: number, y: number): { from: Vec3; to: Vec3 } | null {
+  const box = canvas.getBoundingClientRect();
+  const aspect = box.width / box.height;
+  const c = camera(aspect);
+  const nx = (((x - box.left) / box.width) * 2 - 1) * aspect * FOV_TAN;
+  const ny = (1 - ((y - box.top) / box.height) * 2) * FOV_TAN;
+  const d = norm([c.fwd[0] + c.right[0] * nx + c.up[0] * ny, c.fwd[1] + c.right[1] * nx + c.up[1] * ny, c.fwd[2] + c.right[2] * nx + c.up[2] * ny]);
+  const o = c.pos;
+  // radius = 0.4 + 0.082 y, a little inside the glass
+  const ra = 0.385 + 0.082 * o[1];
+  const rb = 0.082 * d[1];
+  const A = d[0] * d[0] + d[2] * d[2] - rb * rb;
+  const B = o[0] * d[0] + o[2] * d[2] - ra * rb;
+  const C = o[0] * o[0] + o[2] * o[2] - ra * ra;
+  const disc = B * B - A * C;
+  if (A <= 0 || disc <= 0) return null;
+  let t0 = (-B - Math.sqrt(disc)) / A;
+  let t1 = (-B + Math.sqrt(disc)) / A;
+  // between the sand and the surface
+  if (Math.abs(d[1]) > 1e-5) {
+    const ta = (0.24 - o[1]) / d[1];
+    const tb = (1.4 - o[1]) / d[1];
+    t0 = Math.max(t0, Math.min(ta, tb));
+    t1 = Math.min(t1, Math.max(ta, tb));
+  } else if (o[1] < 0.24 || o[1] > 1.4) return null;
+  if (t1 - t0 < 0.02 || t1 < 0) return null;
+  const at = (t: number): Vec3 => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+  return { from: at(t0), to: at(t1) };
+}
+
 async function init() {
   const fail = () => { fallback.hidden = false; };
   if (!navigator.gpu) return fail();
@@ -157,14 +206,20 @@ async function init() {
   window.addEventListener('resize', resize);
   resize();
 
-  // ---- input: drag to turn, wheel or pinch to come closer
+  // ---- input: a drag that starts on the water stirs it, one that starts anywhere else turns the cup;
+  // wheel or pinch to come closer
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch = 0;
   let held = 0; // seconds since the last touch, for the idle turn
+  // the finger in the water: where it is on screen, and where it was in the water a frame ago
+  let finger: { id: number; x: number; y: number; was: Vec3[] | null } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
+    // a second finger is a pinch, never a stir
+    finger = pointers.size === 0 && !STUDY && waterUnder(e.clientX, e.clientY) ? { id: e.pointerId, x: e.clientX, y: e.clientY, was: null } : null;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     pinch = 0;
+    if (finger) cam.vyaw = cam.vpitch = 0;
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = pointers.get(e.pointerId);
@@ -173,7 +228,10 @@ async function init() {
     const dy = e.clientY - p.y;
     p.x = e.clientX;
     p.y = e.clientY;
-    if (pointers.size === 1) {
+    if (finger && finger.id === e.pointerId) {
+      finger.x = e.clientX;
+      finger.y = e.clientY;
+    } else if (pointers.size === 1) {
       cam.vyaw = -dx * 0.006;
       cam.vpitch = dy * 0.005;
       cam.yaw += cam.vyaw;
@@ -189,6 +247,7 @@ async function init() {
   const release = (e: PointerEvent) => {
     pointers.delete(e.pointerId);
     pinch = 0;
+    if (finger?.id === e.pointerId) finger = null;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
@@ -214,6 +273,28 @@ async function init() {
       const a = spoon * 5;
       if (spoon > 0) for (const y of [0.45, 0.75, 1.05]) water.stir(Math.cos(a) * 0.22, y, Math.sin(a) * 0.22, -Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5, 0.2, 8, dt);
     }
+    if (finger) {
+      held = 0;
+      // The finger reaches a little way in from the front of the glass, so a stroke across the front turns
+      // the water round rather than shoving all of it one way. The water goes where the finger went
+      const hit = waterUnder(finger.x, finger.y);
+      const now = hit && [0.2, 0.45].map((k): Vec3 => [
+        hit.from[0] + (hit.to[0] - hit.from[0]) * k,
+        hit.from[1] + (hit.to[1] - hit.from[1]) * k,
+        hit.from[2] + (hit.to[2] - hit.from[2]) * k,
+      ]);
+      if (now && finger.was) {
+        now.forEach((q, i) => {
+          const from = finger!.was![i];
+          const v: Vec3 = [(q[0] - from[0]) / dt, (q[1] - from[1]) / dt, (q[2] - from[2]) / dt];
+          const sp = Math.hypot(v[0], v[1], v[2]);
+          if (sp < 0.01) return;
+          const k = Math.min(1, 1.2 / sp); // no faster than a finger in water
+          water.stir(q[0], q[1], q[2], v[0] * k, v[1] * k, v[2] * k, 0.16, 14, dt);
+        });
+      }
+      finger.was = now;
+    }
     fish.step(dt);
     if (pointers.size === 0) {
       // let go: it coasts, then the slow turn takes over
@@ -230,19 +311,7 @@ async function init() {
     resize();
     const w = canvas.width;
     const h = canvas.height;
-    const aspect = w / h;
-    // a narrow screen steps back until the cup fits across
-    const dist = cam.dist * Math.max(1, 0.52 / aspect);
-    const cp = Math.cos(cam.pitch);
-    const pos: Vec3 = [
-      TARGET[0] + Math.sin(cam.yaw) * cp * dist,
-      TARGET[1] + Math.sin(cam.pitch) * dist,
-      TARGET[2] + Math.cos(cam.yaw) * cp * dist,
-    ];
-    if (pos[1] < 0.06 && !STUDY) pos[1] = 0.06;
-    const fwd = norm(sub(TARGET, pos));
-    const right = norm(cross(fwd, [0, 1, 0]));
-    const up = cross(right, fwd);
+    const { pos, fwd, right, up } = camera(w / h);
     uniforms.set([w, h, time, FOV_TAN], 0);
     uniforms.set(pos, 4);
     uniforms[7] = STUDY_MILFOIL ? 3 : STUDY_SLICK ? 2 : STUDY ? 1 : 0;

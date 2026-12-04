@@ -9,6 +9,7 @@ type V3 = [number, number, number];
 
 const WY = 1.4; // water level, as in scene.wgsl
 const WAKE = 0.6;  // how much of its own speed a fish gives the water round it
+const DRIFT = 0.7; // how much of the water's speed a fish is carried with
 const DRAG = 450;  // how hard moving water pulls on a plant
 const SC = 0.5;
 
@@ -262,7 +263,10 @@ export function createFish(water: Water, seed = 7) {
     const dl = Math.hypot(dv[0], dv[1], dv[2]) || 1e-4;
     const push = Math.min(1, ((0.18 + f.pace * 3.5) * dt) / dl);
     f.v = [f.v[0] + dv[0] * push, f.v[1] + dv[1] * push, f.v[2] + dv[2] * push];
-    f.p = inside([f.p[0] + f.v[0] * dt, f.p[1] + f.v[1] * dt, f.p[2] + f.v[2] * dt]);
+    // the water carries it too: where it swims to is its own doing, where it ends up is not
+    const flow = water.sample(f.p[0], f.p[1], f.p[2]);
+    const carry = DRIFT * dt;
+    f.p = inside([f.p[0] + f.v[0] * dt + flow[0] * carry, f.p[1] + f.v[1] * dt + flow[1] * carry, f.p[2] + f.v[2] * dt + flow[2] * carry]);
     // and it takes some of the water with it
     water.stir(f.p[0], f.p[1], f.p[2], f.v[0] * WAKE, f.v[1] * WAKE, f.v[2] * WAKE, 0.13 * f.size, 6, dt);
 
