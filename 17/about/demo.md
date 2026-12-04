@@ -5,9 +5,9 @@ seconds: 10
 ---
 # 17 / Kelp, demo
 
-Ten seconds: the cup turns by itself, the fish goes round the straw, the kelp sways. One slow drag tips the view up over the lid so the caustics on the sand show, and back. `pnpm grab 17 --clip` reads this file (see `scripts/clip.mjs`). Coordinates are in a 1200 × 1200 viewport.
+Ten seconds: the cup turns by itself, the two fish play among the plants, which give way as they pass. One slow drag tips the view up over the lid so the caustics on the sand show, and back. `pnpm grab 17 --clip` reads this file (see `scripts/clip.mjs`). Coordinates are in a 1200 × 1200 viewport.
 
-Sixty seconds: the same, then come closer on the fish, round to the shell and the stone, up over the lid, back out.
+Sixty seconds: the same, then come closer on the fish at their hide and seek, round to the shell and the stone, up over the lid, back out.
 
 ```steps
 wait 2500

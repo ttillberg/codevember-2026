@@ -15,6 +15,11 @@ struct Uniforms {
   pad2: f32,
   camFwd: vec3f,
   pad3: f32,
+  // from fish.ts. A fish is three: place and size / heading (x, z) and the sine and cosine of its pitch /
+  // tail phase, bend into the turn, tail swing, which colours
+  fish: array<vec4f, 6>,
+  // how far each plant is pushed over (x, z): five bladderwrack, the hair algae, two clumps of milfoil
+  sway: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var linearSamp: sampler;
@@ -223,8 +228,10 @@ fn slickAt(q0: vec3f) -> vec4f {
   // the water leans it, and a slow wave runs up it
   // held at the root: nothing moves where it grips the stone
   let free = smoothstep(0.0, 0.4, v);
-  q.x -= (0.06 + 0.07 * sin(t * 0.7)) * v * v + 0.02 * free * sin(v * 11.0 - t * 1.3);
-  q.z -= 0.06 * cos(t * 0.55 + 1.0) * v * v + 0.015 * free * sin(v * 13.0 - t * 1.1 + 2.0);
+  // and a fish going by pushes it over
+  let push = u.sway[5].xy;
+  q.x -= (0.06 + 0.07 * sin(t * 0.7) + push.x) * v * v + 0.02 * free * sin(v * 11.0 - t * 1.3);
+  q.z -= (0.06 * cos(t * 0.55 + 1.0) + push.y) * v * v + 0.015 * free * sin(v * 13.0 - t * 1.1 + 2.0);
   // the outline: it covers the top of the stone, is widest a third of the way up and thins to a wisp
   let wide = 0.21 * (0.5 + 0.5 * smoothstep(0.0, 0.3, v)) * pow(1.0 - pow(v, 1.5), 0.7) + 0.012;
   // tongues: the edge is ragged, in long licks
@@ -303,22 +310,25 @@ fn sdStrawIn(p: vec3f) -> f32 {
   return sdRound2(length(p.xz) - STRAW_R, max(STRAW_BOT - p.y, p.y - (H + 0.09)), 0.004);
 }
 
-// the fish swims a circle round the straw. Local space: +x the nose, y up, z the side
-fn fishLocal(p: vec3f) -> vec3f {
-  let a = u.time * 0.36;
-  let c = vec3f(cos(a) * 0.19, 0.84 + 0.08 * sin(u.time * 0.63), sin(a) * 0.19);
-  let q = p - c;
-  let fwd = vec2f(-sin(a), cos(a));
-  let rad = vec2f(cos(a), sin(a));
-  return vec3f(dot(q.xz, fwd), q.y, dot(q.xz, rad)) / SC;
+// Two fish, moved by fish.ts. Local space: +x the nose, y up, z the side
+const FISH_N: i32 = 2;
+
+fn fishLocal(p: vec3f, i: i32) -> vec3f {
+  let A = u.fish[i * 3];
+  let B = u.fish[i * 3 + 1];
+  let q = p - A.xyz;
+  let x = dot(q.xz, B.xy);
+  return vec3f(B.w * x + B.z * q.y, B.w * q.y - B.z * x, dot(q.xz, vec2f(-B.y, B.x))) / (SC * A.w);
 }
 
-fn sdFish(q0: vec3f) -> f32 {
+// C: tail phase, bend into the turn, how wide the tail swings
+fn sdFish(q0: vec3f, C: vec4f) -> f32 {
   var q = q0;
   let bound = length(q) - 0.19;
   if (bound > 0.08) { return bound; }
-  // the tail end swings
-  q.z -= sin(u.time * 7.0 + q.x * 16.0) * 0.016 * smoothstep(0.03, -0.13, q.x);
+  // the tail end swings, and the whole body curls into a turn
+  q.z -= sin(C.x + q.x * 16.0) * 0.016 * C.z * smoothstep(0.03, -0.13, q.x)
+       + C.y * q.x * q.x * select(0.5, 1.0, q.x < 0.0);
   var d = sdEllipsoid(q, vec3f(0.088, 0.066, 0.052));
   // tail: two lobes
   let tq = vec3f(q.x + 0.108, abs(q.y), q.z);
@@ -331,7 +341,7 @@ fn sdFish(q0: vec3f) -> f32 {
   d = smin(d, sdEllipsoid(vec3f(rot2(sf.xz, 0.5), sf.y).xzy, vec3f(0.024, 0.012, 0.007)), 0.012);
   // eyes
   d = smin(d, length(vec3f(q.x - 0.045, q.y - 0.014, abs(q.z) - 0.037)) - 0.019, 0.006);
-  return d * 0.85;
+  return d * 0.8;
 }
 
 // Bladderwrack (Fucus vesiculosus). Three fronds fan out from one holdfast. A frond is flat, so its outline,
@@ -353,7 +363,7 @@ fn rotS(p: vec2f, a: f32) -> vec2f {
 fn fucus(p0: vec3f, seed: f32) -> Fuc {
   var o: Fuc;
   o.uv = vec2f(0.0);
-  let bound = max(length(p0 - vec3f(0.0, 0.36, 0.0)) - 0.66, abs(p0.z) - 0.42);
+  let bound = max(length(p0 - vec3f(0.0, 0.36, 0.0)) - 0.70, abs(p0.z) - 0.47);
   if (bound > 0.1) {
     o.d = bound;
     return o;
@@ -409,8 +419,12 @@ fn fucus(p0: vec3f, seed: f32) -> Fuc {
 }
 
 // into a plant's own space: unscaled, turned so its fan lies along the wall
-fn fucusLocal(p: vec3f, K: vec4f) -> vec3f {
-  let q = (p - vec3f(K.x, sandH(K.xy) - 0.008, K.y)) / (SC * K.z);
+fn fucusLocal(p: vec3f, i: i32) -> vec3f {
+  let K = FUCUS[i];
+  var q = (p - vec3f(K.x, sandH(K.xy) - 0.008, K.y)) / (SC * K.z);
+  // a fish going by pushes it over, the top the most
+  let up = max(q.y, 0.0);
+  q = vec3f(q.x - u.sway[i].x * up * up, q.y, q.z - u.sway[i].y * up * up);
   let yaw = atan2(K.y, K.x) + 1.5708 + (hash11(K.w * 5.3) - 0.5) * 0.9;
   return vec3f(rot2(q.xz, yaw), q.y).xzy;
 }
@@ -438,7 +452,7 @@ struct MfStem {
   seed: f32,
 };
 
-fn mfStem(K: vec4f) -> MfStem {
+fn mfStem(K: vec4f, clump: i32) -> MfStem {
   var s: MfStem;
   s.root = vec3f(K.x, sandH(K.xy) - 0.01, K.y);
   // it ends where a whorl ends, so the last one is whole
@@ -448,7 +462,8 @@ fn mfStem(K: vec4f) -> MfStem {
   // toward the middle of the cup, each its own way
   s.lean = -normalize(K.xy) * 0.10 + hv * 0.26;
   let t = u.time;
-  s.bend = (vec2f(hv.y, -hv.x) * 0.16 + vec2f(sin(t * 0.6 + K.w * 2.0), cos(t * 0.5 + K.w * 3.1)) * 0.06) / K.z;
+  s.bend = (vec2f(hv.y, -hv.x) * 0.16 + vec2f(sin(t * 0.6 + K.w * 2.0), cos(t * 0.5 + K.w * 3.1)) * 0.06) / K.z
+    + u.sway[6 + clump].xy;
   return s;
 }
 
@@ -492,7 +507,7 @@ fn milfoil(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
     let along = dot(mid, rd);
     let reachB = K.z * 0.5 + 0.2;
     if (dot(mid, mid) - along * along > reachB * reachB) { continue; }
-    let s = mfStem(K);
+    let s = mfStem(K, i / 3);
     // where the ray passes the stem nearest, seen from above
     var c = s.root.xz;
     var tS = dot(c - ro.xz, dxz) / dd;
@@ -571,18 +586,26 @@ fn mapObjs(p: vec3f) -> vec2f {
   if (p.y < WY + 0.05) {
     res = opU(res, vec2f(sdRock(p), ID_ROCK));
     res = opU(res, vec2f(sdShell(p), ID_SHELL));
-    res = opU(res, vec2f(sdFish(fishLocal(p)) * SC, ID_FISH));
+    for (var i = 0; i < FISH_N; i++) {
+      let A = u.fish[i * 3];
+      let ball = length(p - A.xyz) - 0.19 * SC * A.w;
+      if (ball > 0.05) {
+        res = opU(res, vec2f(ball, ID_FISH));
+        continue;
+      }
+      res = opU(res, vec2f(sdFish(fishLocal(p, i), u.fish[i * 3 + 2]) * SC * A.w, ID_FISH));
+    }
     res = opU(res, vec2f(sdBubbles(p), ID_BUBBLE));
     for (var i = 0; i < FUCUS_N; i++) {
       let K = FUCUS[i];
       let sz = SC * K.z;
       // a cheap ball round the plant first: turning the point into its space is not free
-      let ball = length(p - vec3f(K.x, 0.20 + 0.36 * sz, K.y)) - 0.72 * sz;
+      let ball = length(p - vec3f(K.x, 0.20 + 0.36 * sz, K.y)) - 0.76 * sz;
       if (ball > 0.06) {
         res = opU(res, vec2f(ball, ID_KELP + f32(i)));
         continue;
       }
-      res = opU(res, vec2f(fucus(fucusLocal(p, K), K.w).d * sz, ID_KELP + f32(i)));
+      res = opU(res, vec2f(fucus(fucusLocal(p, i), K.w).d * sz, ID_KELP + f32(i)));
     }
   }
   return res;
@@ -697,9 +720,15 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
     gloss = 0.6;
     shin = 70.0;
   } else if (id < ID_FISH + 0.5) {
-    let q = fishLocal(p);
-    alb = mix(vec3f(1.0, 0.42, 0.10), vec3f(1.0, 0.70, 0.28), smoothstep(0.03, -0.05, q.y));
-    alb = mix(alb, vec3f(1.0, 0.80, 0.35), smoothstep(-0.07, -0.16, q.x));
+    // whichever is nearer: an orange one and a small lilac one
+    let fi = select(0, 1, length(p - u.fish[3].xyz) < length(p - u.fish[0].xyz));
+    let q = fishLocal(p, fi);
+    let lilac = u.fish[fi * 3 + 2].w;
+    let back = mix(vec3f(1.0, 0.42, 0.10), vec3f(0.56, 0.44, 1.0), lilac);
+    let belly = mix(vec3f(1.0, 0.70, 0.28), vec3f(0.86, 0.78, 1.0), lilac);
+    let fins = mix(vec3f(1.0, 0.80, 0.35), vec3f(1.0, 0.66, 0.86), lilac);
+    alb = mix(back, belly, smoothstep(0.03, -0.05, q.y));
+    alb = mix(alb, fins, smoothstep(-0.07, -0.16, q.x));
     // cheeks
     let ck = length(vec3f(q.x - 0.03, q.y + 0.016, abs(q.z) - 0.045));
     alb = mix(alb, vec3f(1.0, 0.36, 0.42), smoothstep(0.022, 0.008, ck) * 0.75);
@@ -727,8 +756,9 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
     shin = 90.0;
     glow = 0.35 + 0.9 * pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
   } else {
-    let K = FUCUS[i32(id - ID_KELP + 0.5)];
-    let q = fucusLocal(p, K);
+    let ki = i32(id - ID_KELP + 0.5);
+    let K = FUCUS[ki];
+    let q = fucusLocal(p, ki);
     let c = textureSampleLevel(frondCol, linearSamp, fucus(q, K.w).uv, 0.0);
     alb = c.rgb;
     gloss = mix(0.22, 0.9, c.a);

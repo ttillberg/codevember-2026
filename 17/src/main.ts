@@ -2,6 +2,7 @@ import libWgsl from './lib.wgsl?raw';
 import sceneWgsl from './scene.wgsl?raw';
 import bakeWgsl from './bake.wgsl?raw';
 import postWgsl from './post.wgsl?raw';
+import { createFish, FISH_FLOATS, SWAY_FLOATS } from './fish';
 
 const params = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -50,7 +51,7 @@ async function init() {
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   // ---- scene pass
-  const uniforms = new Float32Array(20);
+  const uniforms = new Float32Array(20 + FISH_FLOATS + SWAY_FLOATS);
   const ubo = device.createBuffer({ size: uniforms.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   // ---- the bladderwrack fronds, drawn once into an atlas the scene reads them back from
   const ATLAS = 1024;
@@ -197,10 +198,14 @@ async function init() {
 
   // ---- frame
   let time = Number(params.get('t') ?? 0);
+  // the fish and the plants they push; ?t= starts the game that far in
+  const fish = createFish();
+  for (let i = 0; i < Math.min(time, 240) * 60; i++) fish.step(1 / 60);
 
   function update(dt: number) {
     time += dt;
     held += dt;
+    fish.step(dt);
     if (pointers.size === 0) {
       // let go: it coasts, then the slow turn takes over
       cam.yaw += cam.vyaw;
@@ -236,6 +241,7 @@ async function init() {
     uniforms.set(right, 8);
     uniforms.set(up, 12);
     uniforms.set(fwd, 16);
+    fish.write(uniforms, 20);
     device.queue.writeBuffer(ubo, 0, uniforms);
 
     const enc = device.createCommandEncoder();
@@ -278,6 +284,7 @@ async function init() {
   // dev hooks: the Browser pane throttles rAF when hidden, so step and time the scene by hand
   (window as any).__soda = {
     cam,
+    fish,
     run(seconds: number) {
       for (let i = 0; i < Math.round(seconds * 60); i++) update(1 / 60);
       draw();
