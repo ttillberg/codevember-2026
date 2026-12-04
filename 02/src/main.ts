@@ -1335,6 +1335,8 @@ Object.assign(window, {
     seek: (t: number) => { held = t; },
     get state() { return state; },
     get tool() { return tool; }, set tool(t: Tool) { setTool(t); },
+    /** slow motion, as a held press gives it, but at once: for a film of a burst */
+    get slow() { return slow; }, set slow(on: boolean) { slow = on; },
     get info() {
       const b = falls[falls.length - 1]?.sim;
       return { state, shots, panes: layers.map((l) => (l.standing ? l.pane.impacts.length : -1)), falls: falls.length, active: falls.filter((f) => !f.over).length, shards: b?.count, frames: b?.frames.length, simDone: b?.done, contacts: (b?.contacts.length ?? 0) / CONTACT };
