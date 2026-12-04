@@ -2147,22 +2147,9 @@ function focus() {
 }
 window.addEventListener('resize', resize);
 resize();
-// bottom right on the page, a button for seeing it with perspective, and without again: a floor drawn going away
-const lensButton = document.createElement('button');
-lensButton.type = 'button';
-lensButton.id = 'lens';
-lensButton.className = 'round low';
-lensButton.title = 'Perspective on or off';
-lensButton.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18M9 5h6M3 20 9 5M21 20 15 5M12 5v15M5.2 14.5h13.6M7.2 9.5h9.6"/></svg>';
-document.body.append(lensButton);
-let showDebugLens = () => {}; // the switch in ?debug, kept as this one is
-function showLens() {
-  lensButton.setAttribute('aria-pressed', String(lensOn));
-  lensButton.classList.toggle('off', !lensOn);
-  showDebugLens();
-}
-lensButton.addEventListener('click', () => { lensOn = !lensOn; focus(); showLens(); });
-showLens();
+// with perspective or without: ?debug has the switch, and ?fov starts with it
+let showDebugLens = () => {}; // the switch in ?debug, kept as the view is
+function showLens() { showDebugLens(); }
 // After it is drawn the picture is graded. The scene goes into a picture of its own first; what is bright in it is
 // bled out round itself (bloom, threshold and radius), and the whole made lighter or darker (exposure). Then, once
 // it is the colours a screen shows: contrast, how much colour, warmer or colder, the blacks lifted, the corners

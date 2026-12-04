@@ -13,7 +13,6 @@ Four scraps of cloth, each its own colour and each with a face, loose in a playg
 | `Space` | the orange button |
 | a click anywhere else in the scene | a blast of air along the ray under the pointer |
 | the button top right | the sound off, and on again (as `M`) |
-| the button bottom right | the view with perspective, and without again: as it comes it is without |
 | turning the view | a finger or a mouse that comes down on the rooms or their plinths presses, pokes, swings and turns up, and does not turn the view: one on the black round them does, two fingers or the wheel zoom, and two fingers move it too, as far as the machine goes. On a phone: A finger on a control presses or turns it, and that is all; a tap beside a group of controls brings that group up large in the bottom left corner (a little over half as large where the rooms are stacked, so that the tub is in sight over it), to be pressed and turned there; a tap anywhere else puts it away |
 | `T` | the tubes draw air or not |
 | `=` | the picture at one dot to a pixel of the page, or at two: never more than two, whatever the screen has |

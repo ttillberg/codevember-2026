@@ -44,12 +44,6 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
 .round.off svg { opacity: 0.5; }
 @media (max-width: 640px) { .round { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
 .clean .round { display: none; }
-/* bottom right: with perspective, or without. Over the log where ?debug has one */
-.round.low { top: auto; bottom: max(24px, env(safe-area-inset-bottom)); }
-@media (max-width: 640px) { .round.low { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); } }
-/* on a phone the large controls take the whole width of the bottom: the button is away while they are up */
-@media (max-width: 640px) { body:has(.hud.show) .round.low { opacity: 0; pointer-events: none; } }
-body:has(.debug) .round.low { bottom: 44px; }
 
 /* the browser kept the sound locked: one tap here opens it (as on days 14 and 18) */
 .start {
