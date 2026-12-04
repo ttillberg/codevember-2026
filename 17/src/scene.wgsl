@@ -8,7 +8,7 @@ struct Uniforms {
   time: f32,
   fovTan: f32,
   camPos: vec3f,
-  blow: f32,
+  study: f32,   // 1: one plant alone on white, to hold against the reference
   camRight: vec3f,
   pad1: f32,
   camUp: vec3f,
@@ -17,8 +17,9 @@ struct Uniforms {
   pad3: f32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
-
-const TAU: f32 = 6.28318530718;
+@group(0) @binding(1) var linearSamp: sampler;
+@group(0) @binding(2) var frondGeo: texture_2d<f32>;  // r: distance to the outline, g: half thickness
+@group(0) @binding(3) var frondCol: texture_2d<f32>;  // rgb: colour, a: bladder
 
 // the cup
 const H: f32 = 1.70;        // top of the cup body, the lid sits on it
@@ -54,16 +55,14 @@ const ID_FISH: f32 = 7.0;
 const ID_BUBBLE: f32 = 8.0;
 const ID_KELP: f32 = 10.0;  // + stalk index
 
-// x, z, height, phase
-const KELP_N: i32 = 7;
-const KELP: array<vec4f, 7> = array<vec4f, 7>(
-  vec4f(-0.25, -0.17, 0.96, 0.0),
-  vec4f(-0.09, -0.29, 1.08, 1.7),
-  vec4f( 0.12, -0.27, 0.84, 3.1),
-  vec4f( 0.27, -0.11, 1.00, 4.4),
-  vec4f(-0.31,  0.04, 0.60, 5.2),
-  vec4f( 0.30,  0.07, 0.52, 2.3),
-  vec4f(-0.03,  0.31, 0.40, 0.9),
+// bladderwrack: x, z, size, seed
+const FUCUS_N: i32 = 5;
+const FUCUS: array<vec4f, 5> = array<vec4f, 5>(
+  vec4f(-0.20, -0.13, 1.30, 1.0),
+  vec4f( 0.19, -0.15, 1.08, 2.3),
+  vec4f( 0.24,  0.09, 0.85, 4.1),
+  vec4f(-0.04,  0.25, 0.74, 5.6),
+  vec4f(-0.27,  0.11, 0.66, 7.2),
 );
 
 struct VsOut {
@@ -78,63 +77,6 @@ fn vs(@builtin(vertex_index) vid: u32) -> VsOut {
   o.pos = vec4f(p[vid], 0.0, 1.0);
   o.ndc = p[vid];
   return o;
-}
-
-// ---------------------------------------------------------------- helpers
-
-fn hash21(p: vec2f) -> f32 {
-  var q = fract(vec3f(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-
-fn hash31(p: vec3f) -> f32 {
-  var q = fract(p * 0.1031);
-  q += dot(q, q.zyx + 31.32);
-  return fract((q.x + q.y) * q.z);
-}
-
-fn noise3(p: vec3f) -> f32 {
-  let i = floor(p);
-  let f = fract(p);
-  let w = f * f * (3.0 - 2.0 * f);
-  let a = mix(hash31(i), hash31(i + vec3f(1.0, 0.0, 0.0)), w.x);
-  let b = mix(hash31(i + vec3f(0.0, 1.0, 0.0)), hash31(i + vec3f(1.0, 1.0, 0.0)), w.x);
-  let c = mix(hash31(i + vec3f(0.0, 0.0, 1.0)), hash31(i + vec3f(1.0, 0.0, 1.0)), w.x);
-  let d = mix(hash31(i + vec3f(0.0, 1.0, 1.0)), hash31(i + vec3f(1.0, 1.0, 1.0)), w.x);
-  return mix(mix(a, b, w.y), mix(c, d, w.y), w.z);
-}
-
-fn smin(a: f32, b: f32, k: f32) -> f32 {
-  let h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
-}
-
-fn rot2(p: vec2f, a: f32) -> vec2f {
-  let c = cos(a);
-  let s = sin(a);
-  return vec2f(c * p.x + s * p.y, -s * p.x + c * p.y);
-}
-
-fn opU(a: vec2f, b: vec2f) -> vec2f {
-  if (b.x < a.x) { return b; }
-  return a;
-}
-
-fn sdEllipsoid(p: vec3f, r: vec3f) -> f32 {
-  let k0 = length(p / r);
-  let k1 = length(p / (r * r));
-  return k0 * (k0 - 1.0) / max(k1, 1e-5);
-}
-
-// a rounded profile: dr and dy are the signed distances to the side and to the caps
-fn sdRound2(dr: f32, dy: f32, r: f32) -> f32 {
-  let q = vec2f(dr, dy) + r;
-  return min(max(q.x, q.y), 0.0) + length(max(q, vec2f(0.0))) - r;
-}
-
-fn angWrap(a: f32) -> f32 {
-  return a - TAU * round(a / TAU);
 }
 
 // ---------------------------------------------------------------- the cup
@@ -313,31 +255,85 @@ fn sdFish(q0: vec3f) -> f32 {
   return d * 0.85;
 }
 
-// one kelp blade: a swaying, twisting ribbon. Returns (distance, across the blade -1..1, along it 0..1)
-fn kelpBlade(p: vec3f, K: vec4f) -> vec3f {
-  let hgt = K.z;
-  let ph = K.w;
-  var q = (p - vec3f(K.x, 0.17, K.y)) / SC;
-  let bound = max(length(q.xz) - 0.15, q.y - hgt - 0.1);
-  if (bound > 0.1) { return vec3f(bound * SC, 0.0, 0.0); }
-  // rooted just under the sand
-  q.y -= (sandH(K.xy) - 0.012 - 0.17) / SC;
-  let s = clamp(q.y / hgt, 0.0, 1.0);
+// Bladderwrack (Fucus vesiculosus). Three fronds fan out from one holdfast. A frond is flat, so its outline,
+// its thickness (rib, bladders) and its colour are baked once into an atlas (bake.wgsl): here a frond is one
+// texture read, pushed out of its plane by a soft bend. Modelled about 0.75 tall, rooted at the origin.
+struct Fuc {
+  d: f32,
+  uv: vec2f,  // where in the atlas the nearest frond was read
+};
+
+// a rotation by a small angle without the trigonometry: good to a thousandth below one radian
+fn rotS(p: vec2f, a: f32) -> vec2f {
+  let a2 = a * a;
+  let s = a * (1.0 - a2 * (0.1666667 - a2 * 0.0083333));
+  let c = 1.0 - a2 * (0.5 - a2 * (0.0416667 - a2 * 0.0013889));
+  return vec2f(c * p.x + s * p.y, -s * p.x + c * p.y);
+}
+
+fn fucus(p0: vec3f, seed: f32) -> Fuc {
+  var o: Fuc;
+  o.uv = vec2f(0.0);
+  let bound = max(length(p0 - vec3f(0.0, 0.36, 0.0)) - 0.66, abs(p0.z) - 0.42);
+  if (bound > 0.1) {
+    o.d = bound;
+    return o;
+  }
+  var p = p0;
   let t = u.time;
-  let off = vec2f(sin(t * 0.9 + ph + s * 2.6), cos(t * 0.7 + ph * 1.7 + s * 2.1)) * vec2f(0.07, 0.05) * s * s
-          + vec2f(sin(s * 5.0 + ph), cos(s * 4.0 + ph * 2.0)) * 0.022 * s;
-  var xz = q.xz - off;
-  xz = rot2(xz, ph * 2.0 + s * 2.2 + sin(t * 0.5 + ph) * 0.35);
-  let w = (0.02 + 0.032 * smoothstep(0.0, 0.35, s))
-        * sqrt(max(1.0 - pow(s, 5.0), 0.0))
-        * (1.0 + 0.2 * sin(s * 26.0 + ph * 3.0));
-  // the blade ruffles: its edges curl one way, then the other
-  xz.y += sin(s * 21.0 + ph) * 0.012 * (xz.x / 0.05) * (xz.x / 0.05);
-  let dx = abs(xz.x) - w;
-  let dz = abs(xz.y) - 0.004;
-  var d = length(max(vec2f(dx, dz), vec2f(0.0))) + min(max(dx, dz), 0.0) - 0.004;
-  d = max(d, q.y - hgt);
-  return vec3f(d * 0.5 * SC, xz.x / max(w, 0.001), s);
+  // the water leans the whole plant, more the higher up
+  let lean = p.y * p.y;
+  p.x += sin(t * 0.8 + seed) * 0.07 * lean;
+  p.z += cos(t * 0.6 + seed * 1.7) * 0.07 * lean;
+
+  // the holdfast
+  var d = sdEllipsoid(p, vec3f(0.04, 0.014, 0.04));
+  for (var j = 0; j < 3; j++) {
+    let fs = seed + f32(j) * 17.0;
+    let ha = hash11(fs * 1.9 + 0.5);
+    let hb = hash11(fs * 2.3 + 4.0);
+    let hc = hash11(fs * 3.1 + 8.0);
+    // where the frond points in the fan, how it is turned on itself, how big it is
+    let size = select(0.78 + 0.2 * hc, 1.0, j == 1);
+    var q = vec3f(rotS(p.xy, -((f32(j) - 1.0) * 0.52 + (ha - 0.5) * 0.3)), p.z);
+    q = vec3f(rotS(q.xz, (hc - 0.5) * 0.9), q.y).xzy / size;
+    // out of its plane: a twist, a curl that the water works on, a ripple across
+    q.z -= (hc - 0.5) * 1.1 * q.x * q.y
+         + ((hb - 0.5) * 0.5 + 0.10 * sin(t * 0.9 + fs)) * q.y * q.y
+         + 0.012 * sin(q.y * 15.0 + fs) * q.x * 6.0;
+    // far from the slab the frond lies in, the slab is answer enough
+    let far = max(abs(q.x) - 0.44, max(max(q.y - 0.78, -0.05 - q.y), abs(q.z) - 0.04));
+    if (far > 0.05) {
+      d = min(d, far * size);
+      continue;
+    }
+    // one of four variants, either way round
+    let tile = floor(ha * 3.999);
+    let x = q.x * select(-1.0, 1.0, hb > 0.5);
+    let lo = vec2f(-TILE_W * 0.5 + 0.004, TILE_Y0 + 0.004);
+    let hi = vec2f(TILE_W * 0.5 - 0.004, TILE_Y0 + TILE_H - 0.004);
+    let c = clamp(vec2f(x, q.y), lo, hi);
+    let beyond = length(vec2f(x, q.y) - c);
+    let uv = (vec2f(tile % 2.0, floor(tile * 0.5)) + vec2f(c.x / TILE_W + 0.5, (c.y - TILE_Y0) / TILE_H)) * 0.5;
+    let g = textureSampleLevel(frondGeo, linearSamp, uv, 0.0).xy;
+    // the baked outline, pushed out to the thickness baked beside it
+    let d2 = select(g.x, length(vec2f(beyond, max(g.x, 0.0))), beyond > 0.0);
+    let dz = abs(q.z) - g.y;
+    let df = (min(max(d2, dz), 0.0) + length(max(vec2f(d2, dz), vec2f(0.0))) - 0.002) * size;
+    if (df < d) {
+      d = df;
+      o.uv = uv;
+    }
+  }
+  o.d = d * 0.62;
+  return o;
+}
+
+// into a plant's own space: unscaled, turned so its fan lies along the wall
+fn fucusLocal(p: vec3f, K: vec4f) -> vec3f {
+  let q = (p - vec3f(K.x, sandH(K.xy) - 0.008, K.y)) / (SC * K.z);
+  let yaw = atan2(K.y, K.x) + 1.5708 + (hash11(K.w * 5.3) - 0.5) * 0.9;
+  return vec3f(rot2(q.xz, yaw), q.y).xzy;
 }
 
 fn sdBubbles(p: vec3f) -> f32 {
@@ -372,8 +368,16 @@ fn mapObjs(p: vec3f) -> vec2f {
     res = opU(res, vec2f(sdShell(p), ID_SHELL));
     res = opU(res, vec2f(sdFish(fishLocal(p)) * SC, ID_FISH));
     res = opU(res, vec2f(sdBubbles(p), ID_BUBBLE));
-    for (var i = 0; i < KELP_N; i++) {
-      res = opU(res, vec2f(kelpBlade(p, KELP[i]).x, ID_KELP + f32(i)));
+    for (var i = 0; i < FUCUS_N; i++) {
+      let K = FUCUS[i];
+      let sz = SC * K.z;
+      // a cheap ball round the plant first: turning the point into its space is not free
+      let ball = length(p - vec3f(K.x, 0.20 + 0.36 * sz, K.y)) - 0.72 * sz;
+      if (ball > 0.06) {
+        res = opU(res, vec2f(ball, ID_KELP + f32(i)));
+        continue;
+      }
+      res = opU(res, vec2f(fucus(fucusLocal(p, K), K.w).d * sz, ID_KELP + f32(i)));
     }
   }
   return res;
@@ -449,6 +453,7 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
   var gloss = 0.1;
   var shin = 40.0;
   var glow = 0.0;
+  var thin = vec3f(0.0);
 
   if (id < ID_SAND + 0.5) {
     let g = noise3(p * 110.0);
@@ -517,17 +522,14 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
     shin = 90.0;
     glow = 0.35 + 0.9 * pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
   } else {
-    let ki = i32(id - ID_KELP + 0.5);
-    let k = kelpBlade(p, KELP[ki]);
-    let pink = (ki % 3) == 2;
-    let lo = select(vec3f(0.05, 0.36, 0.20), vec3f(0.62, 0.14, 0.34), pink);
-    let hi = select(vec3f(0.52, 0.84, 0.22), vec3f(1.0, 0.52, 0.60), pink);
-    alb = mix(lo, hi, smoothstep(0.0, 1.0, k.z));
-    // a darker rib down the middle, lighter edges
-    alb *= 0.78 + 0.32 * smoothstep(0.0, 0.5, abs(k.y));
-    gloss = 0.45;
-    shin = 30.0;
-    glow = 0.12;
+    let K = FUCUS[i32(id - ID_KELP + 0.5)];
+    let q = fucusLocal(p, K);
+    let c = textureSampleLevel(frondCol, linearSamp, fucus(q, K.w).uv, 0.0);
+    alb = c.rgb;
+    gloss = mix(0.22, 0.9, c.a);
+    shin = mix(30.0, 110.0, c.a);
+    // a thin blade lets the light through
+    thin = alb * vec3f(1.5, 1.15, 0.6) * mix(0.9, 0.35, c.a);
   }
 
   let ndl = dot(n, SUN);
@@ -547,6 +549,7 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
   }
   let amb = mix(vec3f(0.30, 0.50, 0.58), vec3f(0.80, 0.97, 1.0), n.y * 0.5 + 0.5) * 0.46 * ao;
   var col = alb * (sun + amb + glow);
+  col += thin * sun * (max(-ndl, 0.0) * 0.9 + 0.12) / max(wrap, 0.25);
   let hv = normalize(SUN - rd);
   col += gloss * pow(max(dot(n, hv), 0.0), shin) * sh;
   col += gloss * 0.22 * pow(1.0 - max(dot(n, -rd), 0.0), 3.0) * vec3f(0.8, 0.95, 1.0);
@@ -690,6 +693,34 @@ fn traceCup(hit: vec3f, rd0: vec3f, n0: vec3f) -> vec3f {
   return col + fog;
 }
 
+// one plant alone on white, lit flat from the front: the shot the reference was taken in
+fn renderStudy(ro: vec3f, rd: vec3f) -> vec3f {
+  let seed = u.pad1;
+  var t = 0.0;
+  var hit = false;
+  for (var i = 0; i < 160; i++) {
+    let d = fucus(ro + rd * t, seed).d;
+    if (d < 0.0005) { hit = true; break; }
+    t += d;
+    if (t > 12.0) { break; }
+  }
+  if (!hit) { return vec3f(1.0); }
+  let p = ro + rd * t;
+  let e = vec2f(0.0008, -0.0008);
+  let n = normalize(
+    e.xyy * fucus(p + e.xyy, seed).d + e.yyx * fucus(p + e.yyx, seed).d +
+    e.yxy * fucus(p + e.yxy, seed).d + e.xxx * fucus(p + e.xxx, seed).d);
+  let c = textureSampleLevel(frondCol, linearSamp, fucus(p, seed).uv, 0.0);
+  let alb = c.rgb;
+  let L = normalize(vec3f(0.35, 0.6, 0.72));
+  let ndl = dot(n, L);
+  var col = alb * (1.0 * clamp(ndl * 0.6 + 0.4, 0.0, 1.0) + 0.45);
+  // lit from behind as well, as on a light table
+  col += alb * vec3f(1.5, 1.15, 0.6) * mix(0.9, 0.35, c.a) * 0.25;
+  col += mix(0.22, 0.9, c.a) * pow(max(dot(n, normalize(L - rd)), 0.0), mix(30.0, 110.0, c.a));
+  return col;
+}
+
 fn render(ro: vec3f, rd: vec3f) -> vec3f {
   let tc = marchCup(ro, rd);
   let ts = hitStrawTop(ro, rd);
@@ -718,6 +749,11 @@ fn render(ro: vec3f, rd: vec3f) -> vec3f {
 fn fs(in: VsOut) -> @location(0) vec4f {
   let aspect = u.res.x / u.res.y;
   let rd = normalize(u.camFwd + u.camRight * (in.ndc.x * aspect * u.fovTan) + u.camUp * (in.ndc.y * u.fovTan));
-  let col = render(u.camPos, rd);
+  var col = vec3f(0.0);
+  if (u.study > 0.5) {
+    col = renderStudy(u.camPos, rd);
+  } else {
+    col = render(u.camPos, rd);
+  }
   return vec4f(clamp(col, vec3f(0.0), vec3f(12.0)), 1.0);
 }

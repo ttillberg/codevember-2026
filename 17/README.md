@@ -2,7 +2,7 @@
 
 2026-11-17
 
-A clear soda cup with a lid and a striped straw, and a small sea in it: a sand bed, a mossy stone, seven kelp blades that sway, a goldfish going round the straw, a turban shell, bubbles, caustics on the bottom. Kawaii on purpose.
+A clear soda cup with a lid and a striped straw, and a small sea in it: a sand bed, a mossy stone, five tufts of bladderwrack that sway, a goldfish going round the straw, a turban shell, bubbles, caustics on the bottom. Kawaii on purpose.
 
 ```sh
 pnpm -C 17 dev
@@ -10,11 +10,12 @@ pnpm -C 17 dev
 
 ## How it is drawn
 
-WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral tonemap (`src/post.wgsl`). No meshes.
+WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral tonemap (`src/post.wgsl`). No meshes. `src/lib.wgsl` is the handful of helpers both shaders share.
 
 - **The cup** is one signed distance field: a tapered body and a lid with a rolled edge. Its wall has no thickness. Water fills it below `WY`, air above.
 - **A ray through the cup** is bent at the wall where there is water behind it (not where there is air: that is the broken straw at the waterline), marched through the inside, mirrored under the water surface when it meets it too flat, and bent again on the way out. Up to five legs.
-- **Inside**: the sand is a height field, the stone and the shell are blended ellipsoids and beads, each kelp blade is a ribbon in a swayed and twisted space, the fish is a handful of ellipsoids in its own space on a circle.
+- **Inside**: the sand is a height field, the stone and the shell are blended ellipsoids and beads, the fish is a handful of ellipsoids in its own space on a circle.
+- **The bladderwrack** (*Fucus vesiculosus*) is three flat fronds from one holdfast. A frond forks three times by folding space, with paired bladders along the rib and lobed tips. It is flat, so its outline, its thickness and its colour are drawn once at start into a 1024² atlas of four variants (`src/bake.wgsl`); in the march a frond is one texture read, pushed out of its plane by a bend the water works on.
 - **Light**: one sun with soft shadows and occlusion from the same field, a tileable caustic (after Dave Hoskins) projected down the sun's direction with its red and blue a little apart. The water's own colour lies thick on the water and thin on the things in it, so they keep their colours.
 - **The glass** mirrors tall light panels that turn with the camera, so it has its streaks from every side. The shadow on the floor is the colour of the water.
 
@@ -22,8 +23,10 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 
 - **Drag**: turn the cup. **Wheel / pinch**: come closer.
 - `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?dpr=1` a lighter frame, `?clean` no title.
+- `?study` one plant alone on white (`&seed=` picks it), `?ty=` the height the camera looks at, `?fps` the frame rate in the corner.
 
 ## Learned
 
 - A march that stops at "close enough for this distance" leaves the entry point outside the solid, and the step inside then exits at once: bands of bare backdrop across the water. The first hit has to be tight.
+- Baking the frond into a texture did not make the frame faster. The cost was never the shape: it is the number of steps a ray takes past thin leaves, times the plants it has to ask at each one.
 - Sand met at the wall is sand in section: it wants the wall's normal and no shadow, not the bed's.

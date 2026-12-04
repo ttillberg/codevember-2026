@@ -1,4 +1,6 @@
+import libWgsl from './lib.wgsl?raw';
 import sceneWgsl from './scene.wgsl?raw';
+import bakeWgsl from './bake.wgsl?raw';
 import postWgsl from './post.wgsl?raw';
 
 const params = new URLSearchParams(location.search);
@@ -19,14 +21,16 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 // the camera orbits the cup
 const FOV_TAN = Math.tan((30 * Math.PI) / 360);
-const TARGET: Vec3 = [0, 1.12, 0];
+// ?study: one plant alone on white, seen from the front (?seed= picks which)
+const STUDY = params.has('study');
+const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY ? 0.38 : 1.12)), 0];
 const cam = {
-  yaw: Number(params.get('yaw') ?? 0.35),
-  pitch: Number(params.get('pitch') ?? 0.2),
-  dist: Number(params.get('dist') ?? 5.8),
+  yaw: Number(params.get('yaw') ?? (STUDY ? 0 : 0.35)),
+  pitch: Number(params.get('pitch') ?? (STUDY ? 0 : 0.2)),
+  dist: Number(params.get('dist') ?? (STUDY ? 1.9 : 5.8)),
   vyaw: 0,
   vpitch: 0,
-  spin: params.has('still') ? 0 : 1, // the slow turn when nobody holds it
+  spin: params.has('still') || STUDY ? 0 : 1, // the slow turn when nobody holds it
 };
 
 async function init() {
@@ -46,7 +50,30 @@ async function init() {
   // ---- scene pass
   const uniforms = new Float32Array(20);
   const ubo = device.createBuffer({ size: uniforms.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const sceneModule = device.createShaderModule({ code: sceneWgsl });
+  // ---- the bladderwrack fronds, drawn once into an atlas the scene reads them back from
+  const ATLAS = 1024;
+  const atlasUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+  const frondGeo = device.createTexture({ size: [ATLAS, ATLAS], format: HDR, usage: atlasUsage });
+  const frondCol = device.createTexture({ size: [ATLAS, ATLAS], format: HDR, usage: atlasUsage });
+  {
+    const module = device.createShaderModule({ code: libWgsl + bakeWgsl });
+    const pipeline = await device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs_bake' },
+      fragment: { module, entryPoint: 'fs_bake', targets: [{ format: HDR }, { format: HDR }] },
+      primitive: { topology: 'triangle-list' },
+    });
+    const enc = device.createCommandEncoder();
+    const p = enc.beginRenderPass({
+      colorAttachments: [frondGeo, frondCol].map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
+    });
+    p.setPipeline(pipeline);
+    p.draw(3);
+    p.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  const sceneModule = device.createShaderModule({ code: libWgsl + sceneWgsl });
   const scenePipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: { module: sceneModule, entryPoint: 'vs' },
@@ -55,7 +82,12 @@ async function init() {
   });
   const sceneBind = device.createBindGroup({
     layout: scenePipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: ubo } }],
+    entries: [
+      { binding: 0, resource: { buffer: ubo } },
+      { binding: 1, resource: sampler },
+      { binding: 2, resource: frondGeo.createView() },
+      { binding: 3, resource: frondCol.createView() },
+    ],
   });
 
   // ---- post passes
@@ -191,12 +223,14 @@ async function init() {
       TARGET[1] + Math.sin(cam.pitch) * dist,
       TARGET[2] + Math.cos(cam.yaw) * cp * dist,
     ];
-    if (pos[1] < 0.06) pos[1] = 0.06;
+    if (pos[1] < 0.06 && !STUDY) pos[1] = 0.06;
     const fwd = norm(sub(TARGET, pos));
     const right = norm(cross(fwd, [0, 1, 0]));
     const up = cross(right, fwd);
     uniforms.set([w, h, time, FOV_TAN], 0);
     uniforms.set(pos, 4);
+    uniforms[7] = STUDY ? 1 : 0;
+    uniforms[11] = Number(params.get('seed') ?? 1);
     uniforms.set(right, 8);
     uniforms.set(up, 12);
     uniforms.set(fwd, 16);
@@ -218,8 +252,19 @@ async function init() {
     device.queue.submit([enc.finish()]);
   }
 
+  // ?fps: the frame rate of the real loop, in the corner
+  const fpsEl = params.has('fps') ? document.body.appendChild(document.createElement('div')) : null;
+  if (fpsEl) fpsEl.style.cssText = 'position:fixed;right:12px;top:12px;font:600 14px ui-monospace,monospace;color:#1c1c1c';
+  let frames = 0;
+  let fpsSince = performance.now();
+
   let last = performance.now();
   function tick(now: number) {
+    if (fpsEl && ++frames && now - fpsSince > 500) {
+      fpsEl.textContent = `${Math.round((frames * 1000) / (now - fpsSince))} fps · ${canvas.width}×${canvas.height}`;
+      frames = 0;
+      fpsSince = now;
+    }
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     update(dt);
