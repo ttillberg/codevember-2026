@@ -311,6 +311,23 @@ pnpm -C 28 dev                                                             # htt
   The settings wheel top right (left of the notes' button) opens a small panel, RESOLUTION 1x 1.5x 2x, the one in use
   filled; `=` goes round the three. The pick is kept for the next visit (`?dpr=` wins over it); never more than 2,
   nor more than the screen has.
+- Lite, on a phone or a tablet (a finger for a pointer; `?lite` to see it on a computer, `?lite=0` for the full one on
+  a phone): the flowers whole only right up close (`FLOWER_LOD.px` 2000, about half the triangles: 0.7M a frame where
+  the full one draws 1.8M), no occlusion, the post chain's blurs with about half the taps (fluff 6, depth of field
+  12, smear 8, bloom 5: `TAPS` in `post.ts`), 2x msaa, quality 1 (3 heroes). The bees'
+  levels by the pixels drawn, not as if at 2x (a 3x phone drawn at 1x gave 650 bees the finer body, not 106). And the
+  script, which is what is slow on a phone: an iPhone 16 Pro stepped 1000 bees in 45 ms (the M2, in WebKit, in 4), its
+  drawing 21. So lite has 600 bees, moves them thirty times a second (`liteDt`), and sets the legs of the small ones
+  less often (`view.thin`: every 4th step, a speck's every 8th, each on its own). At the cpu slowed 4x the script of a
+  frame went from 17 ms to 8.
+- `?perf` (dev only, `src/perf.ts`): on the device itself, what each part costs, in a table: the bees' step and its
+  parts (`hive.profile`: launch, grid, bees and their pose, parting, dispatch, with the pose and without), then the
+  picture drawn and waited for at one view, whole and with each part left out in turn, the blurs off, fewer pixels.
+  `?fps` says under its count what a frame's script took, the buffer, its pixel ratio, lite or full and the chip.
+- The start, at a phone's pace (the cpu slowed 4x): 9.5 s to the first frames, now 5. The bees find room in 120 steps
+  before anyone looks, not 400 (by 60 none is in another on the ground; `?warm=N`). The abdomen's coat and the plush's
+  ground are drawn on the chip and handed to it as they are, the paint and the hair as two textures: read back into
+  one they were drawn on the cpu, two 2048 by 1024 sheets of some 55000 strokes, 2.3 s of it.
 - `?fps` puts a small meter top left (any view, also with `?clean`): frames a second, and the slowest frame of the last half
   second in ms, so a hitch shows even when the average is fine.
 - The comb is left out for now (`?cells` brings it back). The inner ball is close under the outer (0.9 of its radius), with two in ten of the bees. They are seen through the

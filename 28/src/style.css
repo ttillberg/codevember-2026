@@ -172,11 +172,12 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 /* ?fps: the frame meter, top left (shown even with ?clean: it was asked for) */
 .fps {
   position: fixed; z-index: 3; left: max(24px, env(safe-area-inset-left)); top: max(24px, env(safe-area-inset-top)); pointer-events: none;
-  color: #e8e3d6; opacity: 0.8; font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em;
+  color: #e8e3d6; opacity: 0.8; font: 600 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em;
+  white-space: pre-line; max-width: calc(100vw - 150px); padding: 4px 8px; border-radius: 6px; background: rgba(20, 19, 16, 0.55); /* (over the title: a reading has to be read) */
 }
 
 /* a white room: the page's own words go dark */
-.white .sound, .white .fps { color: #1c1a16; }
+.white .sound { color: #1c1a16; }
 
 
 /* the cold open comes up from white */

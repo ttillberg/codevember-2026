@@ -30,7 +30,11 @@ export type Look = {
 /** ?gpu: milliseconds on the graphics chip for each stage of the last frames (Chrome: EXT_disjoint_timer_query_webgl2) */
 export const gpuMs: Record<string, number> = {};
 
-export function makePost(renderer: THREE.WebGLRenderer) {
+/** taps a pixel in each stage: the full set, and the lite one (a phone: about half, a little more grain in the blur) */
+const TAPS = { full: { fluff: 14, dof: 28, smear: 20, bloom: 12 }, lite: { fluff: 6, dof: 12, smear: 8, bloom: 5 } };
+
+export function makePost(renderer: THREE.WebGLRenderer, lite = false) {
+  const taps = lite ? TAPS.lite : TAPS.full;
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const timer = new URLSearchParams(location.search).has('gpu') ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
   const pending: { name: string; query: WebGLQuery }[] = [];
@@ -54,7 +58,7 @@ export function makePost(renderer: THREE.WebGLRenderer) {
   };
   const paper = { value: new THREE.Color(0xe8e3d6) };
   const spread = { value: 3 }; // pixels fur spreads
-  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Number(new URLSearchParams(location.search).get('msaa') ?? 4), depthTexture: new THREE.DepthTexture(1, 1) });
+  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Number(new URLSearchParams(location.search).get('msaa') ?? (lite ? 2 : 4)), depthTexture: new THREE.DepthTexture(1, 1) });
   // The occlusion is soft and slow-changing: ?aores=0.5 draws it at half the size of the picture, a quarter of the pixels (not measured to win much).
   const aoScale = Number(new URLSearchParams(location.search).get('aores') ?? 1) || 1;
   const occlusion = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -164,8 +168,8 @@ export function makePost(renderer: THREE.WebGLRenderer) {
       // onto an eye or a leg beside it only a little
       float take = max(0.2 + 0.3 * clamp(here.a - 1.0, 0.0, 1.0), 1.0 - min(here.a, 1.0));
       float n = 1.0, turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
-      for (int i = 0; i < 14; i++) {
-        float r = sqrt((float(i) + 0.5) / 14.0), a = float(i) * 2.39996 + turn;
+      for (int i = 0; i < ${taps.fluff}; i++) {
+        float r = sqrt((float(i) + 0.5) / ${taps.fluff}.0), a = float(i) * 2.39996 + turn;
         vec4 s = texture2D(tFrame, vUv + vec2(cos(a), sin(a)) * r * uSpread * uPixel);
         float w = clamp(s.a - 1.0, 0.0, 1.0) * (1.0 - 0.6 * r) * take;
         if (w > 0.0) { // (most of the picture has no fur: most taps add nothing)
@@ -212,8 +216,8 @@ export function makePost(renderer: THREE.WebGLRenderer) {
         if (r > 0.7) {
           vec3 sum = col;
           float wsum = 1.0, turn = hash(gl_FragCoord.xy) * 6.2832;
-          for (int i = 0; i < 28; i++) {
-            float f = (float(i) + 0.5) / 28.0, a = float(i) * 2.39996 + turn, rr = sqrt(f) * r;
+          for (int i = 0; i < ${taps.dof}; i++) {
+            float f = (float(i) + 0.5) / ${taps.dof}.0, a = float(i) * 2.39996 + turn, rr = sqrt(f) * r;
             vec4 s = texture2D(tMid, vUv + vec2(cos(a), sin(a)) * rr * uPixel);
             // a sample counts when its own blur reaches this pixel: a sharp one in front does not bleed into a blur behind
             float w = clamp(coc(s.a) - rr + 1.0, 0.0, 1.0);
@@ -236,19 +240,19 @@ export function makePost(renderer: THREE.WebGLRenderer) {
           if (px > 1.0) {
             vec3 m = vec3(0.0);
             float jitter = hash(gl_FragCoord.xy + 3.7);
-            for (int i = 0; i < 20; i++) m += texture2D(tMid, vUv + vel * ((float(i) + jitter) / 20.0 - 0.5)).rgb;
-            col = mix(col, m / 20.0, smoothstep(1.0, 3.0, px));
+            for (int i = 0; i < ${taps.smear}; i++) m += texture2D(tMid, vUv + vel * ((float(i) + jitter) / ${taps.smear}.0 - 0.5)).rgb;
+            col = mix(col, m / ${taps.smear}.0, smoothstep(1.0, 3.0, px));
           }
         }
       }
       if (uLook > 0.0) {
         // bloom: the bright parts spill a little
         vec3 glow = vec3(0.0);
-        for (int i = 0; i < 12; i++) {
-          float a = float(i) * 2.39996, rr = uBloomR * (0.3 + 0.7 * float(i) / 12.0);
+        for (int i = 0; i < ${taps.bloom}; i++) {
+          float a = float(i) * 2.39996, rr = uBloomR * (0.3 + 0.7 * float(i) / ${taps.bloom}.0);
           glow += max(texture2D(tMid, vUv + vec2(cos(a), sin(a)) * rr * uPixel).rgb - vec3(0.8), 0.0);
         }
-        vec3 c = col + glow * (uBloom / 12.0) * vec3(1.0, 0.82, 0.55);
+        vec3 c = col + glow * (uBloom / ${taps.bloom}.0) * vec3(1.0, 0.82, 0.55);
         // in display space: an S curve, shadows to blue (to brown with the light on), highlights to amber, a vignette, grain
         vec3 g = pow(max(c, 0.0), vec3(1.0 / 2.2));
         g = mix(g, g * g * (3.0 - 2.0 * g), 0.22);

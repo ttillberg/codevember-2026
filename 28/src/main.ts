@@ -16,14 +16,17 @@ import { makeLabels, type Labels } from './labels';
 import { makeFlowers, seeded, meadowSpecies, complete, LAYOUT, FLOWER_LOD, flowerCull, flowerTime, flowerCam, flowerPaper, flowerPaperDrawn, MEADOW, SAVED, SAVED_V, type Saved, type Species } from './flowers';
 
 const query = new URLSearchParams(location.search);
-// The hive is where it lands: 2000 bees on a ball (hive.ts), ?hive=N for another number. ?detail is the one bee on its bench.
-const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || 1000;
+// Lite, on a phone or a tablet (a finger for a pointer; ?lite to see it here, ?lite=0 for the full one there): the
+// flowers whole only up close, no occlusion, the post chain's blurs with fewer taps, 2x msaa, 3 heroes
+const LITE = query.has('lite') ? query.get('lite') !== '0' : matchMedia('(pointer: coarse)').matches;
+// The hive is where it lands: 1000 bees on a ball (hive.ts; 600 lite), ?hive=N for another number. ?detail is the one bee on its bench.
+const crowd = query.has('detail') ? 0 : Number(query.get('hive')) || (LITE ? 600 : 1000); // (lite: a phone steps 600 in the time)
 // ?turn=N: how fast the ball turns about its axis, the camera still (6 degrees a second at 1; 0.5 is a turn in two minutes; 0 for none)
 const TURN = Number(query.get('turn') ?? (crowd === 1 ? 0 : 0.5)); // (one bee, for looking at, holds still)
 // What the post chain does, live (the `post` section of the bench; ?dof=, ?ssao=, ?look=, ?debug= are where they start)
 const tune = {
   dof: Number(query.get('dof') ?? (crowd ? 1 : 0)), // blur away from the focus, 0 none
-  ssao: Number(query.get('ssao') ?? (crowd ? 1.8 : 0)), // dark in creases
+  ssao: Number(query.get('ssao') ?? (crowd && !LITE ? 1.8 : 0)), // dark in creases (none lite)
   look: Number(query.get('look') ?? (crowd ? 0.2 : 0)), // the colour grade, bloom and vignette (half what it was: less is more)
   focus: 0, // cm, moved from where it is (the bees' backs on the ball): plus further from the camera (the hive too: the ball and its bees always sharp)
   dim: crowd > 1 && query.has('dark') ? 1 : 0, // how dark what is far from the hive goes (only in the warm dark room)
@@ -38,6 +41,7 @@ let meadow: ReturnType<typeof makeFlowers> | undefined; // (the flowers round th
 let meadowSaved: Saved | undefined; // (in dev, what the flower lab saved, if it did: its seed, species and layout)
 let meadowRadii = Number(query.get('meadow')) || MEADOW; // (?meadow=: so many radii of the ball out)
 if (query.has('flowerlod')) FLOWER_LOD.px = Number(query.get('flowerlod')); // (?flowerlod=N: whole from N px tall, 0 all whole)
+else if (LITE) FLOWER_LOD.px = 2000; // (lite: whole only right up close, half the triangles)
 if (query.get('cull') === '0') flowerCull.value = 0; // (?cull=0: every flower drawn, those behind the camera too)
 /** the meadow's species as tuned on the panel (?debug): each one's stem, flowers and how many of it, times as set,
  * and whether it is alone (solo) or gone (mute; both only shown, the meadow the same) */
@@ -325,7 +329,7 @@ function step(dt: number) {
 let body: THREE.Mesh | undefined;
 let eyes: THREE.Mesh | undefined;
 let root: THREE.Object3D | undefined;
-let coatPicture: THREE.Texture | undefined, plushPicture: THREE.Texture | undefined; // painted once, whoever asks
+let coatPicture: { paint: THREE.Texture; relief: THREE.Texture } | undefined, plushPicture: typeof coatPicture; // painted once, whoever asks
 // The hair as modelled is a clean yellow gold; a bee's is deeper, amber and honey, and dark at the root. One grade
 // over everything that is hair (the painted coats, the shells, the tufts, the hairs): how much of its colour it
 // keeps, how bright, and how far towards amber. ?grade=0.85,0.62,0.2. And hair glows where light comes through it,
@@ -371,7 +375,7 @@ function abdomenCoat() {
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
-    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    const ctx = c.getContext('2d')!; // (drawn on the chip and handed to it as it is: never read back, which drew it all on the cpu)
     ctx.fillStyle = fill;
     ctx.fillRect(0, 0, W, H);
     return ctx;
@@ -451,16 +455,19 @@ function abdomenCoat() {
     }
   }
 
-  const rgb = paint.getImageData(0, 0, W, H).data, hair = relief.getImageData(0, 0, W, H).data;
-  for (let i = 0; i < rgb.length; i += 4) rgb[i + 3] = hair[i];
-  const texture = new THREE.DataTexture(new Uint8Array(rgb.buffer), W, H, THREE.RGBAFormat);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
+  return { paint: canvasTexture(paint, true), relief: canvasTexture(relief, true, false) };
+}
+
+/** a canvas as it is, as a texture (the colour sRGB; the relief, how much hair, as data) */
+function canvasTexture(ctx: CanvasRenderingContext2D, repeat: boolean, colour = true) {
+  const texture = new THREE.CanvasTexture(ctx.canvas);
+  texture.flipY = false; // (as the data it was before: row 0 at v 0)
+  if (colour) texture.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) texture.wrapS = THREE.RepeatWrapping;
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  texture.needsUpdate = true;
   return texture;
 }
 
@@ -478,11 +485,11 @@ function prng(seed: number) {
   };
 }
 
-function sheet(W: number, H: number, fill?: string) {
+function sheet(W: number, H: number, fill?: string, read = true) {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const ctx = c.getContext('2d', { willReadFrequently: read })!; // (one never read back is drawn on the chip)
   if (fill) {
     ctx.fillStyle = fill;
     ctx.fillRect(0, 0, W, H);
@@ -525,7 +532,7 @@ function sliver(ctx: CanvasRenderingContext2D, x: number, y: number, tx: number,
 // (which is backwards on the thorax and down the face), the rearmost first, with the dark between them.
 function plushGround() {
   const W = 2048, H = 1024, rand = prng(2812);
-  const paint = sheet(W, H, SHADE), relief = sheet(W, H, '#000');
+  const paint = sheet(W, H, SHADE, false), relief = sheet(W, H, '#000', false);
   const locks = Array.from({ length: 2100 }, () => ({ x: rand() * W, y: rand() * H - 40, reach: 46 + rand() * 64, lean: (rand() - 0.5) * 0.9, hairs: 9 + Math.floor(rand() * 9) }));
   locks.sort((a, b) => b.y - a.y);
   for (const lock of locks) {
@@ -542,7 +549,7 @@ function plushGround() {
       }
     }
   }
-  return asTexture(paint, relief, true);
+  return { paint: canvasTexture(paint, true), relief: canvasTexture(relief, true, false) };
 }
 
 // The tufts: four of them side by side, each a lock of hairs from a broad root (the top of the picture) to a
@@ -611,7 +618,7 @@ const LOD = {
 // targets in each, the geometry swapped under the same meshes by those same pixels: whole while it has hairs, then
 // 4 000 triangles, then 670, then 124. Tufts only on the whole one: they were grown on it. ?level=2 holds one.
 // The hive starts at 2 (a crowd is seen small, and 4 spent 25 frames a second on an M2); the one bee at what was last set.
-let quality = [1, 2, 4].includes(Number(query.get('q'))) ? Number(query.get('q')) : crowd ? 2 : Number(stored('bee-q')) || 4;
+let quality = [1, 2, 4].includes(Number(query.get('q'))) ? Number(query.get('q')) : crowd ? (LITE ? 1 : 2) : Number(stored('bee-q')) || 4;
 const FILES = ['bee.glb', 'bee-low.glb', 'bee-tiny.glb', 'bee-speck.glb'];
 const BODY_LOD = [240, 90, 28]; // pixels to a cm under which the next sparser is enough
 const BODY_NAME = ['whole', 'low', 'tiny', 'speck'];
@@ -1184,8 +1191,12 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
         // plate a point is (the file says, in uv), with the hairs' relief. The back of the thorax gets its
         // dusting of glints.
         // The thorax and the head wear the plush's ground the same way, in the tone of the hair that grows there.
-        shader.uniforms.uCoat = { value: (coatPicture ??= abdomenCoat()) };
-        shader.uniforms.uPlush = { value: (plushPicture ??= plushGround()) };
+        coatPicture ??= abdomenCoat();
+        plushPicture ??= plushGround();
+        shader.uniforms.uCoat = { value: coatPicture.paint };
+        shader.uniforms.uCoatHair = { value: coatPicture.relief };
+        shader.uniforms.uPlush = { value: plushPicture.paint };
+        shader.uniforms.uPlushHair = { value: plushPicture.relief };
         shader.uniforms.uBare = bare;
         shader.uniforms.uNoise = { value: noiseTexture() };
         shader.uniforms.uGrade = grade;
@@ -1195,7 +1206,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
             varying float vHairy, vAo;
             varying vec2 vPlate, vCoat;
             varying vec3 vRest0, vTone;
-            uniform sampler2D uCoat, uPlush;${GRADE}
+            uniform sampler2D uCoat, uPlush, uCoatHair, uPlushHair;${GRADE}
             uniform float uBare;
             float beeRelief = 0.0, beeHair = 0.0, beeDust = 0.0, beeGlow = 0.0, beeGrain = 0.5, beeScutum = 0.0;
             float bh1(float n) { return fract(sin(n * 91.345) * 47453.5453); }
@@ -1216,7 +1227,7 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               vec2 spotUv = vec2(girth, (plateK + plateU) / 6.0);
               vec2 gx = vec2(abs(dFdx(girth)) < abs(dFdx(other)) ? dFdx(girth) : dFdx(other), dFdx(spotUv.y));
               vec2 gy = vec2(abs(dFdy(girth)) < abs(dFdy(other)) ? dFdy(girth) : dFdy(other), dFdy(spotUv.y));
-              vec4 coat = textureGrad(uCoat, spotUv, gx, gy);
+              vec4 coat = vec4(textureGrad(uCoat, spotUv, gx, gy).rgb, textureGrad(uCoatHair, spotUv, gx, gy).r);
               beeHair = coat.a;
               beeRelief = coat.a * 0.0012;
               // (the bands' hair is the most amber on a bee: the picture is painted paler than that)
@@ -1236,7 +1247,8 @@ new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}${FILES[first]}`).then(as
               float other = fract(girth + 0.5);
               vec2 gx = vec2(abs(dFdx(girth)) < abs(dFdx(other)) ? dFdx(girth) : dFdx(other), dFdx(lower));
               vec2 gy = vec2(abs(dFdy(girth)) < abs(dFdy(other)) ? dFdy(girth) : dFdy(other), dFdy(lower));
-              vec4 ground = textureGrad(uPlush, vec2(girth, clamp(lower, 0.0, 1.0)), gx, gy);
+              vec2 groundUv = vec2(girth, clamp(lower, 0.0, 1.0));
+              vec4 ground = vec4(textureGrad(uPlush, groundUv, gx, gy).rgb, textureGrad(uPlushHair, groundUv, gx, gy).r);
               // all of it where the fur is plush; on the polished back only a thin showing of its hairs
               float coated = max(smoothstep(0.1, 0.6, vCoat.y), ground.a * 0.25) * step(0.05, vCoat.x);
               // from far the tufts and hairs over it are gone (uBare), and their colour with them: then the ground
@@ -2144,7 +2156,7 @@ function lightButton() {
 // page's and may not be graded. ?fluff=0 draws straight to the window; ?dof=, ?ssao= and ?look= are how much (0 off,
 // 1 as it is in a crowd) of the others, for either.
 const FLUFF = Number(query.get('fluff') ?? 1);
-const post = FLUFF > 0 ? makePost(renderer) : undefined;
+const post = FLUFF > 0 ? makePost(renderer, LITE) : undefined;
 const paper = post?.paper ?? { value: new THREE.Color(0xe8e3d6) };
 flowerPaper.value = paper.value; // (a stem fades into the paper at its root: by alpha through the post chain, else into its colour)
 flowerPaperDrawn.value = post ? 0 : 1;
@@ -2249,8 +2261,11 @@ function cost(t: number) {
   since = t;
 }
 
-// ?fps: a meter in the corner, frames a second and the slowest frame of the last half second
-let meter: HTMLElement | undefined, meterFrames = 0, meterSince = 0, meterWorst = 0;
+// ?fps: a meter in the corner, frames a second and the slowest frame of the last half second; under it what a
+// frame's script took (much less than the frame: the chip is what is slow), the buffer drawn, its pixel ratio, lite or
+// full, and the chip by name where the browser tells it (a phone's reading says what to cut)
+let meter: HTMLElement | undefined, meterFrames = 0, meterSince = 0, meterWorst = 0, meterJs = 0, jsFrom = 0;
+let meterChip = '';
 if (query.has('fps') || query.has('gpu')) {
   meter = document.createElement('div');
   meter.className = 'fps';
@@ -2261,13 +2276,20 @@ function fpsMeter(t: number, ms: number) {
   meterWorst = Math.max(meterWorst, ms);
   if (t - meterSince < 500) return;
   const chip = Object.entries(gpuMs).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ');
-  meter!.textContent = `${Math.round((meterFrames * 1000) / (t - meterSince))} fps · worst ${Math.round(meterWorst)} ms${chip ? ` · gpu ms: ${chip}` : ''}`;
+  if (!meterChip) {
+    const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+    meterChip = String((info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER)).replace(/^ANGLE \(|\)$/g, '').slice(0, 48);
+  }
+  const fps = Math.round((meterFrames * 1000) / (t - meterSince)), size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  meter!.textContent = `${fps} fps · worst ${Math.round(meterWorst)} ms · js ${(meterJs / meterFrames).toFixed(1)} ms${chip ? ` · gpu ms: ${chip}` : ''}\n`
+    + `${size.x}×${size.y} @${renderer.getPixelRatio()} · ${LITE ? 'lite' : 'full'} · ${hive?.count ?? 0} bees · ${meterChip}`;
   meterFrames = 0;
   meterWorst = 0;
+  meterJs = 0;
   meterSince = t;
 }
 
-let last = performance.now();
+let last = performance.now(), liteDt = 0;
 /** the notes, their button (top right, by the sound's), i, and the pointer over the picture for the one it is on */
 function startNotes(h: Hive) {
   notes = makeLabels(h, !query.has('black') && !query.has('dark'), notesOn);
@@ -2288,7 +2310,7 @@ function startNotes(h: Hive) {
   canvas.addEventListener('pointerleave', () => notes!.hover(null));
 }
 function frame(t: number) {
-  if (meter) fpsMeter(t, t - last);
+  if (meter) fpsMeter(t, t - last), (jsFrom = performance.now());
   const dt = Math.min(0.05, (t - last) / 1000);
   last = t;
   const fielding = !!field?.on.value;
@@ -2296,14 +2318,22 @@ function frame(t: number) {
   else if (hive) {
     // what each bee wears is by where the camera is, which has moved even if they have not
     hive.view.camera = camera;
-    hive.view.height = canvas.clientHeight * Math.min(window.devicePixelRatio, 2); // (what a 2x screen shows: the levels do not change with the pixel ratio the hive is drawn at)
+    hive.view.thin = LITE;
+    // (what a 2x screen shows: the levels do not change with the pixel ratio the hive is drawn at; lite, a phone, by
+    // the pixels it is drawn in: a 3x phone drawn at 1x gave 650 bees the finer body where 106 had it)
+    hive.view.height = LITE ? renderer.domElement.height : canvas.clientHeight * Math.min(window.devicePixelRatio, 2);
     hive.view.quality = 4; // (the crowd's bodies and coats are by size alone: at 2 the bees near the camera lost their fur. The quality is for the heroes)
     hive.view.force = held;
     // who is a hero is settled before the crowd is filled: a bee let go after it was filled would be in neither for a frame
     if (heroTick++ % 6 === 0) chooseHeroes();
     snapTick();
     if (paused) hive.refresh();
-    else hive.step(dt * slowNow), (sceneT += dt * slowNow); // (slowed, or held, in the dance's bullet time)
+    else if (LITE) {
+      // (lite: the bees moved thirty times a second, not sixty; a phone's script is what is slow)
+      liteDt += dt * slowNow;
+      sceneT += dt * slowNow;
+      if (liteDt >= 1 / 40) hive.step(liteDt), (liteDt = 0);
+    } else hive.step(dt * slowNow), (sceneT += dt * slowNow); // (slowed, or held, in the dance's bullet time)
     lighting(dt);
     buzz?.update(THREE.MathUtils.clamp(1 - (camera.position.distanceTo(controls.target) / hive.radius - 1.06) / 1.4, 0, 1), lightOn.value, paused);
     placeHeroes(dt);
@@ -2320,6 +2350,7 @@ function frame(t: number) {
     fieldFocus = field!.fly(camera, dt, paused);
     flowerTime.value = sceneT;
     draw();
+    if (meter) meterJs += performance.now() - jsFrom;
     return requestAnimationFrame(frame);
   }
   choreograph();
@@ -2342,6 +2373,7 @@ function frame(t: number) {
   scaleFollows();
   draw();
   tally();
+  if (meter) meterJs += performance.now() - jsFrom;
   requestAnimationFrame(frame);
 }
 
@@ -4275,6 +4307,7 @@ requestAnimationFrame(frame);
 
 // for looking at it from a hidden tab, where frames barely tick: step and draw by hand
 if (import.meta.env.DEV) {
+  if (query.has('perf')) void import('./perf').then((m) => m.perf()); // (?perf: what each part costs, on the device)
   Object.assign(window, {
     bee: {
       pose,
@@ -4306,6 +4339,15 @@ if (import.meta.env.DEV) {
       },
       /** how many bees are heroes now (the nearest, with hair) */
       heroes: () => heroes.size,
+      gpu: () => ({ ...gpuMs }), // (?gpu: the chip's ms a stage, as last read)
+      tune, // (the post chain's settings, live)
+      /** draw at so many pixels to a pixel (not kept); what it was */
+      scale(dpr: number) {
+        const was = dprCap;
+        dprCap = dpr;
+        resize();
+        return was;
+      },
       field: () => field, // (the field, when made: g)
       overlaps: () => hive?.overlaps(),
       lens: () => void (lensClock = lensNext), // (a bee onto the lens now)

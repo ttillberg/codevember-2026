@@ -20,12 +20,13 @@ export const lightOn = { value: 1 };
 export type Hive = {
   group: THREE.Group; step(dt: number): void; count: number; layers: number; away(): number; lofi(i: number): boolean;
   refresh(): void; // choose the levels and fill the buckets again, without moving anyone (the camera moved)
+  profile(n: number, withPose: boolean): Record<string, number>; // (?perf: ms a step in each part of it)
   /** what the crowd is drawn for: where the camera is, how many device pixels high the picture is, the quality
    * (1, 2, 4: so many fourths of the pixels a level wants are spent), and a level to hold (1 to 3, or -1) */
   view: {
     camera: THREE.Camera | undefined; height: number; quality: number; force: number; hideAir: boolean; airShown: number;
     groundAt: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean | number) | null; groundWeight: number; groundSpeed: number; groundSpare: boolean;
-    airAt: ((i: number, place: THREE.Vector3) => boolean | number) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean;
+    airAt: ((i: number, place: THREE.Vector3) => boolean | number) | null; airWeight: number; airLock: boolean; bar: number | null; airTime: number; noLaunch: boolean; thin: boolean;
     snapGround: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapAir: ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean) | null; snapWeight: number;
     order: number; groundOrder: number; motif: number;
     forage: { heads: THREE.Vector3[]; headNow?: (j: number, out: THREE.Vector3) => THREE.Vector3; faces: THREE.Vector3[]; colours?: THREE.Color[] } | null;
@@ -1617,75 +1618,80 @@ export function makeHive(
   /** a bee's pose: its row of weights, and where it stands */
   function pose(b: (typeof bees)[number]) {
     // ---- its pose: a row of weights
-    const slab = slabs[b.layer], weights = slab.weights, o = b.slot * row;
-    weights.fill(0, o, o + row);
-    weights[o] = 1;
-    const g = b.gait, turned = clamp(b.turn / 1.6, -1, 1);
-    const c = Math.cos(b.phase), sway = Math.sin(b.phase), tuck = b.fly > 0.01 ? 0.5 * b.fly : 0; // (flying: the legs trail)
-    for (const leg of LEG) {
-      const cs = leg.tripod ? c : -c, sn = leg.tripod ? sway : -sway; // (the other tripod is half a turn on)
-      weights[o + leg.fwd] = Math.max(0, cs) * 0.8 * g;
-      weights[o + leg.back] = Math.max(Math.max(0, -cs) * 0.8 * g, tuck);
-      weights[o + leg.lift] = Math.max(0, -sn) * 0.8 * g;
-    }
-    // cleaning its face with one front foot and then the other
-    if (b.groomer && b.still > 0.01) {
-      const wipe = Math.sin(t * 5 + b.seed);
-      weights[o + X.flLift] = Math.max(0, wipe) * 0.9 * b.still;
-      weights[o + X.frLift] = Math.max(0, -wipe) * 0.9 * b.still;
-      weights[o + X.headDown] = 0.35 * b.still;
-    }
-    // the body bends into a turn, and sways as it walks; standing, the head looks about
-    const look = Math.sin(t * 0.9 + b.seed * 3) * b.still * (b.groomer ? 0.2 : 0.8);
-    weights[o + X.abdomenLeft] = Math.max(0, sway) * 0.25 * g + Math.max(0, turned) * 0.5;
-    weights[o + X.abdomenRight] = Math.max(0, -sway) * 0.25 * g + Math.max(0, -turned) * 0.5;
-    weights[o + X.headLeft] = clamp(Math.max(0, turned) * 0.6 + Math.max(0, look), 0, 1);
-    weights[o + X.headRight] = clamp(Math.max(0, -turned) * 0.6 + Math.max(0, -look), 0, 1);
-    weights[o + X.headTilt] = Math.max(0, Math.sin(t * 0.6 + b.seed * 5)) * 0.4 * b.still;
-    weights[o + X.abdomenStretch] = 0.12 + 0.1 * Math.sin(t * 3.1 + b.seed); // it breathes with its abdomen
-    weights[o + X.abdomenDown] = 0.12 * (1 - b.down) + 0.25 * b.fly;
-    weights[o + X.abdomenUp] = 0.35 * b.down + 0.55 * b.fan;
-    weights[o + X.headDown] = Math.max(weights[o + X.headDown], 0.75 * b.down);
-    weights[o + X.tongue] = b.down * Math.max(0, Math.sin(t * 1.3 + b.seed)) * 0.7;
-    // antennae never still: feeling ahead as it walks, down into the cell as it looks
-    const quick = 5 + (b.seed % 3);
-    weights[o + X.antLUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed)) * (1 - b.down);
-    weights[o + X.antRUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed + 2)) * (1 - b.down);
-    weights[o + X.antLOut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2);
-    weights[o + X.antROut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2 + 1.4);
-    weights[o + X.antLDown] = 0.8 * b.down;
-    weights[o + X.antRDown] = 0.8 * b.down;
-    // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
-    // (a beat a screen can show: at 13 a second, at 30 or 20 frames a second, a wing was in the other place every frame, a strobe)
-    const beat = (b.air ? ta : t) * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat); // (a wing in the air beats on the air's clock)
-    const open = Math.max(b.fan, b.fly);
-    weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
-    weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
-    for (const wing of WING) {
-      // a flying bee's wings are open and stirring, not swung from one end to the other: a blur, as it is seen
-      weights[o + wing.up] = Math.max(0, sb) * 0.6 * b.fan + b.fly * (0.45 + 0.3 * sb);
-      weights[o + wing.down] = Math.max(0, -sb) * 0.3 * b.fan + b.fly * (0.2 - 0.15 * sb);
-      weights[o + wing.twist] = cb * (0.6 * b.fan + 0.35 * b.fly);
-    }
-    weights[o + X.pollen] = b.pollen;
-    if (b.mode === 1 || b.mode === 3) {
-      // in the tunnel: wings flat down its back, the abdomen wriggling it along; going in, feeling ahead and down;
-      // coming up, its antennae out over the lip, and, stopped there, its head turning this way and that
-      const wr = Math.sin(b.phase * 0.5);
-      weights[o + X.abdomenLeft] = Math.max(0, wr) * 0.6;
-      weights[o + X.abdomenRight] = Math.max(0, -wr) * 0.6;
-      weights[o + X.wingLFold] = weights[o + X.wingRFold] = 1;
-      if (b.mode === 1) {
-        weights[o + X.headDown] = 0.45;
-        weights[o + X.antLDown] = weights[o + X.antRDown] = 0.6;
-        weights[o + X.antLUp] = weights[o + X.antRUp] = 0;
-      } else {
-        const peek = b.peek > t ? 1 : 0, turn = Math.sin(t * 2.2 + b.seed) * peek;
-        weights[o + X.headLeft] = Math.max(0, turn) * 0.9;
-        weights[o + X.headRight] = Math.max(0, -turn) * 0.9;
-        weights[o + X.antLUp] = 0.5 + 0.4 * Math.sin(t * 9 + b.seed);
-        weights[o + X.antRUp] = 0.5 + 0.4 * Math.sin(t * 9 + b.seed + 2);
-        weights[o + X.antLOut] = weights[o + X.antROut] = 0.5;
+    // (view.thin, a phone: a bee drawn small has its legs set every 4th step, a speck every 8th, each on its own step)
+    const every = view.thin && !b.hero ? (b.lv >= 3 ? 7 : b.lv === 2 ? 3 : 0) : 0;
+    const g = b.gait;
+    if (!every || ((b.id + frameNo) & every) === 0) {
+      const slab = slabs[b.layer], weights = slab.weights, o = b.slot * row;
+      weights.fill(0, o, o + row);
+      weights[o] = 1;
+      const turned = clamp(b.turn / 1.6, -1, 1);
+      const c = Math.cos(b.phase), sway = Math.sin(b.phase), tuck = b.fly > 0.01 ? 0.5 * b.fly : 0; // (flying: the legs trail)
+      for (const leg of LEG) {
+        const cs = leg.tripod ? c : -c, sn = leg.tripod ? sway : -sway; // (the other tripod is half a turn on)
+        weights[o + leg.fwd] = Math.max(0, cs) * 0.8 * g;
+        weights[o + leg.back] = Math.max(Math.max(0, -cs) * 0.8 * g, tuck);
+        weights[o + leg.lift] = Math.max(0, -sn) * 0.8 * g;
+      }
+      // cleaning its face with one front foot and then the other
+      if (b.groomer && b.still > 0.01) {
+        const wipe = Math.sin(t * 5 + b.seed);
+        weights[o + X.flLift] = Math.max(0, wipe) * 0.9 * b.still;
+        weights[o + X.frLift] = Math.max(0, -wipe) * 0.9 * b.still;
+        weights[o + X.headDown] = 0.35 * b.still;
+      }
+      // the body bends into a turn, and sways as it walks; standing, the head looks about
+      const look = Math.sin(t * 0.9 + b.seed * 3) * b.still * (b.groomer ? 0.2 : 0.8);
+      weights[o + X.abdomenLeft] = Math.max(0, sway) * 0.25 * g + Math.max(0, turned) * 0.5;
+      weights[o + X.abdomenRight] = Math.max(0, -sway) * 0.25 * g + Math.max(0, -turned) * 0.5;
+      weights[o + X.headLeft] = clamp(Math.max(0, turned) * 0.6 + Math.max(0, look), 0, 1);
+      weights[o + X.headRight] = clamp(Math.max(0, -turned) * 0.6 + Math.max(0, -look), 0, 1);
+      weights[o + X.headTilt] = Math.max(0, Math.sin(t * 0.6 + b.seed * 5)) * 0.4 * b.still;
+      weights[o + X.abdomenStretch] = 0.12 + 0.1 * Math.sin(t * 3.1 + b.seed); // it breathes with its abdomen
+      weights[o + X.abdomenDown] = 0.12 * (1 - b.down) + 0.25 * b.fly;
+      weights[o + X.abdomenUp] = 0.35 * b.down + 0.55 * b.fan;
+      weights[o + X.headDown] = Math.max(weights[o + X.headDown], 0.75 * b.down);
+      weights[o + X.tongue] = b.down * Math.max(0, Math.sin(t * 1.3 + b.seed)) * 0.7;
+      // antennae never still: feeling ahead as it walks, down into the cell as it looks
+      const quick = 5 + (b.seed % 3);
+      weights[o + X.antLUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed)) * (1 - b.down);
+      weights[o + X.antRUp] = (0.35 + 0.35 * Math.sin(t * quick + b.seed + 2)) * (1 - b.down);
+      weights[o + X.antLOut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2);
+      weights[o + X.antROut] = 0.3 + 0.3 * Math.sin(t * 2.3 + b.seed * 2 + 1.4);
+      weights[o + X.antLDown] = 0.8 * b.down;
+      weights[o + X.antRDown] = 0.8 * b.down;
+      // wings folded over the back, none quite alike; a fanning bee opens and beats them where it stands
+      // (a beat a screen can show: at 13 a second, at 30 or 20 frames a second, a wing was in the other place every frame, a strobe)
+      const beat = (b.air ? ta : t) * 6.2832 * 9 + b.seed, sb = Math.sin(beat), cb = Math.cos(beat); // (a wing in the air beats on the air's clock)
+      const open = Math.max(b.fan, b.fly);
+      weights[o + X.wingLFold] = clamp(b.fold + b.askew, 0, 1) * (1 - open);
+      weights[o + X.wingRFold] = clamp(b.fold - b.askew, 0, 1) * (1 - open);
+      for (const wing of WING) {
+        // a flying bee's wings are open and stirring, not swung from one end to the other: a blur, as it is seen
+        weights[o + wing.up] = Math.max(0, sb) * 0.6 * b.fan + b.fly * (0.45 + 0.3 * sb);
+        weights[o + wing.down] = Math.max(0, -sb) * 0.3 * b.fan + b.fly * (0.2 - 0.15 * sb);
+        weights[o + wing.twist] = cb * (0.6 * b.fan + 0.35 * b.fly);
+      }
+      weights[o + X.pollen] = b.pollen;
+      if (b.mode === 1 || b.mode === 3) {
+        // in the tunnel: wings flat down its back, the abdomen wriggling it along; going in, feeling ahead and down;
+        // coming up, its antennae out over the lip, and, stopped there, its head turning this way and that
+        const wr = Math.sin(b.phase * 0.5);
+        weights[o + X.abdomenLeft] = Math.max(0, wr) * 0.6;
+        weights[o + X.abdomenRight] = Math.max(0, -wr) * 0.6;
+        weights[o + X.wingLFold] = weights[o + X.wingRFold] = 1;
+        if (b.mode === 1) {
+          weights[o + X.headDown] = 0.45;
+          weights[o + X.antLDown] = weights[o + X.antRDown] = 0.6;
+          weights[o + X.antLUp] = weights[o + X.antRUp] = 0;
+        } else {
+          const peek = b.peek > t ? 1 : 0, turn = Math.sin(t * 2.2 + b.seed) * peek;
+          weights[o + X.headLeft] = Math.max(0, turn) * 0.9;
+          weights[o + X.headRight] = Math.max(0, -turn) * 0.9;
+          weights[o + X.antLUp] = 0.5 + 0.4 * Math.sin(t * 9 + b.seed);
+          weights[o + X.antRUp] = 0.5 + 0.4 * Math.sin(t * 9 + b.seed + 2);
+          weights[o + X.antLOut] = weights[o + X.antROut] = 0.5;
+        }
       }
     }
 
@@ -1791,7 +1797,16 @@ export function makeHive(
     if (now.colours?.length) tintPatches(now.colours);
   }
   let frameNo = 0;
+  /** ms spent in each part of the step, summed since last cleared (?perf reads it: on a phone there is no profiler) */
+  const timing: Record<string, number> = {};
+  let mark = 0;
+  const lap = (name: string) => {
+    const now = performance.now();
+    timing[name] = (timing[name] ?? 0) + now - mark;
+    mark = now;
+  };
   function simulate(dt: number, withPose = true) {
+    mark = performance.now();
     t += dt;
     frameNo++;
     landed.length = 0;
@@ -1824,6 +1839,7 @@ export function makeHive(
         }
       }
     }
+    lap('launch');
     holeUp.fill(0);
     holeNext.fill(-1);
     holeWall.fill(-1);
@@ -1845,6 +1861,7 @@ export function makeHive(
       }
       list.push(i);
     }
+    lap('grid');
 
     for (let i = 0; i < bees.length; i++) {
       const b = bees[i];
@@ -1935,8 +1952,11 @@ export function makeHive(
 
       if (withPose) pose(b);
     }
+    lap(withPose ? 'bees+pose' : 'bees');
     part(2);
+    lap('part');
     if (withPose) for (const b of bees) if (b.moved) (b.moved = false), pose(b); // (drawn where it was pushed to)
+    lap('repose');
   }
 
   // ---- what each bee wears
@@ -1952,6 +1972,7 @@ export function makeHive(
     groundAt: null as ((i: number, place: THREE.Vector3, heading: THREE.Vector3) => boolean | number) | null, groundWeight: 0, groundSpeed: 0, groundSpare: false,
     airAt: null as ((i: number, place: THREE.Vector3) => boolean | number) | null, airWeight: 0, airLock: false, bar: null as number | null,
     airTime: 1, // (how fast the air's clock runs against the ground's)
+    thin: false, // (a phone: the legs of bees drawn small set less often)
     noLaunch: false, // (no one takes off of its own accord: only those the script lifts)
     // A moment of order: a bee is drawn as far towards the place these give as snapWeight says (0 where it is, 1 there;
     // ground: a unit vector on the ball and a way to face; air: a place, in the ball's frame, and a way), and where it
@@ -2055,7 +2076,23 @@ export function makeHive(
   function step(dt: number) {
     localCamera();
     simulate(dt);
+    mark = performance.now();
     dispatch();
+    lap('dispatch');
+  }
+  /** ?perf: n steps (the pose on or off), ms a step in each part */
+  function profile(n: number, withPose: boolean) {
+    for (const k in timing) delete timing[k];
+    for (let i = 0; i < n; i++) {
+      localCamera();
+      simulate(1 / 60, withPose);
+      mark = performance.now();
+      dispatch();
+      lap('dispatch');
+    }
+    const out: Record<string, number> = {};
+    for (const k in timing) out[k] = timing[k] / n;
+    return out;
   }
 
   // The ball: a cell at every vertex of an icosphere (each with six neighbours, but twelve), the hexagon turned so that
@@ -2130,10 +2167,11 @@ export function makeHive(
   if (AWAY > 0) flyers.forEach((b, i) => i % Math.max(1, Math.round(flyers.length / Math.max(1, Math.round(AWAY * count)))) === 0 && airborne < Math.round(AWAY * count) && launch(b, false));
 
   // let them find room before anyone looks
-  for (let i = 0; i < 400; i++) simulate(1 / 30, i === 399); // (only the last step is posed: a pose writes, never reads)
+  const warm = Number(new URLSearchParams(location.search).get('warm')) || 120; // (?warm=N: steps; 400 once, but by 60 none is in another on the ground)
+  for (let i = 0; i < warm; i++) simulate(1 / 30, i === warm - 1); // (only the last step is posed: a pose writes, never reads)
   dispatch();
   return {
-    group, step, refresh: () => (localCamera(), dispatch()), view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0 || bees[i].mode > 0 || (view.hideAir && bees[i].air > 0), layers: LAYERS, radius: R,
+    group, step, profile, refresh: () => (localCamera(), dispatch()), view, counts, setGeometry, count, away: () => airborne, lofi: (i) => bees[i].layer > 0 || bees[i].mode > 0 || (view.hideAir && bees[i].air > 0), layers: LAYERS, radius: R,
     where: (i, out) => out.copy(bees[i].wp),
     row: (i) => slabs[bees[i].layer].weights.subarray(bees[i].slot * row, (bees[i].slot + 1) * row),
     matrix: (i, out) => out.multiplyMatrices(group.matrixWorld, bees[i].local),
