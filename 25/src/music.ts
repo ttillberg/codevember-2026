@@ -578,6 +578,14 @@ let next = 0; // the sixteenth to be scheduled next
 let volume = 0.5;
 let before = 0.5; // what it was, while it is muted
 let paused = false; // by its key: a tab that comes back does not start it again
+// The notes are written from a timer of the page's, a little ahead of the clock. A page that is held up (a phone
+// building its shaders holds it for a second at a time) comes back to find that little played out, and the music
+// has a hole in it. So while the page says it is busy the notes are written well ahead, and for a while after any
+// time the timer came back late: what is held up once is held up again
+const AHEAD = 0.18, AHEAD_LATE = 1, AHEAD_BUSY = 2.5;
+let busy = false; // the page is building: main.ts says
+let fired = 0; // when the timer last came, by the page's clock
+let late = 0; // until when it is taken to be held up
 let told: (() => void) | null = null; // whoever wants to know that it began to play, or stopped
 const heard = new Float32Array(BANDS);
 /** Seconds into the track, as it is heard now; silent, by `clock`. */
@@ -622,17 +630,24 @@ export const music = {
     began = ctx.currentTime + 0.12;
     next = 0;
     setInterval(() => {
+      const at = performance.now();
+      if (fired && at - fired > 100) late = at + 10000;
+      fired = at;
       if (!ctx || !kit || ctx.state !== 'running') return;
+      const ahead = busy ? AHEAD_BUSY : at < late ? AHEAD_LATE : AHEAD;
       const track = TRACKS[chosen];
       const six = sixteenth(track);
       // a tab that slept has missed some: skip them, and stay on the beat
       const behind = Math.floor((ctx.currentTime - (began + next * six)) / six);
       if (behind > 0) next += behind + 1;
-      while (began + next * six < ctx.currentTime + 0.18) { play(track, kit, next, began + next * six); next++; }
+      while (began + next * six < ctx.currentTime + ahead) { play(track, kit, next, began + next * six); next++; }
     }, 25);
     document.addEventListener('visibilitychange', () => { if (ctx && (document.hidden || !paused)) void (document.hidden ? ctx.suspend() : ctx.resume()); });
     return true;
   },
+  /** The page is busy, or no longer: busy, the notes are written far ahead, so that a page held up does not hold
+   *  the music up. */
+  hold(on: boolean) { busy = on; },
   /** Stopped where it is, and on again from there. */
   pause(stop = !paused) {
     if (!ctx) return;

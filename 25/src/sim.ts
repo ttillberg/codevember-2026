@@ -116,8 +116,8 @@ const WALL = HALF - MARGIN;
 // them go another way
 const stackAsked = new URLSearchParams(location.search).get('stack');
 export const STACK = PARK && (stackAsked === null ? window.innerHeight > window.innerWidth * 1.25 : stackAsked !== '0');
-const STACK_GAP = 0.3; // between the plinth under the first room, 0.34 high, and the second room's lid
-export const ROOM_X = STACK ? 1 : 2.3;
+const STACK_GAP = 0.5; // between the plinth under the first room, 0.34 high, and the second room's lid
+export const ROOM_X = STACK ? 0.5 : 2.3;
 export const ROOM_Y = STACK ? FLOOR - 0.34 - STACK_GAP - HALF : -0.5;
 const ROOM = new THREE.Vector3(ROOM_X, ROOM_Y, 0);
 // a mirror ball hangs in it, and the cloth goes round it
@@ -194,7 +194,7 @@ export const tubes: Tube[] = !TUBE
           path: line([
             [0.3, 0.8, 0], [0.3, 1, 0], [0.3, 1.1, 0], [0.3, 1.2, 0], [0.3, 1.3, 0], ...twist, [0.85, 2.02, -0.98],
             ...(STACK
-              ? [[1.25, 1.62, -1.78], [1.42, 0.7, -2.2], [1.3, -0.5, -2.25], [1.1, -1.4, -2.15], [SLIDE_X, SLIDE_Y + 0.32, -1.98], [SLIDE_X, SLIDE_Y + 0.04, -1.7]]
+              ? [[1.1, 1.62, -1.78], [1.12, 0.7, -2.2], [0.95, -0.5, -2.25], [0.7, -1.5, -2.15], [SLIDE_X, SLIDE_Y + 0.32, -1.98], [SLIDE_X, SLIDE_Y + 0.04, -1.7]]
               : [[1.3, 1.6, -1.75], [1.6, 0.8, -2.08], [SLIDE_X - 0.4, 0.2, -2], [SLIDE_X - 0.1, SLIDE_Y + 0.02, -1.75]]),
             [SLIDE_X, SLIDE_Y, -1.4], [SLIDE_X, SLIDE_Y, -1.2], [SLIDE_X, SLIDE_Y, -HALF], [SLIDE_X, SLIDE_Y, -0.8],
           ]),
@@ -213,7 +213,7 @@ export const tubes: Tube[] = !TUBE
             // goes straight back from the spiral first, and further back, so that there are two straight runs for
             // the cloths to lie in at the start
             ...(STACK
-              ? [[2.23, TOP, -0.3], [2.23, 0.71, -0.8], [2.22, 0.69, -1.25], [1.9, 0.65, -1.72], [1.3, 0.58, -1.68], [0.6, 0.45, -1.52]]
+              ? [[ROOM_X + 1.23, TOP, -0.3], [ROOM_X + 1.23, 0.71, -0.8], [ROOM_X + 1.22, 0.69, -1.25], [ROOM_X + 0.9, 0.65, -1.72], [1, 0.57, -1.67], [0.6, 0.45, -1.52]]
               : [[3.53, TOP, -0.3], [3.55, 0.7, -0.95], [3.2, 0.64, -1.42], [2.5, 0.56, -1.45], [1.5, 0.46, -1.45], [0.6, 0.38, -1.45]]),
             [0, 0.33, -1.4], [-0.38, 0.3, -1.22], [-0.4, 0.3, -1], [-0.4, 0.3, -0.8],
           ]),

@@ -106,7 +106,7 @@ const VIEWS: View[] = [
 ];
 const START = 1;
 // stacked, for a screen that stands on end, it opens on a view of its own, framed on a phone
-const STACKED: View = { azimuth: 19.95, polar: 63.64, zoom: 0.904, target: [0.611, -0.995, -0.282] };
+const STACKED: View = { azimuth: 19.95, polar: 63.64, zoom: 1, target: [0.361, -1.095, -0.282] };
 const OPENING = STACK ? STACKED : VIEWS[START];
 FRAME.getCenter(controls.target);
 camera.position.copy(controls.target).add(V3(1, 1, 1).setLength(20));
@@ -1788,7 +1788,9 @@ if (PARK) {
   PARTS.carousel = { tap: [ROOM_X - 1.0, ROOM_X - 0.12, ROOM_Y + DECK - 1.19, ROOM_Y + DECK - 0.72], view: [ROOM_X - 1.03, ROOM_X - 0.09, ROOM_Y + DECK - 1.22, ROOM_Y + DECK - 0.69] };
 }
 if (MUSIC) PARTS.sound = { tap: [ROOM_X + 0.05, ROOM_X + 1.03, ROOM_Y + DECK - 0.57, ROOM_Y + DECK - 0.07], view: [ROOM_X + 0.02, ROOM_X + 1.06, ROOM_Y + DECK - 0.6, ROOM_Y + DECK - 0.04] };
-const hud = makeHud(Object.fromEntries(Object.entries(PARTS).map(([id, part]) => [id, part.view])), OUTER);
+// stacked, the picture fills the page and what is brought up stands on the second room: a little over half the size
+// there, which leaves the tub in sight over it
+const hud = makeHud(Object.fromEntries(Object.entries(PARTS).map(([id, part]) => [id, part.view])), OUTER, STACK ? 0.55 : 1);
 const HUD_ALWAYS = query.has('hud');
 const at = new THREE.Vector2();
 /** The ray under a point of the page: the eye's, or where the controls are up large, the one that sees those. */
@@ -1818,6 +1820,7 @@ function poke(clientX: number, clientY: number, strength = 10) {
 let carded = false; // the card that asks for sound is up
 let drawn = false;
 let begun = false;
+music.hold(true); // until the picture is up and has run a little: the page is held up building it
 function begin() {
   if (begun || carded || !drawn) return;
   begun = true;
@@ -2473,29 +2476,33 @@ scene.environmentIntensity = 0.55;
 let last = performance.now();
 let owed = 0;
 let frames = 0; // drawn so far, for ?debug
+let spent = 0; // and how long the script took over them, of late
 let since = 0;
 // the pipelines are built off the main thread, so the page is not frozen while a phone takes its time over them
-await renderer.compileAsync(scene, seen());
-// and again for the picture the grading is made from: another kind of surface, so pipelines of its own
+// Graded, the scene is only ever drawn into the picture the grading is made from: another kind of surface than the
+// canvas, with pipelines of its own, and those are the ones to build. Both would be twice the wait
 if (postOn) { scenePass.camera = seen(); await scenePass.compileAsync(renderer); }
+else await renderer.compileAsync(scene, seen());
 say('set up, first frame next');
 renderer.setAnimationLoop((now: number) => {
   // the page says it is warming up until the first frame is through the GPU
-  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; begin(); setTimeout(() => drawing.remove(), 1600); });
+  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; begin(); setTimeout(() => music.hold(false), 3000); setTimeout(() => drawing.remove(), 1600); });
   if (log) {
     if (frames === 0) since = now;
     if (frames === 1) say('first frame drawn');
-    if (frames > 0 && frames % 120 === 0 && frames <= 600) { say(`${frames} frames, ${(120000 / (now - since)).toFixed(0)} fps`); since = now; }
+    if (frames > 0 && frames % 120 === 0 && frames <= 600) { say(`${frames} frames, ${(120000 / (now - since)).toFixed(0)} fps, ${(spent / 120).toFixed(1)} ms of script each`); since = now; spent = 0; }
   }
   frames++;
   owed += Math.min((now - last) / 1000, 0.05);
   last = now;
   let n = 0;
+  const t0 = performance.now();
   while (owed >= STEP && n++ < 2) { owed -= STEP; tick(); }
   owed = Math.min(owed, STEP); // a slow frame drops time, it does not queue it
   controls.update();
   focus();
   draw();
+  spent += performance.now() - t0;
 });
 
 // dev: step the scene without waiting for frames (the preview pane throttles them when hidden), and read the cloth back
