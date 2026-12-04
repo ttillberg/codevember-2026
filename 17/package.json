@@ -1,7 +1,7 @@
 {
   "name": "day-17",
   "private": true,
-  "description": "A soda cup with a lid and a straw, and a small sea in it: sand, a stone with hair algae, bladderwrack, a fish, a shell, caustics. WebGPU",
+  "description": "A soda cup with a lid and a straw, and a small sea in it: sand, a stone with hair algae, bladderwrack, milfoil, a fish, a shell, caustics. WebGPU",
   "type": "module",
   "scripts": {
     "dev": "vite",

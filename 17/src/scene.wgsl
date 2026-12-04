@@ -211,7 +211,7 @@ fn sdRock(p: vec3f) -> f32 {
 // Green hair algae (Cladophora) on the stone. Its threads are finer than a pixel, so it is not a surface
 // but a haze: a density and a colour at each point, gathered along the ray. In the stone's own space.
 const SLICK_ROOT: vec3f = vec3f(-0.02, 0.05, 0.0);
-const SLICK_H: f32 = 0.92;
+const SLICK_H: f32 = 1.25;
 var<private> gJitter: f32 = 0.5;
 
 // rgb: colour, a: density
@@ -413,6 +413,132 @@ fn fucusLocal(p: vec3f, K: vec4f) -> vec3f {
   let q = (p - vec3f(K.x, sandH(K.xy) - 0.008, K.y)) / (SC * K.z);
   let yaw = atan2(K.y, K.x) + 1.5708 + (hash11(K.w * 5.3) - 0.5) * 0.9;
   return vec3f(rot2(q.xz, yaw), q.y).xzy;
+}
+
+// Spiked water-milfoil (Myriophyllum spicatum): long thin stems with a whorl of four feathered leaves
+// every few millimetres. The feathers are finer than a pixel and far too many to march.
+const MF_N: i32 = 6;
+// stems: root x, z, length, seed
+const MF: array<vec4f, 6> = array<vec4f, 6>(
+  vec4f(-0.310, -0.020, 1.02, 1.0),
+  vec4f(-0.295, -0.045, 0.78, 2.0),
+  vec4f(-0.325,  0.005, 0.56, 3.0),
+  vec4f( 0.110,  0.310, 0.88, 4.0),
+  vec4f( 0.135,  0.295, 0.62, 5.0),
+  vec4f( 0.085,  0.320, 0.44, 6.0),
+);
+const MF_R: f32 = 0.068;   // how far a leaf reaches
+const MF_GAP: f32 = 0.042;  // from whorl to whorl
+
+struct MfStem {
+  root: vec3f,
+  lean: vec2f,  // sideways per unit of height
+  bend: vec2f,  // sideways per unit of height squared: the droop and the water's push
+  len: f32,
+  seed: f32,
+};
+
+fn mfStem(K: vec4f) -> MfStem {
+  var s: MfStem;
+  s.root = vec3f(K.x, sandH(K.xy) - 0.01, K.y);
+  // it ends where a whorl ends, so the last one is whole
+  s.len = (ceil(K.z / MF_GAP + K.w * 0.37) - K.w * 0.37) * MF_GAP;
+  s.seed = K.w;
+  let hv = vec2f(hash11(K.w * 3.7 + 1.0), hash11(K.w * 5.1 + 2.0)) - 0.5;
+  // toward the middle of the cup, each its own way
+  s.lean = -normalize(K.xy) * 0.10 + hv * 0.26;
+  let t = u.time;
+  s.bend = (vec2f(hv.y, -hv.x) * 0.16 + vec2f(sin(t * 0.6 + K.w * 2.0), cos(t * 0.5 + K.w * 3.1)) * 0.06) / K.z;
+  return s;
+}
+
+fn mfCentre(s: MfStem, h: f32) -> vec2f {
+  return s.root.xz + s.lean * h + s.bend * h * h;
+}
+
+// one pair of leaves of a whorl, seen from the side. x: sideways from the stem, f: 0..1 up the whorl's
+// cell, fac: how much of the leaf's length this view leaves. Returns cover and how far out along the leaf
+fn mfLeaf(x: f32, f: f32, reach: f32, fac: f32, tilt: f32, px: f32) -> vec2f {
+  let rn = x / (reach * max(fac, 0.08));
+  if (rn > 1.0) { return vec2f(0.0); }
+  let rt = rn * reach; // along the leaf itself
+  // it leaves the stem a little above its node and arches out: e is the height over its rib
+  let e = (f - 0.15) * MF_GAP - rt * (tilt - 0.3 * rn);
+  // threads leave the rib forward on both sides, longest in the middle of the leaf
+  let ext = 0.017 * sqrt(max(sin(3.1416 * pow(rn, 0.75)), 0.0));
+  let w0 = 0.00055;
+  let w = max(w0, px * 0.75);
+  // never closer than can be told apart: a leaf seen end on keeps a few threads, it does not fill in
+  let pg = max(reach / 8.0 * fac, w * 4.0);
+  let dl = abs(fract((x - abs(e) * fac) / pg) - 0.5) * pg * 0.7;
+  let thread = (1.0 - smoothstep(w * 0.5, w * 1.5, dl)) * (1.0 - smoothstep(ext * 0.85, ext, abs(e)));
+  let rib = 1.0 - smoothstep(w * 0.8, w * 1.8, abs(e));
+  return vec2f(max(thread, rib) * min(w0 / w * 4.0, 1.0) * mix(0.6, 1.0, fac), rn);
+}
+
+// what the milfoil lays over a ray up to tmax: colour (already weighted) and cover. No march: each stem
+// is a card that turns to face the ray, and the turn of each whorl shortens its leaves as it would
+fn milfoil(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
+  var col = vec3f(0.0);
+  var cover = 0.0;
+  let dxz = rd.xz;
+  let dd = dot(dxz, dxz);
+  if (dd < 1e-4) { return vec4f(0.0); }
+  let view = atan2(dxz.y, dxz.x);
+  for (var i = 0; i < MF_N; i++) {
+    let K = MF[i];
+    // a tall ball first: most rays pass every stem by
+    let mid = vec3f(K.x, 0.2 + K.z * 0.5, K.y) - ro;
+    let along = dot(mid, rd);
+    let reachB = K.z * 0.5 + 0.2;
+    if (dot(mid, mid) - along * along > reachB * reachB) { continue; }
+    let s = mfStem(K);
+    // where the ray passes the stem nearest, seen from above
+    var c = s.root.xz;
+    var tS = dot(c - ro.xz, dxz) / dd;
+    for (var k = 0; k < 2; k++) {
+      c = mfCentre(s, clamp(ro.y + rd.y * tS - s.root.y, 0.0, s.len));
+      tS = dot(c - ro.xz, dxz) / dd;
+    }
+    if (tS < 0.0 || tS > tmax) { continue; }
+    let pS = ro + rd * tS;
+    let h = pS.y - s.root.y;
+    if (h < 0.0 || h > s.len) { continue; }
+    let off = pS.xz - mfCentre(s, h);
+    let x = length(off);
+    let side = sign(dxz.x * off.y - dxz.y * off.x);
+    if (x > MF_R * 1.3) { continue; }
+    let px = length(pS - u.camPos) * 2.0 * u.fovTan / u.res.y;
+    let up = h / s.len;
+
+    // the stem
+    let rs = 0.0030 * (1.0 - 0.5 * up);
+    let rsE = max(rs, px * 0.6);
+    let stem = (1.0 - smoothstep(rsE * 0.6, rsE * 1.4, x)) * min(rs / rsE * 1.5, 1.0);
+    let stemCol = mix(vec3f(0.50, 0.30, 0.20), vec3f(0.74, 0.50, 0.36), up);
+
+    // its whorl here: four leaves, two pairs at right angles, each whorl turned from the last
+    let sv = h / MF_GAP + s.seed * 0.37;
+    let cell = floor(sv);
+    let hc = hash11(cell * 1.7 + s.seed * 9.1);
+    // the lowest whorls have dropped, the youngest at the tip are short
+    // no two leaves alike: each side of each whorl has its own length and lift
+    let hs = hash11(cell * 3.3 + side * 1.9 + s.seed * 4.7);
+    let tilt = 0.42 + 0.22 * hs;
+    let reach = MF_R * (0.65 + 0.2 * hc + 0.15 * hs) * smoothstep(0.02, 0.14, h) * (0.35 + 0.65 * smoothstep(s.len, s.len - 0.16, h));
+    let turn = cell * 0.9 + s.seed - view;
+    let la = mfLeaf(x, fract(sv), reach, abs(sin(turn)), tilt, px);
+    let lb = mfLeaf(x, fract(sv), reach * 0.9, abs(cos(turn)), tilt + 0.1, px);
+    let leaf = 1.0 - (1.0 - la.x) * (1.0 - lb.x);
+    let leafCol = mix(vec3f(0.24, 0.33, 0.06), vec3f(0.44, 0.50, 0.12), max(la.y, lb.y)) * (0.75 + 0.45 * up);
+
+    col += (1.0 - cover) * stem * stemCol;
+    cover += (1.0 - cover) * stem;
+    col += (1.0 - cover) * leaf * leafCol;
+    cover += (1.0 - cover) * leaf;
+    if (cover > 0.98) { break; }
+  }
+  return vec4f(col, cover);
 }
 
 fn sdBubbles(p: vec3f) -> f32 {
@@ -715,11 +841,13 @@ fn traceCup(hit: vec3f, rd0: vec3f, n0: vec3f) -> vec3f {
     let h = marchIn(p, rd, medium);
     let hp = p + rd * h.x;
     if (medium > 0.5) {
-      // the hair algae hangs in the water in front of whatever the leg ends on
+      // the hair algae and the milfoil hang in the water in front of whatever the leg ends on
       let sl = slick(p, rd, h.x);
-      col += trans * sl.rgb;
-      fog += trans * (1.0 - exp(-h.x * 0.9)) * WATER_SCATTER * 0.7 * (1.0 - 0.6 * sl.a);
-      trans *= exp(-WATER_ABS * h.x) * (1.0 - sl.a);
+      let mf = milfoil(p, rd, h.x);
+      let haze = vec4f(sl.rgb + (1.0 - sl.a) * mf.rgb, 1.0 - (1.0 - sl.a) * (1.0 - mf.a));
+      col += trans * haze.rgb;
+      fog += trans * (1.0 - exp(-h.x * 0.9)) * WATER_SCATTER * 0.7 * (1.0 - 0.6 * haze.a);
+      trans *= exp(-WATER_ABS * h.x) * (1.0 - haze.a);
     }
     if (h.y < ID_WALL + 0.5) {
       let nOut = cupNormal(hp);
@@ -827,6 +955,13 @@ fn renderStudySlick(ro: vec3f, rd: vec3f) -> vec3f {
   return col * (1.0 - sl.a) + sl.rgb * 1.25;
 }
 
+// the first clump of milfoil alone on white
+fn renderStudyMilfoil(ro0: vec3f, rd: vec3f) -> vec3f {
+  let ro = ro0 + vec3f(MF[0].x, 0.0, MF[0].y);
+  let mf = milfoil(ro, rd, 100.0);
+  return vec3f(1.0) * (1.0 - mf.a) + mf.rgb;
+}
+
 fn render(ro: vec3f, rd: vec3f) -> vec3f {
   let tc = marchCup(ro, rd);
   let ts = hitStrawTop(ro, rd);
@@ -857,7 +992,9 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let rd = normalize(u.camFwd + u.camRight * (in.ndc.x * aspect * u.fovTan) + u.camUp * (in.ndc.y * u.fovTan));
   var col = vec3f(0.0);
   gJitter = fract(sin(dot(in.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453);
-  if (u.study > 1.5) {
+  if (u.study > 2.5) {
+    col = renderStudyMilfoil(u.camPos, rd);
+  } else if (u.study > 1.5) {
     col = renderStudySlick(u.camPos, rd);
   } else if (u.study > 0.5) {
     col = renderStudy(u.camPos, rd);
