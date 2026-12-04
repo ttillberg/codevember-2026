@@ -35,7 +35,7 @@ export class Renderer {
   private room: WebGLVertexArrayObject;
   private roomCount = 0;
   /** one per pane: its cracks where it stands, whether it stands at all, whether pieces have been cut out of it */
-  private layers: { vao: WebGLVertexArrayObject; buf: WebGLBuffer; data: number[]; count: number; z: number; standing: boolean; cut: boolean }[] = [];
+  private layers: { vao: WebGLVertexArrayObject; buf: WebGLBuffer; data: number[]; count: number; x: number; y: number; z: number; standing: boolean; cut: boolean }[] = [];
   private paneVao: WebGLVertexArrayObject; private paneBuf: WebGLBuffer;
   private wallVao: WebGLVertexArrayObject; private wallBuf: WebGLBuffer; private wallCount = 0;
   private faceVao: WebGLVertexArrayObject; private faceBuf: WebGLBuffer; private faceCount = 0;
@@ -49,8 +49,8 @@ export class Renderer {
   private sceneFbo: WebGLFramebuffer | null = null; private sceneTex: WebGLTexture | null = null;
   private roomFbo: WebGLFramebuffer | null = null; private roomTex: WebGLTexture | null = null; // the room without the glass in it
   private tintFbo: WebGLFramebuffer | null = null; private tintTex: WebGLTexture | null = null; // what all the glass on the way lets through
-  /** per pane, up to four: what its glass lets through seen from the front, and the colour its edges glow in */
-  tints = new Float32Array(12).fill(1); edges = new Float32Array(12);
+  /** per pane, up to eight: what its glass lets through seen from the front, and the colour its edges glow in */
+  tints = new Float32Array(24).fill(1); edges = new Float32Array(24);
   /** the targets printed on the glass: x, y, radius in pane space, three of them */
   targets = new Float32Array(9);
   private w = 0; private h = 0;
@@ -60,7 +60,9 @@ export class Renderer {
   // tape: strips on standing glass (in the world), and strips that went down with their glass (on a shard)
   private tapeVao!: WebGLVertexArrayObject; private tapeBuf!: WebGLBuffer; private tapeCount = 0;
   private tapeFellVao!: WebGLVertexArrayObject; private tapeFellBuf!: WebGLBuffer; private tapeFell: number[] = [];
-  pane = { W: 1, H: 1, y0: 0, T: 0.008, N: 1 };
+  /** the width and height of each pane (up to eight), and how many columns and rows of them the mask and the
+   *  paint have: each pane has a cell of the grid, laid over its own size */
+  private sizes = new Float32Array(16).fill(1); private grid = [1, 1];
   static SHADOW = 2048;
   static DUST = 9000;
   static HAZE = 260;
@@ -180,39 +182,42 @@ export class Renderer {
     return [vao, buf];
   }
 
-  /** New panes, one behind the other at the given depths: the room around them, each pane as one quad and
-   *  its four edges as its first crack surfaces. */
-  setPanes(W: number, H: number, Ts: number[], y0: number, zs: number[]) {
+  /** New panes: the room around them, each pane as one quad and its four edges as its first crack surfaces.
+   *  A pane has its own size, and stands with its lower left corner at (x, y) in the world, its front at z.
+   *  `cols`: how many columns the grid of their masks has.
+   *  `blocks` are what they stand in, x0, x1, z0, z1 each, `y0` high: a channel a pane, or one plinth for all. */
+  setPanes(panes: { W: number; H: number; T: number; x: number; y: number; z: number }[], blocks: number[][], y0: number, cols = 1) {
     const gl = this.gl;
-    this.pane = { W, H, y0, T: Ts[0], N: zs.length };
+    this.grid = [cols, Math.ceil(panes.length / cols)];
+    panes.forEach((p, i) => { this.sizes[i * 2] = p.W; this.sizes[i * 2 + 1] = p.H; });
     this.shards = false; this.tapeCount = 0; this.tapeFell = [];
     this.wallAll = new Float32Array(0); this.faceAll = new Float32Array(0); this.shardCount = 0; this.wallCount = this.faceCount = 0;
-    const hx = W / 2;
     const r: number[] = [];
     const quadv = (a: number[], b: number[], c: number[], d: number[], m: number) => { for (const p of [a, b, c, a, c, d]) r.push(p[0], p[1], p[2], m); };
     quadv([-9, 0, 6], [9, 0, 6], [9, 0, -2.4], [-9, 0, -2.4], 0);
     quadv([-9, 0, -2.4], [9, 0, -2.4], [9, 7, -2.4], [-9, 7, -2.4], 1);
     quadv([-4.5, 0, 6], [-4.5, 0, -2.4], [-4.5, 7, -2.4], [-4.5, 7, 6], 3);
     quadv([4.5, 0, -2.4], [4.5, 0, 6], [4.5, 7, 6], [4.5, 7, -2.4], 3);
+    for (const [x0, x1, z0, z1] of blocks) {
+      quadv([x0, 0, z1], [x1, 0, z1], [x1, y0, z1], [x0, y0, z1], 2);
+      quadv([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], 2);
+      quadv([x0, 0, z0], [x0, 0, z1], [x0, y0, z1], [x0, y0, z0], 2);
+      quadv([x1, 0, z1], [x1, 0, z0], [x1, y0, z0], [x1, y0, z1], 2);
+    }
     const f: number[] = [];
     for (const old of this.layers) { gl.deleteBuffer(old.buf); gl.deleteVertexArray(old.vao); }
-    this.layers = zs.map((z, i) => {
-      // its channel
-      const bx = hx + 0.03, bz0 = z - 0.026, bz1 = z + 0.018;
-      quadv([-bx, 0, bz1], [bx, 0, bz1], [bx, y0, bz1], [-bx, y0, bz1], 2);
-      quadv([-bx, y0, bz1], [bx, y0, bz1], [bx, y0, bz0], [-bx, y0, bz0], 2);
-      quadv([-bx, 0, bz0], [-bx, 0, bz1], [-bx, y0, bz1], [-bx, y0, bz0], 2);
-      quadv([bx, 0, bz1], [bx, 0, bz0], [bx, y0, bz0], [bx, y0, bz1], 2);
-      const corner = (x: number, y: number) => f.push(x - hx, y + y0, z, 0, 0, 1, x, y, 0, -1e3, 0, i * 10);
+    this.layers = panes.map((p, i) => {
+      const { W, H, z } = p;
+      const corner = (x: number, y: number) => f.push(x + p.x, y + p.y, z, 0, 0, 1, x, y, 0, -1e3, 0, i * 10);
       corner(0, 0); corner(W, 0); corner(W, H); corner(0, 0); corner(W, H); corner(0, H);
       const [vao, buf] = this.glassVao();
       const data: number[] = [];
       const c = [[0, 0], [W, 0], [W, H], [0, H]];
       for (let k = 0; k < 4; k++) {
         const a = c[k], b = c[(k + 1) % 4];
-        pushWall(data, a[0] - hx, a[1] + y0, b[0] - hx, b[1] + y0, 0, 0, 0, 0, z, Ts[i], a[0], a[1], b[0], b[1], -1e3, -1e3, 0, i * 10, 0);
+        pushWall(data, a[0] + p.x, a[1] + p.y, b[0] + p.x, b[1] + p.y, 0, 0, 0, 0, z, p.T, a[0], a[1], b[0], b[1], -1e3, -1e3, 0, i * 10, 0);
       }
-      return { vao, buf, data, count: 0, z, standing: true, cut: false };
+      return { vao, buf, data, count: 0, x: p.x, y: p.y, z, standing: true, cut: false };
     });
     gl.bindVertexArray(this.room);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -222,7 +227,7 @@ export class Renderer {
     this.roomCount = r.length / 4;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.paneBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(f), gl.STATIC_DRAW);
-    for (let i = 0; i < zs.length; i++) this.uploadRibbons(i);
+    for (let i = 0; i < panes.length; i++) this.uploadRibbons(i);
     this.setMask(null);
   }
 
@@ -251,11 +256,11 @@ export class Renderer {
   setStanding(i: number, standing: boolean) { this.layers[i].standing = standing; }
 
   addCracks(i: number, pane: Pane, segs: Seg[]) {
-    const { nx, ny, ox, oy, W, T } = pane;
-    const hx = W / 2, y0 = this.pane.y0, L = this.layers[i];
+    const { nx, ny, ox, oy, T } = pane;
+    const L = this.layers[i];
     for (const s of segs) {
       const { a, b } = s;
-      pushWall(L.data, nx[a] - hx, ny[a] + y0, nx[b] - hx, ny[b] + y0, ox[a], oy[a], ox[b], oy[b], L.z, T, nx[a], ny[a], nx[b], ny[b], s.ta, s.tb, 0, s.kind + i * 10, 0);
+      pushWall(L.data, nx[a] + L.x, ny[a] + L.y, nx[b] + L.x, ny[b] + L.y, ox[a], oy[a], ox[b], oy[b], L.z, T, nx[a], ny[a], nx[b], ny[b], s.ta, s.tb, 0, s.kind + i * 10, 0);
     }
     this.uploadRibbons(i);
   }
@@ -276,6 +281,16 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    this.maskH = canvas.height;
+  }
+  private maskH = 1;
+  /** A part of that map again, as its pixels (top row first): all of it is too much to send for one hole. */
+  setMaskPart(x: number, y: number, w: number, h: number, data: Uint8ClampedArray) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.mask);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, this.maskH - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   }
 
   /** What is painted on the panes: a canvas laid out as the mask is, every pane's painting one under the other.
@@ -293,12 +308,10 @@ export class Renderer {
    *  Returns the id of the first new shard. */
   addShards(set: ShardSet): number {
     const gl = this.gl;
-    const base = this.shardCount;
-    for (const arr of [set.walls, set.faces]) for (let i = 10; i < arr.length; i += STRIDE) arr[i] += base;
-    const join = (old: Float32Array, add: Float32Array) => { const o = new Float32Array(old.length + add.length); o.set(old); o.set(add, old.length); return o; };
-    this.wallAll = join(this.wallAll, set.walls); this.faceAll = join(this.faceAll, set.faces);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.wallBuf); gl.bufferData(gl.ARRAY_BUFFER, this.wallAll, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.faceBuf); gl.bufferData(gl.ARRAY_BUFFER, this.faceAll, gl.STATIC_DRAW);
+    if (this.staged?.set !== set) this.stageShards(set);
+    const { base, walls, faces } = this.staged!;
+    this.staged = null;
+    this.wallAll = walls; this.faceAll = faces;
     this.wallCount = this.wallAll.length / STRIDE;
     this.faceCount = this.faceAll.length / STRIDE;
     this.shardCount = base + set.count;
@@ -311,6 +324,19 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.xf);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, XF_W, this.xfRows, 0, gl.RGBA, gl.FLOAT, d);
     return base;
+  }
+  private staged: { set: ShardSet; base: number; walls: Float32Array<ArrayBuffer>; faces: Float32Array<ArrayBuffer> } | null = null;
+  /** The heavy part of `addShards` ahead of it: the new shards' triangles are sent after the ones there are,
+   *  and not drawn yet. It is megabytes, and sent in the frame the glass gives it can hold that frame up. */
+  stageShards(set: ShardSet) {
+    const gl = this.gl;
+    const base = this.shardCount;
+    for (const arr of [set.walls, set.faces]) for (let i = 10; i < arr.length; i += STRIDE) arr[i] += base;
+    const join = (old: Float32Array, add: Float32Array) => { const o = new Float32Array(old.length + add.length); o.set(old); o.set(add, old.length); return o; };
+    const walls = join(this.wallAll, set.walls), faces = join(this.faceAll, set.faces);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.wallBuf); gl.bufferData(gl.ARRAY_BUFFER, walls, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.faceBuf); gl.bufferData(gl.ARRAY_BUFFER, faces, gl.STATIC_DRAW);
+    this.staged = { set, base, walls, faces };
   }
 
   /** Poses for `count` shards from id `base` on: frame a blended towards frame b, each count × 7 at least. */
@@ -399,7 +425,7 @@ export class Renderer {
     gl.uniform1f(u.uToFloor, toFloor ? 1 : 0);
     gl.uniform1f(u.uNow, now);
     gl.uniform1f(u.uFlash, flash);
-    gl.uniform3f(u.uPane, this.pane.W, this.pane.H, this.pane.N);
+    gl.uniform2fv(u['uSize[0]'], this.sizes); gl.uniform2f(u.uGrid, this.grid[0], this.grid[1]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.xf); gl.uniform1i(u.uXf, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.mask); gl.uniform1i(u.uMask, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.uniform1i(u.uShadow, 2);
@@ -425,17 +451,22 @@ export class Renderer {
   }
 
   /** The cracks of pane i again, from the graph itself, without the ones `drop` names: those between two
-   *  pieces that left. From here on the pane is one that has lost pieces. */
-  rebuildCracks(i: number, pane: Pane, drop: (a: number, b: number) => boolean) {
-    const { nx, ny, ox, oy, W, T, ea, eb, ekind } = pane;
-    const hx = W / 2, y0 = this.pane.y0, L = this.layers[i];
-    L.data = []; L.cut = true;
+   *  pieces that leave. Only worked out here: nothing of the pane changes. */
+  buildCracks(i: number, pane: Pane, drop: (a: number, b: number) => boolean): number[] {
+    const { nx, ny, ox, oy, T, ea, eb, ekind } = pane;
+    const L = { x: this.layers[i].x, y: this.layers[i].y, z: this.layers[i].z, data: [] as number[] };
     for (let e = 0; e < ea.length; e++) {
       const a = ea[e], b = eb[e];
       if (drop(a, b)) continue;
       const frame = ekind[e] === 1;
-      pushWall(L.data, nx[a] - hx, ny[a] + y0, nx[b] - hx, ny[b] + y0, frame ? 0 : ox[a], frame ? 0 : oy[a], frame ? 0 : ox[b], frame ? 0 : oy[b], L.z, T, nx[a], ny[a], nx[b], ny[b], -1e3, -1e3, 0, (frame ? 0 : ekind[e]) + i * 10, 0);
+      pushWall(L.data, nx[a] + L.x, ny[a] + L.y, nx[b] + L.x, ny[b] + L.y, frame ? 0 : ox[a], frame ? 0 : oy[a], frame ? 0 : ox[b], frame ? 0 : oy[b], L.z, T, nx[a], ny[a], nx[b], ny[b], -1e3, -1e3, 0, (frame ? 0 : ekind[e]) + i * 10, 0);
     }
+    return L.data;
+  }
+  /** And they become the pane's, when the pieces leave: from here on it is one that has lost pieces. */
+  setCracks(i: number, data: number[]) {
+    const L = this.layers[i];
+    L.data = data; L.cut = true;
     this.uploadRibbons(i);
   }
 

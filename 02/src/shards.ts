@@ -119,7 +119,7 @@ function convexParts(loop: number[], xs: number[], ys: number[]): number[][] {
   return polys;
 }
 
-/** y0 is the height of the bottom of the pane above the floor. The front of the glass is z = 0, the back z = -T. */
+/** (x0, y0) is where the lower left corner of the pane stands in the world. Its front is at z, its back at z - T. */
 /** With `standing`, the largest face stays where it is, if it stands in the channel: it is not a shard.
  *  Nor is anything `held` (by tape). */
 /** `layer` is which pane this is, and `z` where its front stands: several can stand behind each other. */
@@ -127,7 +127,7 @@ function convexParts(loop: number[], xs: number[], ys: number[]): number[][] {
  *  the faces are the fine pieces, and those of one larger shard go as one until it breaks. The cuts between
  *  them are walls of kind 3: not to be seen while it is whole. */
 /** A few dozen faces at a time: it stops in between (`yield`), so that nobody has to spare a frame for all of it. */
-export function* buildShardsSteps(pane: Pane, y0: number, standing = false, gone: (loop: number[]) => boolean = () => false, layer = 0, z = 0, dice = false, held: (loop: number[]) => number = () => -1, groupBase = 0, parentOf?: (x: number, y: number) => number): Generator<void, ShardSet> {
+export function* buildShardsSteps(pane: Pane, x0: number, y0: number, standing = false, gone: (loop: number[]) => boolean = () => false, layer = 0, z = 0, dice = false, held: (loop: number[]) => number = () => -1, groupBase = 0, parentOf?: (x: number, y: number) => number): Generator<void, ShardSet> {
   const { nx, ny, ox, oy, W, T } = pane;
   const loops = pane.faces().filter((l) => !gone(l)); // without what left in an earlier fall
   // which larger shard each face is of, and which face is across each edge
@@ -150,7 +150,6 @@ export function* buildShardsSteps(pane: Pane, y0: number, standing = false, gone
   const walls: number[] = [];
   const faces: number[] = [];
   const bodies: Body[] = [];
-  const hx = W / 2;
   const cut: number[][] = [];
   let keep: number[] | null = null;
   if (standing) {
@@ -186,7 +185,7 @@ export function* buildShardsSteps(pane: Pane, y0: number, standing = false, gone
     if (shot) continue;
 
     const id = bodies.length;
-    const wx = cx - hx, wy = cy + y0, wz = z - T / 2;
+    const wx = cx + x0, wy = cy + y0, wz = z - T / 2;
     const flat: number[] = [];
     for (const u of loop) flat.push(nx[u], ny[u]);
     const tri = earcut(flat);

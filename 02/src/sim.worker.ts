@@ -12,7 +12,8 @@ export interface SimRequest {
   impacts: [number, number, number][];
   /** where the front of each pane stands */
   zs: number[];
-  width: number;
+  /** what the panes stand in, x0, x1, z0, z1 each in metres, and how high it is */
+  blocks: number[][];
   y0: number;
   seed: number;
   /** the balls as they reach the glass: position, velocity, spin, radius. The pose of the first is the last body of every frame. */
@@ -94,12 +95,9 @@ async function simulate(req: SimRequest) {
   world.createCollider(RAPIER.ColliderDesc.cuboid(80, 80, 5).setTranslation(0, 0, (-2.4 - 0.5) * S).setRestitution(0.4).setCollisionGroups(groups(G_WORLD, G_SHARD | G_TINY | G_BALL)), ground);
   // and the side walls of the room, where they are drawn: glass thrown that far comes back off them
   for (const side of [-1, 1]) world.createCollider(RAPIER.ColliderDesc.cuboid(5, 80, 80).setTranslation(side * (4.5 + 0.5) * S, 0, 0).setRestitution(0.3).setFriction(0.6).setCollisionGroups(groups(G_WORLD, G_SHARD | G_TINY | G_BALL)), ground);
-  // (panes that stand close have one block under them all: in the slots between their channels glass would
-  // wedge and never lie still)
-  const close = req.zs.length > 1 && Math.abs(req.zs[0] - req.zs[1]) < 0.1;
-  for (const [z0, z1] of close ? [[Math.min(...req.zs) - 0.026, Math.max(...req.zs) + 0.018]] : req.zs.map((z) => [z - 0.026, z + 0.018])) {
+  for (const [x0, x1, z0, z1] of req.blocks) {
     world.createCollider(
-      RAPIER.ColliderDesc.cuboid((req.width / 2 + 0.03) * S, (req.y0 / 2) * S, ((z1 - z0) / 2) * S).setTranslation(0, (req.y0 / 2) * S, ((z0 + z1) / 2) * S)
+      RAPIER.ColliderDesc.cuboid(((x1 - x0) / 2) * S, (req.y0 / 2) * S, ((z1 - z0) / 2) * S).setTranslation(((x0 + x1) / 2) * S, (req.y0 / 2) * S, ((z0 + z1) / 2) * S)
         .setFriction(0.5).setRestitution(0.2).setCollisionGroups(groups(G_WORLD, G_SHARD | G_TINY | G_BALL)),
       ground,
     );
@@ -240,7 +238,7 @@ async function simulate(req: SimRequest) {
     splits.push(f, P, com.x / S, com.y / S, com.z / S);
   };
 
-  const backZ = Math.min(...req.zs);
+  const backZ = Math.max(Math.min(...req.zs), -1.75); // (never behind the wall of the room: there it would come back off it)
   const maxFrames = Math.round(cfg.seconds * FPS);
   // one frame a message, and no frame before its time (cfg.pace: 1 is the speed of life), so what is shown is
   // what was just worked out

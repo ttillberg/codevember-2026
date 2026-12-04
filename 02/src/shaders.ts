@@ -128,10 +128,11 @@ export const SHADOW_FS = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUv; in vec4 vD; flat in float vFree;
 uniform float uNow; uniform float uShade; uniform float uCut;
-uniform sampler2D uMask; uniform vec3 uPane;
+uniform sampler2D uMask; uniform vec2 uSize[8]; uniform vec2 uGrid;
 out vec4 o;
-// the masks of all panes are stacked in one texture; the pane a vertex belongs to is the tens of its kind
-vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); return vec2(uv.x / uPane.x, (uv.y / uPane.y + uPane.z - 1.0 - l) / uPane.z); }
+// the masks of all panes lie in one texture, in a grid, each over its own pane whatever its size; the pane a
+// vertex belongs to is the tens of its kind
+vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); vec2 s = uSize[int(l)]; float col = mod(l, uGrid.x), row = floor(l / uGrid.x + 0.01); return vec2((uv.x / s.x + col) / uGrid.x, (uv.y / s.y + uGrid.y - 1.0 - row) / uGrid.y); }
 void main() {
   if (vD.y > uNow) discard;
   if (mod(vD.w, 10.0) > 2.5 && vFree < 0.5) discard; // a cut inside a shard that is still whole
@@ -146,12 +147,13 @@ void main() {
 export const WALL_FS = COMMON + /* glsl */ `
 in vec3 vW; in vec3 vN; in vec3 vNl; in vec2 vUv; in vec4 vD; flat in vec4 vQ; flat in float vFree;
 uniform vec3 uCam; uniform float uNow; uniform float uSeam; uniform float uCut; uniform float uUseXf;
-uniform sampler2D uMask; uniform vec3 uPane;
-uniform vec3 uTint[4]; uniform vec3 uEdge[4]; // per pane: what it lets through, and the colour its edges glow in
+uniform sampler2D uMask; uniform vec2 uSize[8]; uniform vec2 uGrid;
+uniform vec3 uTint[8]; uniform vec3 uEdge[8]; // per pane: what it lets through, and the colour its edges glow in
 uniform sampler2D uPaint; // what is painted on the panes, laid out as the mask is: white where the glass is bare
 out vec4 o;
-// the masks of all panes are stacked in one texture; the pane a vertex belongs to is the tens of its kind
-vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); return vec2(uv.x / uPane.x, (uv.y / uPane.y + uPane.z - 1.0 - l) / uPane.z); }
+// the masks of all panes lie in one texture, in a grid, each over its own pane whatever its size; the pane a
+// vertex belongs to is the tens of its kind
+vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); vec2 s = uSize[int(l)]; float col = mod(l, uGrid.x), row = floor(l / uGrid.x + 0.01); return vec2((uv.x / s.x + col) / uGrid.x, (uv.y / s.y + uGrid.y - 1.0 - row) / uGrid.y); }
 void main() {
   if (vD.y > uNow) discard;
   float kd = mod(vD.w, 10.0);
@@ -198,10 +200,11 @@ export const FACE_FS = COMMON + /* glsl */ `
 in vec3 vW; in vec3 vN; in vec3 vNl; in vec2 vUv; in vec4 vD; flat in vec4 vQ;
 uniform vec3 uCam; uniform mat4 uView; uniform vec2 uRes; uniform float uBend; uniform float uCut; uniform float uNow; uniform vec3 uGlass; // tint, waviness, reflections
 uniform float uFrost; uniform sampler2D uRoom; uniform vec3 uTargets[3]; // each: x, y on the pane and its radius, metres
-uniform sampler2D uScene; uniform sampler2D uMask; uniform vec3 uPane; uniform sampler2D uTints;
+uniform sampler2D uScene; uniform sampler2D uMask; uniform vec2 uSize[8]; uniform vec2 uGrid; uniform sampler2D uTints;
 out vec4 o;
-// the masks of all panes are stacked in one texture; the pane a vertex belongs to is the tens of its kind
-vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); return vec2(uv.x / uPane.x, (uv.y / uPane.y + uPane.z - 1.0 - l) / uPane.z); }
+// the masks of all panes lie in one texture, in a grid, each over its own pane whatever its size; the pane a
+// vertex belongs to is the tens of its kind
+vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); vec2 s = uSize[int(l)]; float col = mod(l, uGrid.x), row = floor(l / uGrid.x + 0.01); return vec2((uv.x / s.x + col) / uGrid.x, (uv.y / s.y + uGrid.y - 1.0 - row) / uGrid.y); }
 void main() {
   if (vD.y > uNow) discard; // shards cut ahead of the blow that frees them
   vec4 m = texture(uMask, maskUv(vUv, vD.w));
@@ -280,9 +283,9 @@ export const TINT_FS = /* glsl */ `#version 300 es
 precision highp float;
 in vec3 vW; in vec3 vN; in vec2 vUv; in vec4 vD;
 uniform vec3 uCam; uniform float uNow; uniform float uCut; uniform float uUseXf; uniform float uTintK;
-uniform sampler2D uMask; uniform vec3 uPane; uniform vec3 uTint[4]; uniform sampler2D uPaint;
+uniform sampler2D uMask; uniform vec2 uSize[8]; uniform vec2 uGrid; uniform vec3 uTint[8]; uniform sampler2D uPaint;
 out vec4 o;
-vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); return vec2(uv.x / uPane.x, (uv.y / uPane.y + uPane.z - 1.0 - l) / uPane.z); }
+vec2 maskUv(vec2 uv, float kind) { float l = floor(kind / 10.0 + 0.01); vec2 s = uSize[int(l)]; float col = mod(l, uGrid.x), row = floor(l / uGrid.x + 0.01); return vec2((uv.x / s.x + col) / uGrid.x, (uv.y / s.y + uGrid.y - 1.0 - row) / uGrid.y); }
 void main() {
   if (vD.y > uNow) discard;
   vec2 muv = maskUv(vUv, vD.w);

@@ -50,75 +50,105 @@ const simCfg = (): SimConfig => ({ pace: V.pace, contacts: V.contacts, gravity: 
 if (params.has('layers')) V.layered = V.studio = 1;
 if (params.has('debug') || params.has('settings') || location.hash === '#debug') mountPanel(V, applySettings);
 
-// A pane: how thick, what it lets through seen from the front, and the colour its edges glow in.
-// Plain: 8 mm of window glass, green in its thickness. Or three clear panes one behind the other, a thin one,
-// a thick one and one between, each with a painting on it: the colour is in the paint, not the glass.
-interface Glass { T: number; tint: number[]; edge: number[] }
-const PLAIN: Glass = { T: 0.008, tint: [0.93, 0.975, 0.955], edge: [0.004, 0.04, 0.024] };
+// Window glass is green in its thickness: what a pane lets through seen from the front, and the colour its edges
+// glow in, go by how thick it is. Plain: 8 mm of it, the whole wall.
+interface Glass { T: number; x0: number; x1: number; h: number; z: number }
+const glassTint = (T: number) => [0.93, 0.975, 0.955].map((c) => Math.pow(c, T / 0.008));
+const glassEdge = (T: number) => [0.004, 0.04, 0.024].map((c) => c * Math.min(1.3, 0.5 + T / 0.016));
+// Or eight clear panes with a painting on each (the colour is in the paint, not the glass), and none of them the
+// whole wall: each has its own place along it (x0 to x1, of the wall's width), its own height (of the wall's),
+// its own thickness and its own depth, `GAP` behind the one before.
+// Those further back are larger, since they are seen smaller. They stand left and right of the middle by
+// turns, so that the eye goes down a kind of avenue, and as seen they overlap in parts: one pane to look
+// through here, three there, five in a few places, and the bare room between and over them. Nearest first.
+const GAP = 0.12; // metres from one pane to the next behind it
 const STACK: Glass[] = [
-  { T: 0.004, tint: [0.965, 0.988, 0.978], edge: [0.004, 0.03, 0.02] },
-  { T: 0.012, tint: [0.9, 0.963, 0.935], edge: [0.004, 0.05, 0.03] },
-  { T: 0.006, tint: [0.948, 0.981, 0.966], edge: [0.004, 0.036, 0.022] },
+  { x0: 0.03, x1: 0.4, h: 0.5, z: 0, T: 0.004 },
+  { x0: 0.63, x1: 0.99, h: 0.72, z: -1 * GAP, T: 0.006 },
+  { x0: 0.28, x1: 0.7, h: 1.05, z: -2 * GAP, T: 0.012 },
+  { x0: -0.18, x1: 0.34, h: 1.3, z: -3 * GAP, T: 0.006 },
+  { x0: 0.68, x1: 1.3, h: 1.15, z: -4 * GAP, T: 0.008 },
+  { x0: 0.18, x1: 0.8, h: 0.78, z: -5 * GAP, T: 0.005 },
+  { x0: -0.5, x1: 0.32, h: 1.7, z: -6 * GAP, T: 0.01 },
+  { x0: 0.58, x1: 1.6, h: 1.6, z: -7 * GAP, T: 0.008 },
 ];
-let stacked = false; // the panes standing now are the three painted ones
+let stacked = false; // the panes standing now are the painted ones
 
-// What is painted on them: a handful of flat forms, circles, triangles, bars and a half circle, so that a pane
-// is not one plain colour. Each pane has its own family, cyan and blue in front, magenta and red on the thick
-// one, yellow and orange behind, so that where forms of two panes overlap what comes through is a third
-// colour: paint lets through what it does not take, and what two take is gone.
-// One canvas, every pane's painting one under the other as in the mask; white is bare glass.
+// What is painted on them: vertical bands with waving edges, some coloured, some left bare, so that a pane is
+// not one plain colour. Every pane has its own undulation: fine quick ripples on the thin one in front, broad
+// slow swells on the thick one, something between on the others (four kinds, taken in turn, and each pane
+// its own measure of its kind). And its own family of colours, so that where bands of two panes cross what
+// comes through is a third colour: paint lets through what it does not take, and what two take is gone.
+// Sets of waves that never keep step make a pattern none of them has.
+// One canvas, every pane's painting in its cell of the same grid as the mask; white is bare glass.
 const paint = document.createElement('canvas');
 const PAINTS = [
-  ['#35c8e8', '#6fb4ff', '#a8e4f5', '#3f7fe8'],
-  ['#ff5aa8', '#ff6a5a', '#ffb0d0', '#e040a0'],
-  ['#ffe03a', '#ffb84a', '#fff08a', '#b8e85a'],
+  ['#5fd4ee', '#8fc2ff', '#bfeaf7', '#5f9cf0'],
+  ['#ff7fbb', '#ff8f80', '#ffc4da', '#ee62b0'],
+  ['#ffe655', '#ffc866', '#fff3a0', '#c6ec78'],
+  ['#b9a2ff', '#8f8cf0', '#dccfff', '#a678e8'],
+  ['#6fe0b0', '#9be88a', '#c8f5dc', '#48c8a0'],
+  ['#ffa060', '#ff7a66', '#ffd0a8', '#f08840'],
+  ['#ff9ad0', '#e58cf0', '#ffd4ec', '#f070c0'],
+  ['#7fb0ff', '#6fd0e8', '#c4dcff', '#5a8cf0'],
+];
+/** Per pane: how wide a band is, how far its edge swings, how long a wave is, all in metres, and how much later
+ *  each edge is than the one before it (radians): with that the bands swell and pinch as they go up. */
+const WAVES = [
+  { w: 0.062, a: 0.011, l: 0.17, lag: 0.55 },
+  { w: 0.17, a: 0.05, l: 0.62, lag: 0.3 },
+  { w: 0.105, a: 0.026, l: 0.33, lag: -0.42 },
+  { w: 0.135, a: 0.038, l: 0.46, lag: 0.7 },
 ];
 function paintPanes() {
   const rand = rng32(seed ^ 0x51ed);
   const R = (a: number, b: number) => a + rand() * (b - a);
-  const s = 1280 / Math.max(W, H);
+  const rows = Math.ceil(layers.length / mcols);
+  const s = Math.min(1280, 4096 / Math.max(mcols, rows)) / Math.max(W, H);
   const pw = Math.round(W * s), ph = Math.round(H * s);
-  paint.width = pw; paint.height = ph * layers.length;
+  paint.width = pw * mcols; paint.height = ph * rows;
   const c = paint.getContext('2d')!;
   c.fillStyle = '#fff'; c.fillRect(0, 0, paint.width, paint.height);
-  const u = Math.min(W, H);
   for (const L of layers) {
-    const cols = PAINTS[L.i % PAINTS.length];
-    const col = () => cols[Math.floor(rand() * cols.length)];
+    const cols = PAINTS[L.i % PAINTS.length], wave = WAVES[L.i % WAVES.length];
+    // (a little of its own from the seed: no two walls wave alike)
+    const w = wave.w * R(0.9, 1.15), a = wave.a * R(0.85, 1.2), l = wave.l * R(0.85, 1.2), p0 = R(0, 6.283);
+    // a slower swell under the wave, so that it is not a ruler's sine
+    const a2 = a * R(0.35, 0.6), l2 = l * R(2.1, 3.2), p2 = R(0, 6.283);
+    const edge = (k: number, y: number) => k * w + a * Math.sin((y / l) * 6.283 + p0 + k * wave.lag) + a2 * Math.sin((y / l2) * 6.283 + p2 + k * 0.17);
     c.save();
-    c.beginPath(); c.rect(0, L.i * ph, pw, ph); c.clip();
+    const cx = (L.i % mcols) * pw, cy = Math.floor(L.i / mcols) * ph;
+    c.beginPath(); c.rect(cx, cy, pw, ph); c.clip();
     // metres, y up, as the pane has them
-    c.translate(0, (L.i + 1) * ph); c.scale(pw / W, -ph / H);
-    c.globalCompositeOperation = 'multiply'; // (two forms of one pane over each other are deeper)
-    const px = () => R(0.06, 0.94) * W, py = () => R(0.08, 0.94) * H;
-    // two large circles, one with a paler ring round it
-    for (let i = 0; i < 2; i++) {
-      const x = px(), y = py(), r = u * R(0.16, 0.3);
-      c.fillStyle = col();
-      if (!i) { c.globalAlpha = 0.4; c.beginPath(); c.arc(x, y, r * 1.3, 0, 7); c.fill(); c.globalAlpha = 1; }
-      c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
-    }
-    // smaller ones
-    for (let i = 0, n = 2 + Math.floor(rand() * 3); i < n; i++) { c.fillStyle = col(); c.beginPath(); c.arc(px(), py(), u * R(0.04, 0.11), 0, 7); c.fill(); }
-    // triangles
-    for (let i = 0; i < 2; i++) {
-      const x = px(), y = py(), a = R(0, 6.283), h = u * R(0.25, 0.5), b = u * R(0.08, 0.18);
-      const ca = Math.cos(a), sa = Math.sin(a);
-      c.fillStyle = col(); c.beginPath();
-      c.moveTo(x + ca * h * 0.6, y + sa * h * 0.6); c.lineTo(x - ca * h * 0.4 - sa * b, y - sa * h * 0.4 + ca * b); c.lineTo(x - ca * h * 0.4 + sa * b, y - sa * h * 0.4 - ca * b);
+    const PW = L.pane.W, PH = L.pane.H;
+    c.translate(cx, cy + ph); c.scale(pw / PW, -ph / PH);
+    const steps = 96;
+    let last = -1;
+    for (let k = -2, off = R(0, w); k * w < PW + 3 * w; k++) {
+      // about half the bands are coloured, never two alike side by side: three panes of them must not add up to dark
+      if (rand() < 0.48) { last = -1; continue; }
+      let ci = Math.floor(rand() * cols.length);
+      if (ci === last) ci = (ci + 1) % cols.length;
+      last = ci;
+      c.fillStyle = cols[ci];
+      c.beginPath();
+      for (let i = 0; i <= steps; i++) { const y = (i / steps) * PH; const x = edge(k, y) - off; if (i) c.lineTo(x, y); else c.moveTo(x, y); }
+      for (let i = steps; i >= 0; i--) { const y = (i / steps) * PH; c.lineTo(edge(k + 1, y) - off, y); }
       c.closePath(); c.fill();
     }
-    // bars, and a half circle
-    for (let i = 0; i < 2; i++) { c.save(); c.translate(px(), py()); c.rotate(R(0, 3.1416)); c.fillStyle = col(); const l = u * R(0.35, 0.8), t = u * R(0.05, 0.13); c.fillRect(-l / 2, -t / 2, l, t); c.restore(); }
-    { const x = px(), y = py(), a = R(0, 6.283); c.fillStyle = col(); c.beginPath(); c.arc(x, y, u * R(0.1, 0.2), a, a + Math.PI); c.closePath(); c.fill(); }
     c.restore();
   }
   renderer.setPaint(paint);
 }
 const Y0 = 0.03; // and stands in a channel this high
-const FOV = (30 * Math.PI) / 180;
-const DIST = 1.9; // how far the camera stands from the glass
-const EYE_AT = 0.47; // the height it looks at
+// The lens. One wall is seen from a little way off through a long lens: flat, like a target. Panes that stand
+// far behind each other are seen from nearer through a wider one, from a little above, so that the far ones are
+// smaller and the floor between them shows. (With `Camera sway` up they slide past each other.)
+const LENS = { wall: { fov: 30, dist: 1.9, at: 0.47, pivot: 0, pitch: 0.04, sway: 1 }, deep: { fov: 46, dist: 1.2, at: 0.36, pivot: -0.9, pitch: 0.17, sway: 3 } };
+let lens = LENS.wall;
+let FOV = (lens.fov * Math.PI) / 180;
+let DIST = lens.dist; // how far the camera stands from the nearest glass
+const EYE_AT = 0.47; // the height the wall's camera looks at: the wall is sized by it
 
 // intact: there is glass to shoot. fallen: no glass is left standing.
 // Falls play on their own whatever the state: a pane can lose pieces while it is being shot.
@@ -127,9 +157,11 @@ let state: State = 'intact';
 let seed = Number(params.get('seed')) || (Math.random() * 1e9) | 0;
 let shots = 0;
 
-/** One pane. They stand one behind the other, the first nearest: a bullet goes through all of them. */
+/** One pane. They stand one behind the other, the first nearest: a bullet goes through all in its way. A pane
+ *  has its own size (pane.W, pane.H) and everything about it is in its own space, x 0…W, y 0…H. */
 interface Layer {
   i: number;
+  x: number; y: number; // where its lower left corner stands in the world
   z: number; // where its front stands
   pane: Pane;
   standing: boolean;
@@ -140,6 +172,7 @@ interface Layer {
 let layers: Layer[] = [];
 let W = 1.2, H = 0.8; // the size of a pane
 let gap = 0.25; // between two panes
+let blocks: number[][] = []; // what the panes stand in: x0, x1, z0, z1 each
 
 /** What the worker sends back for one request: the frames of one fall, as they come. */
 interface Sim {
@@ -169,7 +202,7 @@ function simulate(set: ShardSet, req: Pick<SimRequest, 'impacts' | 'balls' | 'st
   set.bodies.forEach((b, i) => { if (b.parent !== undefined && b.group === undefined) { const m = parts.get(b.parent); if (m) m.push(i); else parts.set(b.parent, [i]); } });
   const sim: Sim = { run: ++run, count: set.count, frames: [], contacts: [], done: false, total: 1, left: set.count, freeAt: new Float32Array(set.count).fill(1e9), splits: [], parts };
   sims.set(sim.run, sim);
-  worker.postMessage({ type: 'sim', run: sim.run, bodies: set.bodies, width: W, y0: Y0, seed, cfg: simCfg(), zs: layers.map((l) => l.z), ...req } satisfies SimRequest);
+  worker.postMessage({ type: 'sim', run: sim.run, bodies: set.bodies, blocks, y0: Y0, seed, cfg: simCfg(), zs: layers.map((l) => l.z), ...req } satisfies SimRequest);
   return sim;
 }
 function dropSim(sim: Sim) {
@@ -186,9 +219,11 @@ let resetAt = -1;
 
 // the mask: holes, crushed glass and what has left, every pane's one under the other
 const mask = document.createElement('canvas');
-const mctx = mask.getContext('2d', { willReadFrequently: true })!;
-let maskDirty = false; // drawn on since it was last sent to the renderer: sent once a frame, however many holes
+const maskCtx = mask.getContext('2d', { willReadFrequently: true })!;
+const mctx = maskCtx;
+const maskDirty: number[][] = []; // the parts drawn on since the renderer last had them (x y w h): sent once a frame, and only they
 let mw = 1, mh = 1; // one pane's part of it, in pixels
+let mcols = 1; // the parts lie in a grid this many wide: with many panes, one column would be too tall a canvas
 
 // glass dust
 const DUST = Renderer.DUST;
@@ -209,30 +244,40 @@ let hUsed = 0;
 
 function newPane() {
   const aspect = innerWidth / innerHeight;
+  stacked = V.layered >= 0.5;
+  lens = stacked ? LENS.deep : LENS.wall;
+  FOV = (lens.fov * Math.PI) / 180; DIST = lens.dist;
   // a wall of glass: wider than the view at the distance the camera stands, and taller than its top
   const tan = Math.tan(FOV / 2);
   W = Math.min(2.6, 2 * DIST * tan * aspect * 1.1);
   H = (EYE_AT + DIST * tan) * 1.06 - Y0;
   seed = (seed * 1664525 + 1013904223) >>> 0;
-  stacked = V.layered >= 0.5;
-  const glass = stacked ? STACK : Array.from({ length: Math.round(V.panes) }, () => PLAIN);
-  gap = stacked ? 0.07 : V.gap / 100; // (the coloured ones stand close: they are to be seen through each other)
-  layers = glass.map((g, i) => ({ i, z: -i * gap, pane: new Pane(W, H, g.T, (seed + i * 7919) >>> 0), standing: true, tapes: [], tempered: i === glass.length - 1 && V.temper >= 0.5, maskData: null }));
+  gap = V.gap / 100;
+  const glass: Glass[] = stacked ? STACK : Array.from({ length: Math.round(V.panes) }, (_, i) => ({ T: 0.008, x0: 0, x1: 1, h: 1, z: -i * gap }));
+  layers = glass.map((g, i) => ({ i, x: (g.x0 - 0.5) * W, y: Y0, z: g.z, pane: new Pane((g.x1 - g.x0) * W, g.h * H, g.T, (seed + i * 7919) >>> 0), standing: true, tapes: [], tempered: i === glass.length - 1 && V.temper >= 0.5, maskData: null }));
+  // what they stand in: a channel each, or, when two stand close, one plinth under them all (in the slot
+  // between two channels glass would wedge and never lie still)
+  blocks = layers.some((l, i) => i > 0 && layers[i - 1].z - l.z < 0.1)
+    ? [[Math.min(...layers.map((l) => l.x)) - 0.03, Math.max(...layers.map((l) => l.x + l.pane.W)) + 0.03, Math.min(...layers.map((l) => l.z)) - 0.03, 0.022]]
+    : layers.map((l) => [l.x - 0.03, l.x + l.pane.W + 0.03, l.z - 0.026, l.z + 0.018]);
   renderer.tints.fill(1); renderer.edges.fill(0);
-  glass.forEach((g, i) => { renderer.tints.set(g.tint, i * 3); renderer.edges.set(g.edge, i * 3); });
+  glass.forEach((g, i) => { renderer.tints.set(glassTint(g.T), i * 3); renderer.edges.set(glassEdge(g.T), i * 3); });
   applyLook();
   shots = 0;
   state = 'intact';
-  burst = false; job = null; pellets.length = 0; pelletHit = false;
+  burst = false; job = null; ready = null; plan = null; pellets.length = 0; pelletHit = false;
   if (replay.on) setReplay(false);
   for (const b of [...sims.values()]) dropSim(b);
   falls.length = 0;
-  const s = Math.min(2048, 4096 / layers.length) / Math.max(W, H);
+  mcols = layers.length > 4 ? 2 : 1;
+  const mrows = Math.ceil(layers.length / mcols);
+  const s = Math.min(2048, 4096 / Math.max(mcols, mrows)) / Math.max(W, H);
   mw = Math.round(W * s); mh = Math.round(H * s);
-  mask.width = mw; mask.height = mh * layers.length;
+  mask.width = mw * mcols; mask.height = mh * mrows;
   mctx.globalCompositeOperation = 'source-over';
   mctx.fillStyle = '#000'; mctx.fillRect(0, 0, mask.width, mask.height);
-  renderer.setPanes(W, H, layers.map((l) => l.pane.T), Y0, layers.map((l) => l.z));
+  renderer.setPanes(layers.map((l) => ({ W: l.pane.W, H: l.pane.H, T: l.pane.T, x: l.x, y: l.y, z: l.z })), blocks, Y0, mcols);
+  renderer.setMask(mask); maskDirty.length = 0;
   if (stacked) paintPanes(); else renderer.setPaint(null);
   placeTargets();
   glassBtn.classList.toggle('tempered', V.temper >= 0.5);
@@ -274,14 +319,14 @@ function toggleLight() {
   modeTimer = window.setTimeout(() => { modeTag.hidden = true; }, 1600);
 }
 document.querySelector<HTMLButtonElement>('#light')!.addEventListener('click', toggleLight);
-// one wall of frosted glass, or three clear panes in three colours: new panes either way
+// one wall of frosted glass, or eight clear painted panes standing free, one behind the other: new panes either way
 const stackBtn = document.querySelector<HTMLButtonElement>('#stack')!;
 function toggleStack() {
   V.layered = V.layered >= 0.5 ? 0 : 1;
   setValue('layered', V.layered);
   // (clear glass in a dark room is hardly there: the coloured panes come with the studio's light, L for the dark)
   if (V.layered >= 0.5 && V.studio < 0.5) { V.studio = 1; setValue('studio', 1); }
-  modeTag.textContent = V.layered >= 0.5 ? 'Glass: three painted panes' : 'Glass: frosted';
+  modeTag.textContent = V.layered >= 0.5 ? 'Glass: painted panes' : 'Glass: frosted';
   modeTag.hidden = false;
   clearTimeout(modeTimer);
   modeTimer = window.setTimeout(() => { modeTag.hidden = true; }, 1600);
@@ -299,41 +344,58 @@ function setHint() {
     : '';
 }
 
-// pane space to the pixels of that pane's part of the mask
-const MX = (x: number) => (x / W) * mw;
-const MY = (L: Layer, y: number) => L.i * mh + (1 - y / H) * mh;
+// pane space to the pixels of that pane's part of the mask: every pane has a part of the same size, whatever
+// its own, so a pixel is not as wide as it is high
+const CX = (L: Layer) => (L.i % mcols) * mw, CY = (L: Layer) => Math.floor(L.i / mcols) * mh; // where its part starts
+const LX = (L: Layer, x: number) => (x / L.pane.W) * mw, LY = (L: Layer, y: number) => (1 - y / L.pane.H) * mh; // within its part
+const MX = (L: Layer, x: number) => CX(L) + LX(L, x);
+const MY = (L: Layer, y: number) => CY(L) + LY(L, y);
+/** Where the ray through a point of the page meets a pane, in that pane's own space. */
+function local(L: Layer, px: number, py: number): [number, number] {
+  const p = pick(px, py, L.z);
+  return [p[0] - W / 2 - L.x, p[1] + Y0 - L.y];
+}
 
 /** `crush`: how wide the crushed glass is, as a hole of that radius would have it. A blunt blow crushes and
  *  leaves no hole. */
-function drawMask(L: Layer, im: Impact, crush = im.r, hole = true) {
-  const s = mw / W, cx = MX(im.x), cy = MY(L, im.y);
+function drawMask(L: Layer, im: Impact, crush = im.r, hole = true, pane = L.pane, mctx = maskCtx, ox = CX(L), oy = CY(L)): number[] | null {
   mctx.save();
-  mctx.beginPath(); mctx.rect(0, L.i * mh, mw, mh); mctx.clip();
+  mctx.beginPath(); mctx.rect(ox, oy, mw, mh); mctx.clip();
+  // in metres, y up, as the pane has them: a hole is round on the glass, whatever shape its pixels are
+  mctx.translate(ox, oy + mh); mctx.scale(mw / pane.W, -mh / pane.H);
   mctx.globalCompositeOperation = 'lighter';
   // crushed glass: dense by the hole, in ragged petals
-  const rand = L.pane.rand;
+  const rand = pane.rand;
   const petals = 9 + Math.floor(rand() * 6);
   for (let i = 0; i < petals; i++) {
     const a = rand() * Math.PI * 2, r = crush * (2 + rand() * rand() * 5.5);
-    const g = mctx.createRadialGradient(cx, cy, crush * s * 0.8, cx, cy, r * s);
+    const g = mctx.createRadialGradient(im.x, im.y, crush * 0.8, im.x, im.y, r);
     g.addColorStop(0, 'rgba(0,255,0,0.75)'); g.addColorStop(0.45, 'rgba(0,255,0,0.3)'); g.addColorStop(1, 'rgba(0,255,0,0)');
     mctx.fillStyle = g;
-    mctx.beginPath(); mctx.moveTo(cx, cy);
-    mctx.arc(cx, cy, r * s, a, a + 0.5 + rand() * 1.2);
+    mctx.beginPath(); mctx.moveTo(im.x, im.y);
+    mctx.arc(im.x, im.y, r, a, a + 0.5 + rand() * 1.2);
     mctx.closePath(); mctx.fill();
   }
   // the hole, a little inside its rim so the rim keeps a lip of glass
   if (hole) {
     mctx.fillStyle = 'rgb(255,0,0)';
     mctx.beginPath();
-    im.rim.forEach((n, i) => {
-      const x = im.x + (L.pane.nx[n] - im.x) * 0.9, y = im.y + (L.pane.ny[n] - im.y) * 0.9;
-      if (i) mctx.lineTo(MX(x), MY(L, y)); else mctx.moveTo(MX(x), MY(L, y));
+    im.rim.forEach((n, k) => {
+      const x = im.x + (pane.nx[n] - im.x) * 0.9, y = im.y + (pane.ny[n] - im.y) * 0.9;
+      if (k) mctx.lineTo(x, y); else mctx.moveTo(x, y);
     });
     mctx.closePath(); mctx.fill();
   }
   mctx.restore();
-  maskDirty = true;
+  // no more of the mask than this was drawn on: the petals reach 7.5 times the crush, the hole to its rim
+  let reach = crush * 7.5;
+  if (hole) for (const n of im.rim) reach = Math.max(reach, Math.hypot(pane.nx[n] - im.x, pane.ny[n] - im.y));
+  const rx = (reach / pane.W) * mw + 2, ry = (reach / pane.H) * mh + 2;
+  const x0 = Math.max(0, Math.floor(LX(L, im.x) - rx)), x1 = Math.min(mw, Math.ceil(LX(L, im.x) + rx));
+  const y0 = Math.max(0, Math.floor(LY(L, im.y) - ry)), y1 = Math.min(mh, Math.ceil(LY(L, im.y) + ry));
+  if (x1 <= x0 || y1 <= y0) return null;
+  if (mctx === maskCtx) maskDirty.push([ox + x0, oy + y0, x1 - x0, y1 - y0]);
+  return [x0, y0, x1 - x0, y1 - y0]; // (within the pane's part)
 }
 
 function dust(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, wait = 0) {
@@ -388,7 +450,7 @@ function stepDust(dt: number) {
 
 /** Is there glass of this pane at x, y? Not in a bullet hole, not where pieces left. */
 function glassAt(L: Layer, x: number, y: number) {
-  return L.standing && x >= 0 && y >= 0 && x <= W && y <= H && !L.pane.inHole(x, y) && !goneAt(L, x, y);
+  return L.standing && x >= 0 && y >= 0 && x <= L.pane.W && y <= L.pane.H && !L.pane.inHole(x, y) && !goneAt(L, x, y);
 }
 
 // What is in the hand. A bullet goes through every pane in its way. A load of shot is eight small pellets
@@ -404,7 +466,7 @@ let tool: Tool = 'bullet';
 function strike(px: number, py: number, dx: number, dy: number, energy: number, share: number, blunt: boolean): boolean {
   let hit = false;
   for (const L of layers) {
-    const p = pick(px, py, L.z), x = p[0] + dx, y = p[1] + dy;
+    const p = local(L, px, py), x = p[0] + dx, y = p[1] + dy;
     if (!glassAt(L, x, y)) continue; // through a hole, or wide
     const at = now + L.i * 0.012;
     if (L.tempered) {
@@ -425,22 +487,27 @@ function strike(px: number, py: number, dx: number, dy: number, energy: number, 
       for (const t of res.ticks) sound.tick(t - now);
     }
     hit = true;
-    const wx = x - W / 2, wy = y + Y0;
-    for (let i = 0; i < (420 * V.dust * share) / layers.length; i++) {
-      const back = Math.random() < 0.72;
-      const sp = back ? 1.5 + Math.random() * Math.random() * 11 : 0.5 + Math.random() * 3.5;
-      const cone = back ? 0.32 : 0.6;
-      dust(wx + gauss() * 0.004, wy + gauss() * 0.004, L.z + (back ? -L.pane.T : 0), gauss() * sp * cone, gauss() * sp * cone + 0.3, back ? -sp : sp, 0.7 + Math.random() * 2.2);
-    }
-    // and the powder: a plume out the back along the bullet's way, a smaller one towards the gun
-    for (let i = 0; i < (16 * V.dust * share) / layers.length; i++) {
-      const back = i % 4 > 0;
-      const sp = back ? 1 + Math.random() * 9 : 0.4 + Math.random() * 2.2;
-      haze(wx, wy, L.z + (back ? -L.pane.T : 0), gauss() * sp * 0.13, gauss() * sp * 0.13 + 0.05, back ? -sp : sp, 3.5 + Math.random() * 4, 0.018 + Math.random() * 0.03, Math.random() * 0.03);
-    }
+    job = null; ready = null; plan = null; // (worked out on copies of the panes as they were)
+    puff(L, x, y, share);
     if (blunt) break;
   }
   return hit;
+}
+/** What a blow throws off a pane: splinters, and powder. */
+function puff(L: Layer, x: number, y: number, share: number) {
+  const wx = x + L.x, wy = y + L.y;
+  for (let i = 0; i < (420 * V.dust * share) / layers.length; i++) {
+    const back = Math.random() < 0.72;
+    const sp = back ? 1.5 + Math.random() * Math.random() * 11 : 0.5 + Math.random() * 3.5;
+    const cone = back ? 0.32 : 0.6;
+    dust(wx + gauss() * 0.004, wy + gauss() * 0.004, L.z + (back ? -L.pane.T : 0), gauss() * sp * cone, gauss() * sp * cone + 0.3, back ? -sp : sp, 0.7 + Math.random() * 2.2);
+  }
+  // and the powder: a plume out the back along the bullet's way, a smaller one towards the gun
+  for (let i = 0; i < (16 * V.dust * share) / layers.length; i++) {
+    const back = i % 4 > 0;
+    const sp = back ? 1 + Math.random() * 9 : 0.4 + Math.random() * 2.2;
+    haze(wx, wy, L.z + (back ? -L.pane.T : 0), gauss() * sp * 0.13, gauss() * sp * 0.13 + 0.05, back ? -sp : sp, 3.5 + Math.random() * 4, 0.018 + Math.random() * 0.03, Math.random() * 0.03);
+  }
 }
 
 /** The tool in hand, at a point of the page. What it cuts loose is blown out: in the next frame, so that the
@@ -448,6 +515,9 @@ function strike(px: number, py: number, dx: number, dy: number, energy: number, 
 let burst = false;
 function shoot(px: number, py: number) {
   if (state !== 'intact') return;
+  const p = plan;
+  if (p && p.laid && !p.off && p.tool === tool && Math.hypot(px - p.px, py - p.py) <= 3) { fire(p); return; }
+  voidPlan();
   let hit = false;
   if (tool === 'sledge') {
     sound.blow();
@@ -469,6 +539,93 @@ function shoot(px: number, py: number) {
   setHint();
   burst = true;
 }
+// ---------------------------------------------------------------- the shot before it is fired
+// A mouse that has stood still for `AIM_MS` is taking aim. The bullet that would go from there is
+// worked out then: its cracks on copies of the panes, and what they cut loose. A click at that place has only
+// to show it, and the glass gives in the frame of the shot and not a tenth of a second after. A finger gives
+// no such warning, and a load of shot is seven dice thrown over seven frames: those are worked out as before.
+interface Hit { L: Layer; pane: Pane; x: number; y: number; res: ReturnType<Pane['shoot']>; patch: { x: number; y: number; w: number; h: number; data: Uint8ClampedArray } | null }
+interface Plan { px: number; py: number; tool: Tool; at: number; aims: [number, number][]; hits: Hit[]; laid: boolean; off: boolean }
+let plan: Plan | null = null; // while there is one, `job` and `ready` are its own
+const AIM_MS = 40; // (milliseconds)
+const rest = { x: -1, y: -1, since: 0, on: false, stale: 0 };
+function voidPlan() {
+  if (plan) { plan = null; job = null; ready = null; }
+}
+/** The blow on copies of the panes, then what it cuts loose (`loosenSteps`). Nothing of it is seen. */
+function* planSteps(p: Plan): Generator<void, Loose | null> {
+  const blunt = p.tool === 'sledge';
+  const energy = blunt ? 2.2 : 0.75 + Math.random() * 0.6;
+  for (const L of layers) {
+    const [x, y] = p.aims[L.i];
+    if (!glassAt(L, x, y)) continue;
+    if (L.tempered) { p.off = true; break; } // (dice: quick enough at the click)
+    const pane = L.pane.clone();
+    const res = pane.shoot(x, y, p.at + L.i * 0.012, energy, blunt);
+    yield;
+    // its hole and crushed glass, on that pane's part of the mask as it is now: kept as a patch of it
+    if (aside.width !== mw || aside.height !== mh) { aside.width = mw; aside.height = mh; }
+    actx.globalCompositeOperation = 'copy';
+    actx.drawImage(mask, CX(L), CY(L), mw, mh, 0, 0, mw, mh);
+    if (blunt) res.impact.r = 0;
+    const r = blunt ? drawMask(L, res.impact, 0.016, false, pane, actx, 0, 0) : drawMask(L, res.impact, res.impact.r, true, pane, actx, 0, 0);
+    p.hits.push({ L, pane, x, y, res, patch: r && { x: r[0], y: r[1], w: r[2], h: r[3], data: actx.getImageData(r[0], r[1], r[2], r[3]).data } });
+    yield;
+    if (blunt) break;
+  }
+  p.laid = true;
+  if (p.off || !p.hits.length) return null;
+  return yield* loosenSteps(new Map(p.hits.map((h) => [h.L, h])));
+}
+/** The click: what was worked out is put where it belongs. If what it cuts loose is ready it goes in this
+ *  frame; if not, as soon as it is. */
+function fire(p: Plan) {
+  plan = null;
+  rest.stale = 0;
+  const blunt = p.tool === 'sledge';
+  if (blunt) { sound.blow(); flash = 0.2; recoil = 2.2; } else { sound.shot(); flash = 1; recoil = 1; }
+  if (!p.hits.length) return; // (wide, or through a hole)
+  const late = now - p.at; // the cracks start to run now, not when they were worked out
+  for (const h of p.hits) {
+    const L = h.L;
+    L.pane = h.pane;
+    h.res.impact.time += late;
+    for (const s of h.res.segs) { s.ta += late; s.tb += late; }
+    renderer.addCracks(L.i, L.pane, h.res.segs);
+    if (h.patch) {
+      const q = h.patch;
+      mctx.putImageData(new ImageData(q.data as Uint8ClampedArray<ArrayBuffer>, q.w, q.h), CX(L) + q.x, CY(L) + q.y);
+      renderer.setMaskPart(CX(L) + q.x, CY(L) + q.y, q.w, q.h, q.data);
+    }
+    for (const t of h.res.ticks) sound.tick(t + late - now);
+    puff(L, h.x, h.y, blunt ? 1.6 : 1);
+  }
+  shots++;
+  setHint();
+}
+/** Once a frame: is the mouse taking aim, and is what was worked out for it still where the mouse points?
+ *  With `Camera sway` up the camera moves, and the ray through a point of the page with it. When a hole would be four pixels from
+ *  the pointer it is worked out again, four times at most: a mouse that rests longer than that is not about
+ *  to shoot. */
+function aim() {
+  if (plan) {
+    let ok = true;
+    for (const L of plan.laid ? plan.hits.map((q) => q.L) : layers) {
+      const a = plan.aims[L.i], b = local(L, plan.px, plan.py);
+      const pixel = (2 * Math.tan(FOV / 2) * Math.abs(cam.eye[2] - L.z)) / h; // metres, on that pane
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 4 * pixel) ok = false;
+    }
+    if (ok) return;
+    voidPlan();
+    rest.stale++;
+  }
+  if (!rest.on || down || taping || replay.on || state !== 'intact' || tool === 'shot' || job || ready || burst || pellets.length || rest.stale >= 4) return;
+  if (performance.now() - rest.since < AIM_MS) return;
+  plan = { px: rest.x, py: rest.y, tool, at: now, aims: layers.map((L) => local(L, rest.x, rest.y)), hits: [], laid: false, off: false };
+  job = planSteps(plan);
+  pump();
+}
+
 /** The next pellet of a load of shot: a smaller hole and shorter cracks than a bullet's, and many of them, so
  *  the webs run into each other. After the last, what they cut loose goes. */
 const pellets: number[][] = [];
@@ -486,6 +643,7 @@ function pellet() {
   pelletHit = false;
 }
 function setTool(t: Tool) {
+  if (t !== tool) voidPlan();
   tool = t;
   toolBtn.dataset.tool = t;
   modeTag.textContent = t === 'bullet' ? 'Tool: bullet' : t === 'shot' ? 'Tool: shot' : 'Tool: sledge';
@@ -497,7 +655,7 @@ function setTool(t: Tool) {
 // what has left a pane in an earlier fall, read off its part of the mask (blue)
 function goneAt(L: Layer, x: number, y: number) {
   if (!L.maskData) return false;
-  const px = Math.floor(MX(x)), py = Math.floor((1 - y / H) * mh);
+  const px = Math.floor(LX(L, x)), py = Math.floor(LY(L, y));
   if (px < 0 || py < 0 || px >= mw || py >= mh) return true;
   return L.maskData[(py * mw + px) * 4 + 2] > 127;
 }
@@ -536,14 +694,14 @@ function taped(L: Layer, loop: number[], p: Pane = L.pane) {
 function tapeQuad(L: Layer, t: Layer['tapes'][number]) {
   const dx = t.bx - t.ax, dy = t.by - t.ay, l = Math.hypot(dx, dy), ux = dx / l, uy = dy / l;
   let t0 = -1e9, t1 = 1e9;
-  if (Math.abs(ux) > 1e-6) { const a = (0 - t.ax) / ux, b = (W - t.ax) / ux; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
-  if (Math.abs(uy) > 1e-6) { const a = (0 - t.ay) / uy, b = (H - t.ay) / uy; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
+  if (Math.abs(ux) > 1e-6) { const a = (0 - t.ax) / ux, b = (L.pane.W - t.ax) / ux; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
+  if (Math.abs(uy) > 1e-6) { const a = (0 - t.ay) / uy, b = (L.pane.H - t.ay) / uy; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); }
   if (t1 <= t0) return null;
   const nx = (-uy * t.w) / 2, ny = (ux * t.w) / 2;
   const q: number[] = [], uv: number[] = [];
   for (const [k, s] of [[t0, -1], [t1, -1], [t1, 1], [t0, 1]]) {
     const x = t.ax + ux * k + nx * s, y = t.ay + uy * k + ny * s;
-    q.push(x - W / 2, y + Y0, L.z + 0.0008); uv.push(x, y);
+    q.push(x + L.x, y + L.y, L.z + 0.0008); uv.push(x, y);
   }
   return { q, uv };
 }
@@ -566,25 +724,29 @@ function dropTapes(set: ShardSet, base: number) {
 /** A strip of tape straight across every pane that stands, along the line through two points of the glass. */
 function layTape(ax: number, ay: number, bx: number, by: number) {
   if (state !== 'intact' || Math.hypot(bx - ax, by - ay) < 1e-4) return;
-  for (const L of layers) if (L.standing && L.tapes.length < 99) L.tapes.push({ ax, ay, bx, by, w: V.tape / 100, fell: false });
+  voidPlan(); // (what the tape holds is not what was worked out)
+  // (the line is given along the wall: each pane keeps it in its own space)
+  for (const L of layers) if (L.standing && L.tapes.length < 99) { const ox = W / 2 + L.x, oy = L.y - Y0; L.tapes.push({ ax: ax - ox, ay: ay - oy, bx: bx - ox, by: by - oy, w: V.tape / 100, fell: false }); }
   showTapes();
   sound.tick(0);
 }
 
 /** What the cracks have cut loose, worked out on copies of the panes: the pieces, cut smaller, and where the
  *  blows were. Nothing of it is seen until the shock makes the copies the panes. */
-interface Loose { parts: { L: Layer; pane: Pane; set: ShardSet }[]; set: ShardSet; impacts: [number, number, number][] }
+interface Cut { cell: Uint8ClampedArray; x: number; y: number; w: number; h: number; part: Uint8ClampedArray }
+interface Loose { parts: { L: Layer; pane: Pane; set: ShardSet; cut?: Cut; cracks?: number[] }[]; set: ShardSet; impacts: [number, number, number][] }
 /** It is a tenth of a second of work for one pane and two for three, so it comes in steps: after a bullet a few
- *  milliseconds of it are done in each frame (`frame`), and the picture never stops for it. The glass holds
- *  for that long and then gives, which is what glass does. */
-function* loosenSteps(): Generator<void, Loose | null> {
+ *  milliseconds of it at a time, with the page's turn in between (`pump`), and the picture never stops for it. */
+function* loosenSteps(over?: Map<Layer, Hit>): Generator<void, Loose | null> {
   if (state !== 'intact') return null;
+  const paneOf = (l: Layer) => over?.get(l)?.pane ?? l.pane; // (a plan's panes are not the panes yet)
   const parts: Loose['parts'] = [];
   const impacts: [number, number, number][] = [];
   const never = 1e9; // the new cuts are inside pieces that leave: they are only ever seen as shard edges
   for (const L of layers) {
-    if (!L.standing || !L.pane.impacts.length) continue;
-    const copy = L.pane.clone();
+    const src = paneOf(L);
+    if (!L.standing || !src.impacts.length) continue;
+    const copy = src.clone();
     yield;
     const gone = (loop: number[]) => loopGone(L, loop, copy);
     const held = (loop: number[]) => taped(L, loop, copy);
@@ -595,18 +757,24 @@ function* loosenSteps(): Generator<void, Loose | null> {
       if (V.again > 0) {
         // a second and finer cut inside the first: what each shard will break into where it lands hard.
         // Which shard a piece is of is asked of the first cut's outlines, the smallest that holds it
-        const polys = copy.faces().filter((loop) => !fixed(loop)).map((loop) => ({ a: copy.area(loop), p: loop.flatMap((u) => [copy.nx[u], copy.ny[u]]) })).sort((u, v) => u.a - v.a);
+        const polys = copy.faces().filter((loop) => !fixed(loop)).map((loop) => {
+          const p = loop.flatMap((u) => [copy.nx[u], copy.ny[u]]);
+          let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+          for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); }
+          return { a: copy.area(loop), p, x0, y0, x1, y1 };
+        }).sort((u, v) => u.a - v.a);
         polys.pop(); // (the largest is the pane that stays)
         // what a simulation costs goes by how many pieces there are, far more than by anything else: with a lot
         // of glass loose the pieces are larger, so that there are never more than the worker keeps up with
         let loose = 0;
         for (const q of polys) loose += q.a;
-        const budget = V.most / layers.filter((l) => l.standing && !l.tempered).length;
+        const budget = V.most / Math.max(1, layers.filter((l) => l.standing && !l.tempered && paneOf(l).impacts.length).length); // (shared by the panes that were hit)
         yield;
         yield* copy.finishSteps(never, Math.max(V.pieces / 1e4, (2 * loose) / Math.max(1, budget - polys.length)), 0, true, fixed);
         parentOf = (x, y) => {
           for (let k = 0; k < polys.length; k++) {
-            const p = polys[k].p;
+            const q = polys[k], p = q.p;
+            if (x < q.x0 || x > q.x1 || y < q.y0 || y > q.y1) continue;
             let inside = false;
             for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
             if (inside) return k;
@@ -616,15 +784,27 @@ function* loosenSteps(): Generator<void, Loose | null> {
       }
     }
     yield;
-    const set = yield* buildShardsSteps(copy, Y0, true, gone, L.i, L.z, L.tempered, held, L.i * 100, parentOf);
+    const set = yield* buildShardsSteps(copy, L.x, L.y, true, gone, L.i, L.z, L.tempered, held, L.i * 100, parentOf);
     yield;
     if (!set.count) continue;
-    parts.push({ L, pane: copy, set });
-    for (const im of L.pane.impacts) impacts.push([im.x - W / 2, im.y + Y0, L.z]);
+    // and the pane that stays, as it will be: its part of the mask with the pieces cut out, and its cracks
+    // without the ones between two pieces that leave. (A pane with nothing left has neither to keep)
+    let cut: Cut | undefined, cracks: number[] | undefined;
+    if (set.kept) {
+      cut = cutCell(L, set, over?.get(L)?.patch);
+      yield;
+      cracks = renderer.buildCracks(L.i, copy, lostCracks(L, copy, cut.cell));
+      yield;
+    }
+    parts.push({ L, pane: copy, set, cut, cracks });
+    for (const im of src.impacts) impacts.push([im.x + L.x, im.y + L.y, L.z]);
   }
   if (!parts.length) return null;
   const set = mergeSets(parts.map((p) => p.set));
   limitHulls(set, V.hulls);
+  yield;
+  renderer.stageShards(set); // (sent now, drawn from the shock on)
+  yield;
   return { parts, set, impacts };
 }
 /** All of it at once, for a swipe or space. */
@@ -635,13 +815,32 @@ function loosen(): Loose | null {
   return r.value;
 }
 let job: Generator<void, Loose | null> | null = null; // what the last bullet cut loose, being worked out
+let ready: Loose | null = null; // worked out, and going at the start of the next frame
+/** A few milliseconds of the job, and then the page gets its turn before the next few: by the clock and not by
+ *  the frame, so the glass gives as soon as the work is done, however fast the picture is drawn. What comes
+ *  of it goes at the start of a frame, which then has all of its time for it. */
+const turn = new MessageChannel();
+let pumping = false;
+function pump() {
+  if (pumping || !job) return;
+  pumping = true;
+  turn.port2.postMessage(0);
+}
+turn.port1.onmessage = () => {
+  pumping = false;
+  if (!job) return;
+  const t0 = performance.now();
+  let r = job.next();
+  while (!r.done && performance.now() - t0 < 5) r = job.next();
+  if (r.done) { job = null; ready = r.value; } else pump();
+};
 
 /** The shock. Only what is already broken goes: the pieces the cracks have cut out of the panes are cut smaller
  *  and blown out the back, as if a ball nobody sees went through every bullet hole at the same instant. The
  *  glass around them, cracked or not, stays standing. Every bullet sets one off; a swipe or space, another. */
 function shock(r: Loose | null = loosen()): boolean {
   if (!r) return false; // nothing is broken
-  job = null;
+  job = null; ready = null; plan = null;
   sound.smash(0);
   const base = renderer.addShards(r.set);
   renderer.shards = true;
@@ -649,7 +848,13 @@ function shock(r: Loose | null = loosen()): boolean {
   for (const part of r.parts) {
     // the copy, with its pieces cut, is the pane from here on
     part.L.pane = part.pane;
-    if (part.set.kept) cutPane(part.L, part.set); // (a pane with nothing left has no mask or cracks to keep)
+    if (part.cut && part.cracks) {
+      const L = part.L, c = part.cut;
+      mctx.putImageData(new ImageData(c.cell as Uint8ClampedArray<ArrayBuffer>, mw, mh), CX(L), CY(L), c.x, c.y, c.w, c.h);
+      L.maskData = c.cell;
+      renderer.setMaskPart(CX(L) + c.x, CY(L) + c.y, c.w, c.h, c.part);
+      renderer.setCracks(L.i, part.cracks);
+    }
     part.L.standing = part.set.kept;
     renderer.setStanding(part.L.i, part.set.kept);
   }
@@ -664,31 +869,42 @@ function shock(r: Loose | null = loosen()): boolean {
   return true;
 }
 
-/** The moment the pieces leave: they are cut out of the pane that stays (blue in the mask), and of its cracks
- *  only those with standing glass on one side at least are kept. */
-function cutPane(L: Layer, set: ShardSet) {
-  const p = L.pane;
-  mctx.save();
-  mctx.beginPath(); mctx.rect(0, L.i * mh, mw, mh); mctx.clip();
-  mctx.globalCompositeOperation = 'lighter';
-  mctx.fillStyle = 'rgb(0,0,255)';
+/** A pane's part of the mask as it will be when the pieces have left: they are cut out of it (blue). Drawn
+ *  aside and not on the mask, which is the glass as it stands until the shock. */
+const aside = document.createElement('canvas');
+const actx = aside.getContext('2d', { willReadFrequently: true })!;
+function cutCell(L: Layer, set: ShardSet, patch?: Hit['patch']): Cut {
+  if (aside.width !== mw || aside.height !== mh) { aside.width = mw; aside.height = mh; }
+  actx.globalCompositeOperation = 'copy';
+  actx.drawImage(mask, CX(L), CY(L), mw, mh, 0, 0, mw, mh);
+  if (patch) actx.putImageData(new ImageData(patch.data as Uint8ClampedArray<ArrayBuffer>, patch.w, patch.h), patch.x, patch.y); // (a plan's hole is not on the mask yet)
+  actx.globalCompositeOperation = 'lighter';
+  actx.fillStyle = 'rgb(0,0,255)';
+  let x0 = mw, y0 = mh, x1 = 0, y1 = 0; // no more of it changes than this
   for (const loop of set.cut) {
-    mctx.beginPath();
-    for (let i = 0; i < loop.length; i += 2) { const x = MX(loop[i]), y = MY(L, loop[i + 1]); if (i) mctx.lineTo(x, y); else mctx.moveTo(x, y); }
-    mctx.closePath(); mctx.fill();
+    actx.beginPath();
+    for (let i = 0; i < loop.length; i += 2) {
+      const x = LX(L, loop[i]), y = LY(L, loop[i + 1]);
+      if (i) actx.lineTo(x, y); else actx.moveTo(x, y);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    actx.closePath(); actx.fill();
   }
-  mctx.restore();
-  maskDirty = true;
-  // a crack stays only if there is standing glass on one side of it at least. Asked of the mask itself, a
-  // millimetre and a half to each side: that also takes the cracks that ended inside a piece that left
-  const img = L.maskData = mctx.getImageData(0, L.i * mh, mw, mh).data;
+  x0 = Math.max(0, Math.floor(x0) - 2); y0 = Math.max(0, Math.floor(y0) - 2);
+  const w = Math.max(1, Math.min(mw, Math.ceil(x1) + 2) - x0), h = Math.max(1, Math.min(mh, Math.ceil(y1) + 2) - y0);
+  return { cell: actx.getImageData(0, 0, mw, mh).data, x: x0, y: y0, w, h, part: actx.getImageData(x0, y0, w, h).data };
+}
+/** Which cracks go with the pieces. A crack stays only if there is standing glass on one side of it at least.
+ *  Asked of the mask itself, a millimetre and a half to each side: that also takes the cracks that ended
+ *  inside a piece that left. */
+function lostCracks(L: Layer, p: Pane, img: Uint8ClampedArray) {
   const left = (x: number, y: number) => {
-    const px = Math.floor(MX(x)), py = Math.floor((1 - y / H) * mh);
+    const px = Math.floor(LX(L, x)), py = Math.floor(LY(L, y));
     if (px < 0 || py < 0 || px >= mw || py >= mh) return true;
     const i = (py * mw + px) * 4;
     return img[i] > 127 || img[i + 2] > 127;
   };
-  renderer.rebuildCracks(L.i, p, (a, b) => {
+  return (a: number, b: number) => {
     const ax = p.nx[a], ay = p.ny[a], bx = p.nx[b], by = p.ny[b];
     const l = Math.hypot(bx - ax, by - ay) || 1;
     const ox = (-(by - ay) / l) * 0.0015, oy = ((bx - ax) / l) * 0.0015;
@@ -697,7 +913,7 @@ function cutPane(L: Layer, set: ShardSet) {
       if (!left(mx + ox, my + oy) || !left(mx - ox, my - oy)) return false;
     }
     return true;
-  });
+  };
 }
 
 worker.onmessage = (e: MessageEvent<FramesMessage>) => {
@@ -897,15 +1113,17 @@ const cam: { eye: number[]; view: Float32Array; proj: Float32Array } = { eye: [0
 function updateCamera(t: number, dt: number) {
   const aspect = w / h;
   const tan = Math.tan(FOV / 2);
-  const dist = DIST;
-  const home = [0, EYE_AT, 0];
+  const home = [0, lens.at, 0];
   const k = 1 - 1 / zoom;
-  const target = [home[0] + (focus[0] - home[0]) * k, home[1] + (focus[1] - home[1]) * k, 0];
-  const d = dist / zoom;
-  // the pointer never moves the camera: only a slow sway of its own, and the wheel
-  const yaw = Math.sin(t * 0.21) * 0.035 * V.sway;
-  const pitch = 0.04 + Math.sin(t * 0.17 + 1) * 0.012 * V.sway + recoil * recoil * 0.012;
-  cam.eye = [target[0] + Math.sin(yaw) * Math.cos(pitch) * d, Math.max(0.04, target[1] + Math.sin(pitch) * d), Math.cos(yaw) * Math.cos(pitch) * d];
+  // (it turns about a point among the panes: with panes far behind each other the near ones then go one way
+  // and the far ones the other)
+  const target = [home[0] + (focus[0] - home[0]) * k, home[1] + (focus[1] - home[1]) * k, lens.pivot * (1 - k)];
+  const d = (DIST - target[2]) / zoom;
+  // the pointer never moves the camera: only the wheel, and a slow sway of its own if it is given one
+  // (`Camera sway`, none as it comes: it stands still, and a shot worked out ahead stays where the mouse points)
+  const yaw = Math.sin(t * 0.21) * 0.035 * V.sway * lens.sway;
+  const pitch = lens.pitch + Math.sin(t * 0.17 + 1) * 0.012 * V.sway + recoil * recoil * 0.012;
+  cam.eye = [target[0] + Math.sin(yaw) * Math.cos(pitch) * d, Math.max(0.04, target[1] + Math.sin(pitch) * d), target[2] + Math.cos(yaw) * Math.cos(pitch) * d];
   // the replay is watched from the side: the panes edge on, and the room behind them where the glass goes
   replay.side += ((replay.on ? 1 : 0) - replay.side) * Math.min(1, dt * 5);
   if (replay.side > 0.001) {
@@ -979,6 +1197,15 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (down && down.id === e.pointerId) down.far = Math.max(down.far, Math.hypot(e.clientX - down.x, e.clientY - down.y));
 });
+// where the mouse is, and since when it has been there (`aim`)
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  rest.on = true;
+  if (Math.hypot(e.clientX - rest.x, e.clientY - rest.y) <= 3) return;
+  rest.x = e.clientX; rest.y = e.clientY; rest.since = performance.now(); rest.stale = 0;
+  if (!down) voidPlan();
+});
+canvas.addEventListener('pointerleave', () => { rest.on = false; if (!down) voidPlan(); });
 const release = (e: PointerEvent) => {
   if (!down || down.id !== e.pointerId) return;
   const d = down;
@@ -1055,15 +1282,11 @@ function frame(ms: number) {
   fade += (fadeTo - fade) * Math.min(1, dt * 12);
   if (resetAt >= 0 && now > resetAt) { resetAt = -1; newPane(); fadeTo = 1; zoomTo = 1; }
 
-  // the bullets of the last frame: what they cut loose is worked out, a few milliseconds a frame, and then it
+  // the bullets of the last frame: what they cut loose is worked out between the frames (`pump`), and then it
   // goes. Another bullet meanwhile, and it starts again from the panes as they are now
-  if (burst) { burst = false; job = loosenSteps(); }
-  if (job) {
-    const t0 = performance.now();
-    let r = job.next();
-    while (!r.done && performance.now() - t0 < 6) r = job.next();
-    if (r.done) { job = null; shock(r.value); }
-  }
+  if (burst) { burst = false; ready = null; job = loosenSteps(); pump(); }
+  else if (ready && !plan) shock(ready); // (a plan's waits for the click)
+  aim();
   if (pellets.length) pellet();
   stepFalls(dt);
   const airDt = slow && active() ? dt * (V.slow / V.pace) : dt;
@@ -1081,7 +1304,8 @@ function frame(ms: number) {
   }
 
   updateCamera(now, dt);
-  if (maskDirty) { maskDirty = false; renderer.setMask(mask); }
+  for (const [x, y, w, h] of maskDirty) renderer.setMaskPart(x, y, w, h, mctx.getImageData(x, y, w, h).data);
+  maskDirty.length = 0;
   renderer.draw(cam.view, cam.proj, cam.eye, now, now, flash, fade, dUsed, hUsed);
   requestAnimationFrame(frame);
 }
@@ -1098,6 +1322,9 @@ Object.assign(window, {
   shatter: {
     /** a bullet through a point of the front pane, 0…1 across and up */
     shoot: (u: number, v: number) => { const p = toPage(u * W, v * H); shoot(p[0], p[1]); },
+    /** the mouse at rest on that point, as if it had been for a while; and how far the shot from there is worked out */
+    aim: (u: number, v: number) => { const p = toPage(u * W, v * H); voidPlan(); Object.assign(rest, { x: p[0], y: p[1], since: -1e9, on: true, stale: 0 }); },
+    get planned() { return !plan ? 'none' : ready ? 'ready' : plan.laid && !job ? 'nothing' : 'working'; },
     reset,
     /** the three targets, each 0…1 across and up, and its radius in metres */
     get targets() { const t = renderer.targets; return [0, 3, 6].map((k) => [t[k] / W, t[k + 1] / H, t[k + 2]]); },
