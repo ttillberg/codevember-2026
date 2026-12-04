@@ -1819,7 +1819,8 @@ function poke(clientX: number, clientY: number, strength = 10) {
 }
 
 // It begins when there is a picture and nothing over it: then the cloths are let go of, one at a time
-let carded = false; // the card that asks for sound is up
+let carded = false; // the card that asks for sound is up, or is to come up
+let whenDrawn = () => {}; // what waits for the picture: the card
 let drawn = false;
 let begun = false;
 music.hold(true); // until the picture is up and has run a little: the page is held up building it
@@ -1844,33 +1845,55 @@ if (MUSIC) {
   const ask = () => {
     clearTimeout(asking);
     // a moment after the gesture: is it playing? Playing, the button goes at once
-    if (!music.locked) soundButton.classList.remove('show');
-    else asking = window.setTimeout(() => soundButton.classList.toggle('show', music.locked), 500);
+    // nor while the card is up: that asks already, and a finger put down on it that ends in no click (a drag, a long
+    // press) has made the sound and not opened it
+    if (!music.locked || carded) soundButton.classList.remove('show');
+    else asking = window.setTimeout(() => soundButton.classList.toggle('show', music.locked && !carded), 500);
   };
   music.watch(() => { say(`audio ${music.state}`); ask(); });
   document.addEventListener('visibilitychange', ask);
 
   // Before anything else a frosted card in the middle: this one is with sound. A click or a tap anywhere, or a key,
-  // takes it away and, being a press, starts the music; that press does nothing else. Every visit, since every visit
+  // takes it away and, being a press, starts the music; that press does nothing else (but on Mute, see below). Every visit, since every visit
   // starts silent (days 14 and 18). ?nocard leaves it out, and a script that drives the page never gets it: grabs
   const SPEAKER = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>';
   const WAVES = '<path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>';
   if (!query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
     const card = document.createElement('div');
     card.className = 'soundcard';
-    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Party needs sound</b><i lang="ja">パーティーには音が必要</i></div>`;
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Party needs sound</b><i lang="ja">パーティーには音が必要</i><span class="choice"><button type="button" class="ok">OK</button><button type="button" class="mute">Mute</button></span></div>`;
     carded = true;
-    const lift = () => {
+    // Two ways out of it: OK, which is also anywhere else on the page and any key, and Mute, which goes on without
+    // the sound: turned off as the button top right turns it off, to be turned on there. It is off from the moment
+    // the finger is on Mute, before a note is played; a finger that then goes elsewhere has it back
+    const onMute = (e: Event) => e.target instanceof Element && e.target.closest('.mute') !== null;
+    let hushed = false;
+    let did = false; // it was on, and this turned it off
+    const hush = (on: boolean) => {
+      if (on === hushed) return;
+      hushed = on;
+      if (on) did = music.volume > 0;
+      if (did) music.mute();
+      showMute();
+    };
+    const lift = (e: Event) => {
+      hush(onMute(e));
       carded = false;
       begin();
+      ask();
       card.classList.add('gone');
       window.removeEventListener('keydown', lift);
+      card.removeEventListener('click', lift);
       window.setTimeout(() => card.remove(), 500);
     };
-    card.addEventListener('pointerdown', (e) => e.stopPropagation());
-    card.addEventListener('click', lift, { once: true });
-    window.addEventListener('keydown', lift);
-    document.body.append(card);
+    card.addEventListener('pointerdown', (e) => { hush(onMute(e)); e.stopPropagation(); });
+    card.addEventListener('click', lift);
+    // It comes with the picture and not before: over a drawing that is still warming up it asked for a tap that
+    // started the music a long while before there was anything to dance to
+    whenDrawn = () => {
+      window.addEventListener('keydown', lift);
+      document.body.append(card);
+    };
   }
 
   // and top right on the page a button for the sound: off, and on again where the dial was
@@ -1893,6 +1916,7 @@ if (MUSIC) {
   // a finger coming down is not a gesture to a phone's browser: one lifted is, and a click. All of them are tried
   for (const first of ['pointerdown', 'pointerup', 'keydown', 'touchend', 'click'] as const) {
     window.addEventListener(first, () => {
+      if (!drawn) return; // nothing plays before there is a picture
       if (music.start()) { fresh = true; setTimeout(() => { fresh = false; }, 0); }
       ask();
     }, { capture: true, passive: true });
@@ -2485,7 +2509,7 @@ else await renderer.compileAsync(scene, seen());
 say('set up, first frame next');
 renderer.setAnimationLoop((now: number) => {
   // the page says it is warming up until the first frame is through the GPU
-  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; begin(); setTimeout(() => music.hold(false), 3000); setTimeout(() => drawing.remove(), 1600); });
+  if (frames === 1) void (renderer.backend as any).device.queue.onSubmittedWorkDone().then(() => { document.body.classList.add('ready'); say('first frame on the GPU'); drawn = true; whenDrawn(); begin(); setTimeout(() => music.hold(false), 3000); setTimeout(() => drawing.remove(), 1600); });
   if (log) {
     if (frames === 0) since = now;
     if (frames === 1) say('first frame drawn');
