@@ -660,7 +660,10 @@ function draw(target: THREE.WebGLRenderTarget | null) {
 // resolution well, down to half a pixel to a pixel on a big plain screen. Start sharp, step down when frames
 // are dropped, and try a step up now and then.
 const MAX_RATIO = Math.min(window.devicePixelRatio, 2), MIN_RATIO = 0.5;
-const fixedRatio = query.has('ratio') ? Number(query.get('ratio')) : null;
+// pinned to 1 (?ratio=auto lets it adapt, ?ratio=N fixes it at N); = swaps 1 and 2 (never above 2: past
+// that nothing is seen, only paid for)
+const asked = query.get('ratio');
+let fixedRatio: number | null = asked === 'auto' ? null : asked ? Math.min(2, Number(asked)) : 1;
 let ratio = fixedRatio ?? Math.min(MAX_RATIO, 1.5); // start where most machines hold, and climb from there
 let ceiling = MAX_RATIO + 0.25; // the ratio that last proved too much
 const pace = { ms: 0, frames: 0, calm: 0 };
@@ -784,6 +787,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyV') toVantage();
   if (e.code === 'KeyJ') juxtapose();
   if (e.code === 'KeyC' && !fly) photoFirst = !photoFirst; // (flying, C takes you down)
+  if (e.code === 'Equal') {
+    ratio = fixedRatio = fixedRatio === 2 ? 1 : 2;
+    resize();
+  }
   if (e.code === 'KeyP' && music) setSound(hushed);
   if (e.code === 'BracketRight') year = Math.min(1, year + 0.05);
   if (e.code === 'BracketLeft') year = Math.max(0, year - 0.05);
