@@ -11,10 +11,10 @@ Sixty seconds: the same, then come closer on the fish at their hide and seek, ro
 
 ```steps
 wait 1500
-drag 450,700 750,700 600ms
+drag 490,700 710,700 600ms
 wait 1900
-drag 1050,500 1050,760 1800ms
+drag 1050,500 1050,680 1800ms
 wait 1500
-drag 1050,760 1050,520 1800ms
+drag 1050,680 1050,500 1800ms
 wait 700
 ```

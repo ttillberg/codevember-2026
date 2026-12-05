@@ -28,15 +28,16 @@ const FOV_TAN = Math.tan((30 * Math.PI) / 360);
 const STUDY = params.has('study');
 const STUDY_SLICK = params.get('study') === 'slick';
 const STUDY_MILFOIL = params.get('study') === 'milfoil';
-// ?px=3: the pixel look. One scene pixel to three screen pixels each way, scaled up hard-edged. A ninth of
-// the work. &pal: the colours cut down to the scene's palette, &pal=dither: and woven between
-const PX = Number(params.get('px') ?? 0);
+// ?px: the pixel look. One scene pixel to two screen pixels each way (?px=3, 4: coarser), scaled up
+// hard-edged. A quarter of the work. &pal: the colours cut down to the scene's palette, &pal=dither: and
+// woven between
+const PX = params.has('px') ? Number(params.get('px')) || 2 : 0;
 const PAL = params.get('pal');
 const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY_MILFOIL ? 0.7 : STUDY_SLICK ? 0.3 : STUDY ? 0.38 : 1.12)), 0];
 const cam = {
   yaw: Number(params.get('yaw') ?? (STUDY ? 0 : 0.35)),
-  pitch: Number(params.get('pitch') ?? (STUDY ? 0 : 0.2)),
-  dist: Number(params.get('dist') ?? (STUDY ? 1.9 : PX > 0 ? 4.8 : 5.8)), // closer in the pixel look: the fish need their pixels
+  pitch: Number(params.get('pitch') ?? (STUDY ? 0 : 0.44)), // a little from above: the lid and the water's surface show
+  dist: Number(params.get('dist') ?? (STUDY ? 1.9 : 6.4)),
   vyaw: 0,
   vpitch: 0,
   spin: params.has('still') || STUDY ? 0 : 1, // the slow turn when nobody holds it
