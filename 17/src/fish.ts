@@ -4,6 +4,8 @@
 // with its nose in the milfoil and comes looking; found, it bolts and they chase round the straw.
 
 import type { Water } from './water';
+import { sandH } from './water';
+import { strawAt } from './straw';
 
 type V3 = [number, number, number];
 
@@ -13,8 +15,6 @@ const DRIFT = 0.7; // how much of the water's speed a fish is carried with
 const DRAG = 450;  // how hard moving water pulls on a plant
 const SC = 0.5;
 
-const sandH = (x: number, z: number) =>
-  0.19 + 0.03 * Math.sin(x * 7 + 0.6) * Math.sin(z * 6 + 1.9) + 0.01 * Math.sin(x * 17 - z * 13) + 0.16 * (x * x + z * z);
 
 interface Plant {
   x: number;
@@ -58,7 +58,7 @@ interface Fish {
   due: number;   // seconds until it picks a new place to go
 }
 
-export const FISH_FLOATS = 24;
+export const FISH_FLOATS = 36; // room for three, a fish is three vec4
 export const SWAY_FLOATS = PLANTS.length * 4;
 
 export function createFish(water: Water, seed = 7) {
@@ -82,9 +82,20 @@ export function createFish(water: Water, seed = 7) {
   // keep a point inside the water, off the wall, the sand and the straw
   const inside = (q: V3): V3 => {
     const y = Math.min(Math.max(q[1], sandH(q[0], q[2]) + 0.075), WY - 0.13);
-    const r = Math.hypot(q[0], q[2]) || 1e-4;
-    const rr = Math.min(Math.max(r, 0.085), 0.4 + 0.082 * y - 0.085);
-    return [(q[0] / r) * rr, y, (q[2] / r) * rr];
+    let x = q[0];
+    let z = q[2];
+    const r = Math.hypot(x, z) || 1e-4;
+    const rr = Math.min(r, 0.4 + 0.082 * y - 0.085);
+    x *= rr / r;
+    z *= rr / r;
+    // the straw leans: where it is depends on the height
+    const st = strawAt(y);
+    const sr = Math.hypot(x - st[0], z - st[1]) || 1e-4;
+    if (sr < 0.085) {
+      x = st[0] + ((x - st[0]) / sr) * 0.085;
+      z = st[1] + ((z - st[1]) / sr) * 0.085;
+    }
+    return [x, y, z];
   };
 
   // somewhere beside a plant, anywhere up its height
@@ -214,16 +225,20 @@ export function createFish(water: Water, seed = 7) {
     const go = (f.pace * Math.min(1, dist / 0.07)) / dist;
     const want: V3 = [to[0] * go, to[1] * go, to[2] * go];
 
+    // round the straw, the way it is already going, not into it
+    const st = strawAt(f.p[1]);
+    const sr = Math.hypot(f.p[0] - st[0], f.p[2] - st[1]) || 1e-4;
+    if (sr < 0.15) {
+      const sx = (f.p[0] - st[0]) / sr;
+      const sz = (f.p[2] - st[1]) / sr;
+      const k = (0.15 - sr) / 0.15;
+      const side = f.v[0] * -sz + f.v[2] * sx >= 0 ? 1 : -1;
+      want[0] += sx * k * 0.22 - sz * side * k * f.pace;
+      want[2] += sz * k * 0.22 + sx * side * k * f.pace;
+    }
     const r = Math.hypot(f.p[0], f.p[2]) || 1e-4;
     const ox = f.p[0] / r;
     const oz = f.p[2] / r;
-    // round the straw, the way it is already going, not into it
-    if (r < 0.15) {
-      const k = (0.15 - r) / 0.15;
-      const side = f.v[0] * -oz + f.v[2] * ox >= 0 ? 1 : -1;
-      want[0] += ox * k * 0.22 - oz * side * k * f.pace;
-      want[2] += oz * k * 0.22 + ox * side * k * f.pace;
-    }
     // off the wall
     const edge = 0.4 + 0.082 * f.p[1] - 0.13;
     if (r > edge) {

@@ -17,13 +17,18 @@ struct Uniforms {
   pad3: f32,
   // from fish.ts. A fish is three: place and size / heading (x, z) and the sine and cosine of its pitch /
   // tail phase, bend into the turn, tail swing, which colours
-  fish: array<vec4f, 6>,
+  fish: array<vec4f, 9>,
   // how far each plant is pushed over (x, z): five bladderwrack, the hair algae, two clumps of milfoil
   sway: array<vec4f, 8>,
   // from straw.ts: the bubbles blown down the straw (place, radius; 0 is none), then how troubled the
-  // surface is round the straw and whether there is a bubble at all
-  blown: array<vec4f, 16>,
+  // surface is over them, whether there is a bubble at all, and where they come up (x, z)
+  blown: array<vec4f, 160>,
   blow: vec4f,
+  // x: how far the clam stands open. y: whether any sand hangs in the water. zw: how far the fish under the
+  // the sand lies over on its side (cosine, sine)
+  odd: vec4f,
+  // sand in the water where that fish went through it: place, size (0 is none)
+  puff: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var linearSamp: sampler;
@@ -62,6 +67,7 @@ const ID_SHELL: f32 = 5.0;
 const ID_STRAW: f32 = 6.0;
 const ID_FISH: f32 = 7.0;
 const ID_BUBBLE: f32 = 8.0;
+const ID_CLAM: f32 = 9.0;
 const ID_KELP: f32 = 10.0;  // + stalk index
 
 // bladderwrack: x, z, size, seed
@@ -120,8 +126,31 @@ fn marchCup(ro: vec3f, rd: vec3f) -> f32 {
   return -1.0;
 }
 
-// the straw above the lid, analytic: a capped cylinder on the y axis
-fn hitStrawTop(ro: vec3f, rd: vec3f) -> vec2f {
+// The straw leans five degrees, its foot out from the middle. Everything about it is worked out in its own
+// upright space: a turn about the point where it goes through the lid.
+const STRAW_PIVOT: f32 = 1.73;
+const STRAW_LEAN: vec2f = vec2f(0.966, -0.259);  // the way its foot goes
+const STRAW_S: f32 = 0.08716;
+const STRAW_C: f32 = 0.99619;
+
+fn strawTurn(v: vec3f, s: f32) -> vec3f {
+  let a = dot(v.xz, STRAW_LEAN);
+  let b = v.xz - STRAW_LEAN * a;
+  let a2 = STRAW_C * a + s * v.y;
+  return vec3f(STRAW_LEAN.x * a2 + b.x, STRAW_C * v.y - s * a, STRAW_LEAN.y * a2 + b.y);
+}
+
+// a point, a direction into the straw's space, and a direction back out of it
+fn strawLocal(p: vec3f) -> vec3f {
+  return strawTurn(p - vec3f(0.0, STRAW_PIVOT, 0.0), STRAW_S) + vec3f(0.0, STRAW_PIVOT, 0.0);
+}
+fn strawDir(v: vec3f) -> vec3f { return strawTurn(v, STRAW_S); }
+fn strawOut(v: vec3f) -> vec3f { return strawTurn(v, -STRAW_S); }
+
+// the straw above the lid, analytic: a capped cylinder on its own axis
+fn hitStrawTop(ro0: vec3f, rd0: vec3f) -> vec2f {
+  let ro = strawLocal(ro0);
+  let rd = strawDir(rd0);
   let y0 = H + 0.03;
   let a = dot(rd.xz, rd.xz);
   let b = dot(ro.xz, rd.xz);
@@ -310,19 +339,110 @@ fn sdShell(p: vec3f) -> f32 {
   return d * SC;
 }
 
-fn sdStrawIn(p: vec3f) -> f32 {
+// A clam on the sand, its mouth toward the wall and a little up. Local space: +x out of the mouth, y up,
+// z along the hinge. u.odd.x: how far it stands open
+const CLAM_AT: vec3f = vec3f(-0.19, 0.232, 0.27);
+const CLAM_SC: f32 = 0.6;
+const CLAM_R: vec3f = vec3f(0.095, 0.046, 0.105);
+const CLAM_HINGE: f32 = -0.082;
+const CLAM_GAPE: f32 = 0.6;
+
+fn clamLocal(p: vec3f) -> vec3f {
+  let d = p - CLAM_AT;
+  return vec3f(dot(d, vec3f(-0.540, 0.342, 0.769)), dot(d, vec3f(0.197, 0.940, -0.280)), dot(d, vec3f(0.818, 0.0, 0.575))) / CLAM_SC;
+}
+
+// one valve: a hollow dome with a scalloped back, its flat side down
+fn sdValve(q: vec3f) -> f32 {
+  let fan = vec2f(q.x - CLAM_HINGE, q.z);
+  let rib = 0.5 + 0.5 * cos(atan2(fan.y, fan.x) * 13.0);
+  let outer = sdEllipsoid(q, CLAM_R) - 0.006 * rib * smoothstep(0.02, 0.12, length(fan));
+  let inner = sdEllipsoid(q, CLAM_R * vec3f(0.88, 0.78, 0.88));
+  return max(max(outer, -inner), -q.y);
+}
+
+// the point in the space of the upper valve (turned about the hinge by a)
+fn clamTurn(q: vec3f, a: f32) -> vec3f {
+  let h = rot2(vec2f(q.x - CLAM_HINGE, q.y), a);
+  return vec3f(h.x + CLAM_HINGE, h.y, q.z);
+}
+
+// where its eyes are, in the space half way between the valves: they come forward as it opens
+fn clamEye(m: vec3f) -> vec3f {
+  return vec3f(m.x - 0.040 - 0.036 * u.odd.x, m.y, abs(m.z) - 0.036);
+}
+
+fn sdClam(p: vec3f) -> f32 {
+  let q = clamLocal(p);
+  let bound = length(q) - 0.15;
+  if (bound > 0.06) { return bound * CLAM_SC; }
+  let a = u.odd.x * CLAM_GAPE;
+  var d = sdValve(vec3f(q.x, -q.y, q.z));
+  d = min(d, sdValve(clamTurn(q, a)));
+  // what lives in it, in the middle of the gap: a soft body and two eyes
+  let m = clamTurn(q, a * 0.5);
+  d = min(d, sdEllipsoid(m, vec3f(0.076, 0.008 + 0.020 * u.odd.x, 0.086)));
+  d = min(d, length(clamEye(m)) - 0.022);
+  return d * CLAM_SC * 0.8;
+}
+
+fn sdStrawIn(p0: vec3f) -> f32 {
+  let p = strawLocal(p0);
   return sdRound2(length(p.xz) - STRAW_R, max(STRAW_BOT - p.y, p.y - (H + 0.09)), 0.004);
 }
 
-// Two fish, moved by fish.ts. Local space: +x the nose, y up, z the side
-const FISH_N: i32 = 2;
+// Two fish, moved by fish.ts, and a third that lives under the sand (sandfish.ts). Local space: +x the
+// nose, y up, z the side
+const FISH_N: i32 = 3;
 
 fn fishLocal(p: vec3f, i: i32) -> vec3f {
   let A = u.fish[i * 3];
   let B = u.fish[i * 3 + 1];
   let q = p - A.xyz;
   let x = dot(q.xz, B.xy);
-  return vec3f(B.w * x + B.z * q.y, B.w * q.y - B.z * x, dot(q.xz, vec2f(-B.y, B.x))) / (SC * A.w);
+  var l = vec3f(B.w * x + B.z * q.y, B.w * q.y - B.z * x, dot(q.xz, vec2f(-B.y, B.x)));
+  // the one under the sand lies on its side there
+  if (i == 2) { l = vec3f(l.x, u.odd.z * l.y + u.odd.w * l.z, u.odd.z * l.z - u.odd.w * l.y); }
+  return l / (SC * A.w);
+}
+
+struct Skin {
+  alb: vec3f,
+  gloss: f32,
+  shin: f32,
+  glow: f32,
+};
+
+// what a fish looks like at a place on it. hue: 0 the orange one, 1 the lilac, 2 the sandy one
+fn fishSkin(q: vec3f, hue: f32) -> Skin {
+  let lilac = min(hue, 1.0);
+  let sandy = step(1.5, hue);
+  let back = mix(mix(vec3f(1.0, 0.42, 0.10), vec3f(0.56, 0.44, 1.0), lilac), vec3f(0.92, 0.62, 0.30), sandy);
+  let belly = mix(mix(vec3f(1.0, 0.70, 0.28), vec3f(0.86, 0.78, 1.0), lilac), vec3f(1.0, 0.88, 0.66), sandy);
+  let fins = mix(mix(vec3f(1.0, 0.80, 0.35), vec3f(1.0, 0.66, 0.86), lilac), vec3f(0.98, 0.78, 0.50), sandy);
+  var s: Skin;
+  s.alb = mix(back, belly, smoothstep(0.03, -0.05, q.y));
+  // the sandy one is freckled like the sand it lies in
+  s.alb = mix(s.alb, vec3f(0.52, 0.34, 0.22), sandy * smoothstep(0.60, 0.72, noise3(q * 62.0)) * smoothstep(-0.03, 0.02, q.y) * 0.8);
+  s.alb = mix(s.alb, fins, smoothstep(-0.07, -0.16, q.x));
+  // cheeks
+  let ck = length(vec3f(q.x - 0.03, q.y + 0.016, abs(q.z) - 0.045));
+  s.alb = mix(s.alb, vec3f(1.0, 0.36, 0.42), smoothstep(0.022, 0.008, ck) * 0.75);
+  s.gloss = 0.5;
+  s.shin = 50.0;
+  s.glow = 0.0;
+  // eyes
+  let qe = vec3f(q.x, q.y, abs(q.z)) - vec3f(0.045, 0.014, 0.037);
+  if (length(qe) < 0.0205) {
+    let pd = normalize(vec3f(0.45, 0.05, 1.0)) * 0.019;
+    s.alb = mix(vec3f(1.0), vec3f(0.03, 0.03, 0.05), smoothstep(0.0135, 0.0115, length(qe - pd)));
+    let glint = smoothstep(0.0055, 0.004, length(qe - pd - vec3f(0.004, 0.006, 0.0)));
+    s.alb = mix(s.alb, vec3f(1.0), glint);
+    s.glow = glint * 0.6;
+    s.gloss = 0.9;
+    s.shin = 120.0;
+  }
+  return s;
 }
 
 // C: tail phase, bend into the turn, how wide the tail swings
@@ -584,16 +704,94 @@ fn sdBubbles(p: vec3f) -> f32 {
   return d;
 }
 
-// the bubbles blown down the straw: they stay in a column round it
-fn sdBlown(p: vec3f) -> f32 {
-  let column = length(p.xz) - 0.20;
-  if (column > 0.03) { return column; }
-  var d = 1e3;
-  for (var i = 0; i < 16; i++) {
+// The bubbles blown down the straw. Too many to march and nothing solid about them: each is looked at once
+// along the ray, where the ray passes it nearest, and laid over what is behind as a rim of light. A bubble
+// is not a ball: the big ones are pressed flat by their own rise, flatter below than above, and all of them
+// wobble. Returns colour (already weighted) and cover.
+const BLOWN_N: i32 = 160;
+
+fn blown(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
+  if (u.blow.y < 0.5) { return vec4f(0.0); }
+  // the column they rise in, seen from above: most rays pass it by
+  let oc = u.blow.zw - ro.xz;
+  let dd = dot(rd.xz, rd.xz);
+  let across = oc.x * rd.z - oc.y * rd.x;
+  if (dd > 1e-5 && across * across > 0.30 * 0.30 * dd) { return vec4f(0.0); }
+  var col = vec3f(0.0);
+  var cover = 0.0;
+  let hv = normalize(SUN - rd);
+  for (var i = 0; i < BLOWN_N; i++) {
     let B = u.blown[i];
-    if (B.w > 0.0) { d = min(d, length(p - B.xyz) - B.w); }
+    if (B.w <= 0.0) { continue; }
+    let c = B.xyz - ro;
+    let along = dot(c, rd);
+    if (along < 0.0 || along > tmax) { continue; }
+    let off = dot(c, c) - along * along;
+    if (off > B.w * B.w * 2.6) { continue; }
+    // its shape now: wider than tall, more so the bigger, breathing
+    let fi = f32(i);
+    let big = clamp((B.w - 0.008) * 30.0, 0.0, 1.0);
+    let flat = 0.03 + 0.20 * big + (0.04 + 0.05 * big) * sin(u.time * 13.0 + fi * 2.4);
+    let wide = B.w * (1.0 + flat);
+    let tall = B.w / (1.0 + flat);
+    // the ray in a space where the bubble is a unit ball
+    let sc = vec3f(1.0 / wide, 1.0 / tall, 1.0 / wide);
+    let o = -c * sc;
+    let d = rd * sc;
+    let tn = -dot(o, d) / dot(d, d);
+    var m = o + d * tn;
+    // it rocks as it climbs, and its underside is flatter the bigger it is: a cap, not a ball
+    m.y += dot(m.xz, vec2f(cos(fi * 1.9), sin(fi * 1.9))) * (0.10 + 0.30 * big) * sin(u.time * 8.0 + fi * 1.7);
+    if (m.y < 0.0) { m.y *= 1.0 + 0.7 * big; }
+    let rho = length(m);
+    // never thinner than a pixel can show
+    let px = along * 2.0 * u.fovTan / u.res.y;
+    let grow = max(1.0, px * 0.8 / B.w);
+    let rr = rho / grow;
+    if (rr >= 1.0) { continue; }
+    let seen = 1.0 / (grow * grow);
+    // which way its skin faces where the ray meets it
+    let n = normalize(m * sc - rd * sqrt(max(1.0 - rr * rr, 0.0)) * (1.0 / B.w));
+    let up = m.y / max(rho, 1e-4);
+    // Air under water is a mirror at a glance. Big enough to see: a dark skin round it, the sky as a bright
+    // crescent in its crown, a glint. Smaller than that: a white speck
+    let shows = smoothstep(1.5, 5.0, B.w / px);
+    let rim = smoothstep(0.58, 0.92, rr);
+    let edge = 1.0 - smoothstep(0.9, 1.0, rr);
+    let crown = smoothstep(0.30, 0.62, rr) * (1.0 - smoothstep(0.66, 0.86, rr)) * smoothstep(0.05, 0.75, up);
+    let belly = smoothstep(0.2, 0.7, rr) * smoothstep(0.1, 0.8, -up);
+    var c3 = mix(vec3f(0.84, 0.97, 0.99), mix(vec3f(1.0), vec3f(0.33, 0.66, 0.76), shows), rim);
+    c3 = mix(c3, vec3f(0.62, 0.86, 0.92), belly * 0.5 * shows);
+    c3 = mix(c3, vec3f(1.0), crown * shows);
+    c3 += vec3f(1.0) * pow(max(dot(n, hv), 0.0), 40.0) * 1.2;
+    let body = mix(0.6, 0.30 + 0.20 * belly, shows);
+    let al = min(body + 0.62 * rim + 0.7 * crown * shows, 0.94) * edge * mix(seen, max(seen, 0.7), u.pixel);
+    col += (1.0 - cover) * al * c3;
+    cover += (1.0 - cover) * al;
+    if (cover > 0.97) { break; }
   }
-  return d;
+  return vec4f(col, cover);
+}
+
+// Sand thrown up into the water: a few clouds of grains, gathered along the ray like the other hazes. A cloud
+// is thick while it is small, thins as it spreads, and is gone by the time it is wide
+fn sandPuff(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
+  if (u.odd.y < 0.5) { return vec4f(0.0); }
+  var clear = 1.0;
+  for (var i = 0; i < 8; i++) {
+    let P = u.puff[i];
+    if (P.w <= 0.0) { continue; }
+    let m = ro + rd * clamp(dot(P.xyz - ro, rd), 0.0, tmax);
+    let off = m - P.xyz;
+    let d2 = dot(off, off) / (P.w * P.w);
+    if (d2 > 4.0) { continue; }
+    let thick = smoothstep(0.010, 0.03, P.w) * (1.0 - smoothstep(0.07, 0.14, P.w));
+    // grains, not smoke
+    let grain = smoothstep(0.42, 0.74, noise3(m * 170.0 + vec3f(0.0, u.time * 0.5, f32(i))));
+    let wisp = noise3(m * 38.0 - vec3f(0.0, u.time * 0.25, f32(i) * 3.0));
+    clear *= 1.0 - min(exp(-d2 * 1.5) * thick * (0.25 + 1.2 * grain) * (0.5 + wisp), 0.95);
+  }
+  return vec4f(vec3f(0.98, 0.84, 0.60) * (1.0 - clear), 1.0 - clear);
 }
 
 // everything in the cup that is a thing
@@ -603,8 +801,10 @@ fn mapObjs(p: vec3f) -> vec2f {
   if (p.y < WY + 0.05) {
     res = opU(res, vec2f(sdRock(p), ID_ROCK));
     res = opU(res, vec2f(sdShell(p), ID_SHELL));
+    res = opU(res, vec2f(sdClam(p), ID_CLAM));
     for (var i = 0; i < FISH_N; i++) {
       let A = u.fish[i * 3];
+      if (A.w <= 0.0) { continue; }
       let ball = length(p - A.xyz) - 0.19 * SC * A.w;
       if (ball > 0.05) {
         res = opU(res, vec2f(ball, ID_FISH));
@@ -613,7 +813,6 @@ fn mapObjs(p: vec3f) -> vec2f {
       res = opU(res, vec2f(sdFish(fishLocal(p, i), u.fish[i * 3 + 2]) * SC * A.w, ID_FISH));
     }
     res = opU(res, vec2f(sdBubbles(p), ID_BUBBLE));
-    if (u.blow.y > 0.5) { res = opU(res, vec2f(sdBlown(p), ID_BUBBLE)); }
     for (var i = 0; i < FUCUS_N; i++) {
       let K = FUCUS[i];
       let sz = SC * K.z;
@@ -634,8 +833,8 @@ fn waterH(xz: vec2f) -> f32 {
   var h = WY + 0.004 * sin(xz.x * 11.0 + t * 1.7) + 0.003 * sin(xz.y * 14.0 - t * 2.1 + xz.x * 5.0);
   // where bubbles break it: rings going out from the straw, and a chop across them
   if (u.blow.x > 0.002) {
-    let r = length(xz);
-    h += u.blow.x * exp(-r * 4.5) * (0.008 * sin(r * 46.0 - t * 11.0) + 0.005 * sin(xz.x * 31.0 + t * 7.0) * sin(xz.y * 29.0 - t * 8.0));
+    let r = length(xz - u.blow.zw);
+    h += u.blow.x * exp(-r * 3.6) * (0.012 * sin(r * 46.0 - t * 11.0) + 0.013 * sin(xz.x * 31.0 + t * 9.0) * sin(xz.y * 29.0 - t * 10.0));
   }
   return h;
 }
@@ -720,6 +919,20 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
       let band = 0.5 + 0.5 * sin(depth * 95.0 + 1.2 * sin(atan2(p.z, p.x) * 3.0) + g2 * 2.0);
       alb = mix(alb, vec3f(1.0, 0.80, 0.66), smoothstep(0.55, 0.9, band) * 0.6);
       alb *= 1.0 - 0.12 * smoothstep(0.0, 0.16, depth);
+      // through the base: the fish that lies under the sand, on its side against the glass
+      let A = u.fish[6];
+      if (nCut.y < -0.5 && A.w > 0.0) {
+        let q = fishLocal(vec3f(p.x, A.y, p.z), 2);
+        if (length(q) < 0.3) {
+          let d = sdFish(q, u.fish[8]);
+          let there = smoothstep(0.20, 0.08, A.y);
+          let skin = fishSkin(vec3f(q.x, q.y, 0.046), u.fish[8].w);
+          // the hollow it has pressed, then the fish itself, a few grains still on it
+          alb *= 1.0 - 0.30 * there * smoothstep(0.035, 0.0, d);
+          alb = mix(alb, skin.alb, there * smoothstep(0.003, -0.003, d) * (0.82 + 0.18 * smoothstep(0.75, 0.6, g)));
+          glow = skin.glow * there * step(d, 0.0);
+        }
+      }
     }
   } else if (id < ID_ROCK + 0.5) {
     let q = rockLocal(p);
@@ -740,45 +953,65 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
     gloss = 0.7;
     shin = 60.0;
   } else if (id < ID_STRAW + 0.5) {
-    alb = strawColor(p);
+    alb = strawColor(strawLocal(p));
     gloss = 0.6;
     shin = 70.0;
   } else if (id < ID_FISH + 0.5) {
-    // whichever is nearer: an orange one and a small lilac one
-    let fi = select(0, 1, length(p - u.fish[3].xyz) < length(p - u.fish[0].xyz));
-    let q = fishLocal(p, fi);
-    let lilac = u.fish[fi * 3 + 2].w;
-    let back = mix(vec3f(1.0, 0.42, 0.10), vec3f(0.56, 0.44, 1.0), lilac);
-    let belly = mix(vec3f(1.0, 0.70, 0.28), vec3f(0.86, 0.78, 1.0), lilac);
-    let fins = mix(vec3f(1.0, 0.80, 0.35), vec3f(1.0, 0.66, 0.86), lilac);
-    alb = mix(back, belly, smoothstep(0.03, -0.05, q.y));
-    alb = mix(alb, fins, smoothstep(-0.07, -0.16, q.x));
-    // cheeks
-    let ck = length(vec3f(q.x - 0.03, q.y + 0.016, abs(q.z) - 0.045));
-    alb = mix(alb, vec3f(1.0, 0.36, 0.42), smoothstep(0.022, 0.008, ck) * 0.75);
-    // eyes
-    let ec = vec3f(0.045, 0.014, 0.037);
-    let qe = vec3f(q.x, q.y, abs(q.z)) - ec;
-    if (length(qe) < 0.0205) {
-      alb = vec3f(1.0);
-      let pd = normalize(vec3f(0.45, 0.05, 1.0)) * 0.019;
-      let dp = length(qe - pd);
-      alb = mix(alb, vec3f(0.03, 0.03, 0.05), smoothstep(0.0135, 0.0115, dp));
-      let dg = length(qe - pd - vec3f(0.004, 0.006, 0.0));
-      let glint = smoothstep(0.0055, 0.004, dg);
-      alb = mix(alb, vec3f(1.0), glint);
-      glow = glint * 0.6;
-      gloss = 0.9;
-      shin = 120.0;
-    } else {
-      gloss = 0.5;
-      shin = 50.0;
+    // whichever is nearest
+    var fi = 0;
+    var best = 1e9;
+    for (var i = 0; i < FISH_N; i++) {
+      let A = u.fish[i * 3];
+      if (A.w <= 0.0) { continue; }
+      let dd = length(p - A.xyz) / A.w;
+      if (dd < best) {
+        best = dd;
+        fi = i;
+      }
     }
+    let skin = fishSkin(fishLocal(p, fi), u.fish[fi * 3 + 2].w);
+    alb = skin.alb;
+    gloss = skin.gloss;
+    shin = skin.shin;
+    glow = skin.glow;
   } else if (id < ID_BUBBLE + 0.5) {
     alb = vec3f(0.75, 0.97, 1.0);
     gloss = 1.4;
     shin = 90.0;
     glow = 0.35 + 0.9 * pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
+  } else if (id < ID_CLAM + 0.5) {
+    let q = clamLocal(p);
+    let a = u.odd.x * CLAM_GAPE;
+    let m = clamTurn(q, a * 0.5);
+    let qe = clamEye(m);
+    // the valve this is on: above or below the middle of the gap
+    var v = vec3f(q.x, -q.y, q.z);
+    if (m.y > 0.0) { v = clamTurn(q, a); }
+    if (length(qe) < 0.0235) {
+      // an eye, looking out of the mouth
+      let pd = normalize(vec3f(1.0, 0.22, -0.25)) * 0.022;
+      alb = mix(vec3f(1.0), vec3f(0.03, 0.03, 0.05), smoothstep(0.0165, 0.0145, length(qe - pd)));
+      let glint = smoothstep(0.0065, 0.005, length(qe - pd - vec3f(0.0, 0.008, 0.004)));
+      alb = mix(alb, vec3f(1.0), glint);
+      glow = glint * 0.6;
+      gloss = 0.9;
+      shin = 120.0;
+    } else if (sdEllipsoid(m, vec3f(0.076, 0.008 + 0.020 * u.odd.x, 0.086)) < 0.004) {
+      // the soft of it
+      alb = vec3f(1.0, 0.56, 0.50);
+      gloss = 0.5;
+    } else {
+      let fan = vec2f(v.x - CLAM_HINGE, v.z);
+      let rib = 0.5 + 0.5 * cos(atan2(fan.y, fan.x) * 13.0);
+      let ring = 0.5 + 0.5 * sin(length(fan) * 150.0);
+      alb = mix(vec3f(0.80, 0.62, 0.98), vec3f(1.0, 0.90, 0.97), smoothstep(0.2, 0.75, rib));
+      alb *= 0.93 + 0.07 * ring;
+      // inside, and along the lip, mother of pearl
+      let inner = sdEllipsoid(v, CLAM_R * vec3f(0.88, 0.78, 0.88));
+      alb = mix(alb, vec3f(1.0, 0.90, 0.88), smoothstep(0.006, 0.0, inner));
+      gloss = 0.7;
+      shin = 60.0;
+    }
   } else {
     let ki = i32(id - ID_KELP + 0.5);
     let K = FUCUS[ki];
@@ -823,7 +1056,8 @@ fn cupShadow(fp: vec3f) -> f32 {
   for (var i = 0; i < 24; i++) {
     let p = fp + SUN * t;
     var d = sdCup(p);
-    d = min(d, sdRound2(length(p.xz) - STRAW_R, max(H - p.y, p.y - STRAW_TOP), 0.004));
+    let ps = strawLocal(p);
+    d = min(d, sdRound2(length(ps.xz) - STRAW_R, max(H - ps.y, ps.y - STRAW_TOP), 0.004));
     res = min(res, 7.0 * d / t);
     t += clamp(d, 0.02, 0.2);
     if (res < 0.005 || t > 3.4) { break; }
@@ -849,13 +1083,15 @@ fn shadeFloor(fp: vec3f) -> vec3f {
   return col;
 }
 
-fn shadeStrawOut(p: vec3f, rd: vec3f, cap: f32) -> vec3f {
+fn shadeStrawOut(p0: vec3f, rd: vec3f, cap: f32) -> vec3f {
+  let p = strawLocal(p0);
   var n = normalize(vec3f(p.x, 0.0, p.z));
   var alb = strawColor(p);
   if (cap > 0.5) {
     n = vec3f(0.0, 1.0, 0.0);
     alb = mix(alb * 0.25, alb, smoothstep(STRAW_R * 0.70, STRAW_R * 0.82, length(p.xz)));
   }
+  n = strawOut(n);
   let wrap = clamp(dot(n, SUN) * 0.6 + 0.4, 0.0, 1.0);
   var col = alb * (vec3f(1.0, 0.96, 0.88) * 1.3 * wrap + vec3f(0.95, 0.80, 0.78) * 0.45);
   let hv = normalize(SUN - rd);
@@ -868,7 +1104,8 @@ fn shadeStrawOut(p: vec3f, rd: vec3f, cap: f32) -> vec3f {
 fn shadeOutside(ro: vec3f, rd: vec3f) -> vec3f {
   var col = backdrop(rd);
   var tHit = 1e5;
-  if (rd.y < -0.0005) {
+  // seen from under it the floor is not there: the cup stands on nothing, and its base shows
+  if (rd.y < -0.0005 && ro.y > -0.02) {
     tHit = max(-ro.y / rd.y, 0.0);
     col = shadeFloor(ro + rd * tHit);
   }
@@ -898,7 +1135,11 @@ fn traceCup(hit: vec3f, rd0: vec3f, n0: vec3f) -> vec3f {
       // the hair algae and the milfoil hang in the water in front of whatever the leg ends on
       let sl = slick(p, rd, h.x);
       let mf = milfoil(p, rd, h.x);
-      let haze = vec4f(sl.rgb + (1.0 - sl.a) * mf.rgb, 1.0 - (1.0 - sl.a) * (1.0 - mf.a));
+      let bl = blown(p, rd, h.x);
+      var haze = vec4f(sl.rgb + (1.0 - sl.a) * mf.rgb, 1.0 - (1.0 - sl.a) * (1.0 - mf.a));
+      haze = vec4f(bl.rgb + (1.0 - bl.a) * haze.rgb, 1.0 - (1.0 - bl.a) * (1.0 - haze.a));
+      let sp = sandPuff(p, rd, h.x);
+      haze = vec4f(sp.rgb + (1.0 - sp.a) * haze.rgb, 1.0 - (1.0 - sp.a) * (1.0 - haze.a));
       col += trans * haze.rgb;
       fog += trans * (1.0 - exp(-h.x * 0.9)) * WATER_SCATTER * 0.7 * (1.0 - 0.6 * haze.a);
       trans *= exp(-WATER_ABS * h.x) * (1.0 - haze.a);

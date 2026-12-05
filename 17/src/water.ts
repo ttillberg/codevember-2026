@@ -15,7 +15,8 @@ const SZ = NX * NY;
 const FADE = 0.05;     // how fast a flow left alone dies, per second, on top of what the grid loses
 const ROUNDS = 18;     // of the pressure solve
 
-const sandH = (x: number, z: number) =>
+/** the sand's height at a place, as in scene.wgsl */
+export const sandH = (x: number, z: number) =>
   0.19 + 0.03 * Math.sin(x * 7 + 0.6) * Math.sin(z * 6 + 1.9) + 0.01 * Math.sin(x * 17 - z * 13) + 0.16 * (x * x + z * z);
 // the cup's wall at a height, as in scene.wgsl
 const wallR = (y: number) => 0.4 + 0.082 * y;
