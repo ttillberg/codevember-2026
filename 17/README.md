@@ -26,10 +26,19 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 - **Light**: one sun with soft shadows and occlusion from the same field, a tileable caustic (after Dave Hoskins) projected down the sun's direction with its red and blue a little apart. The water's own colour lies thick on the water and thin on the things in it, so they keep their colours.
 - **The glass** mirrors tall light panels that turn with the camera, so it has its streaks from every side. The shadow on the floor is the colour of the water.
 
+## The pixel look
+
+`?px=3` draws the same scene a third as wide and as high (`?px=4`, `5`: coarser) and lets the browser scale it up hard-edged. Nothing else: the same light, the same colours, on a ninth of the pixels, so it runs where the full frame does not.
+
+- **Thin things keep a pixel.** The milfoil's threads and stems fade out below a pixel's width in the soft frame; here they hold. The hair algae's samples are not staggered, so it has no grain.
+- The camera starts closer, so a fish is more than a handful of pixels.
+- `&pal` cuts the colours down to 35 (`toPalette` in `src/post.wgsl`), every one flat. They are the scene's own: most came out of frames of it (ffmpeg's `palettegen` over crops of the inside of the cup, a little more saturated than they are), the rest are by hand for what is small but matters: the room's one pink, the straw's reds, the fish, the bladderwrack's ochre.
+- `&pal=dither` nudges each pixel by an ordered dither before the choice, so a slope between two colours becomes a weave.
+
 ## Controls
 
 - **Hold the straw**: blow down it. **Drag on the water**: stir it. **Drag anywhere else**: turn the cup. **Wheel / pinch**: come closer.
-- `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?dpr=1` a lighter frame, `?px=3` a third of the pixels each way scaled up hard-edged (a try at a cheap pixel look), `?clean` no title.
+- `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?dpr=1` a lighter frame, `?px=3` the pixel look (below), `?clean` no title.
 - `?study` one plant alone on white (`&seed=` picks it), `?study=slick` the stone and its tuft, `?study=milfoil` a clump of milfoil, `?ty=` the height the camera looks at, `?fps` the frame rate in the corner, `?stir` a spoon goes round the cup for a few seconds at the start, `?blow` somebody blows down the straw.
 
 ## Learned
@@ -39,4 +48,5 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 - Things finer than a pixel should not be marched or sampled at all. Sampling a thin sheet at random gave stipple; one look at the nearest point of a card that faces the ray gave clean lines for nothing.
 - Behaviour does not belong in the shader. A fish that has to decide where to go next is twenty lines of state on the CPU and a vec4 on the GPU; the same thing as a function of time alone would have been a circle.
 - A fluid does not need the GPU or a fine grid to be worth having. Each plant can only lean as a whole, so two thousand cells already say more than the plants can show.
+- Cutting each channel down to a few steps is not a palette: it dotted the flat pink wall and turned the water green. A pixel look wants few colours that are the right ones, and the cheapest way to find them was to ask ffmpeg for the palette of a few screenshots, then add by hand the small things it averaged away.
 - Sand met at the wall is sand in section: it wants the wall's normal and no shadow, not the bed's.

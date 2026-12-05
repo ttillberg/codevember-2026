@@ -28,11 +28,15 @@ const FOV_TAN = Math.tan((30 * Math.PI) / 360);
 const STUDY = params.has('study');
 const STUDY_SLICK = params.get('study') === 'slick';
 const STUDY_MILFOIL = params.get('study') === 'milfoil';
+// ?px=3: the pixel look. One scene pixel to three screen pixels each way, scaled up hard-edged. A ninth of
+// the work. &pal: the colours cut down to the scene's palette, &pal=dither: and woven between
+const PX = Number(params.get('px') ?? 0);
+const PAL = params.get('pal');
 const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY_MILFOIL ? 0.7 : STUDY_SLICK ? 0.3 : STUDY ? 0.38 : 1.12)), 0];
 const cam = {
   yaw: Number(params.get('yaw') ?? (STUDY ? 0 : 0.35)),
   pitch: Number(params.get('pitch') ?? (STUDY ? 0 : 0.2)),
-  dist: Number(params.get('dist') ?? (STUDY ? 1.9 : 5.8)),
+  dist: Number(params.get('dist') ?? (STUDY ? 1.9 : PX > 0 ? 4.8 : 5.8)), // closer in the pixel look: the fish need their pixels
   vyaw: 0,
   vpitch: 0,
   spin: params.has('still') || STUDY ? 0 : 1, // the slow turn when nobody holds it
@@ -187,7 +191,7 @@ async function init() {
     postPipeline('fs_extract', HDR),
     postPipeline('fs_blur_h', HDR),
     postPipeline('fs_blur_v', HDR),
-    postPipeline('fs_composite', format, true),
+    postPipeline(PX > 0 && PAL !== null ? (PAL === 'dither' ? 'fs_composite_dither' : 'fs_composite_pal') : 'fs_composite', format, true),
   ]);
 
   // ---- targets, remade on resize
@@ -201,11 +205,9 @@ async function init() {
   let views!: { scene: GPUTextureView; a: GPUTextureView; b: GPUTextureView };
 
   const dprCap = Number(params.get('dpr') ?? 2);
-  // ?px=4: one scene pixel to four screen pixels each way, scaled up hard-edged. A sixteenth of the work
-  const px = Number(params.get('px') ?? 0);
-  if (px > 0) canvas.style.imageRendering = 'pixelated';
+  if (PX > 0) canvas.style.imageRendering = 'pixelated';
   function resize() {
-    const dpr = px > 0 ? 1 / px : Math.min(window.devicePixelRatio || 1, dprCap);
+    const dpr = PX > 0 ? 1 / PX : Math.min(window.devicePixelRatio || 1, dprCap);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (canvas.width === w && canvas.height === h && sceneTex) return;
@@ -360,6 +362,7 @@ async function init() {
     uniforms[11] = Number(params.get('seed') ?? 1);
     uniforms.set(right, 8);
     uniforms.set(up, 12);
+    uniforms[15] = PX > 0 ? 1 : 0;
     uniforms.set(fwd, 16);
     fish.write(uniforms, 20);
     straw.write(uniforms, 20 + FISH_FLOATS + SWAY_FLOATS);

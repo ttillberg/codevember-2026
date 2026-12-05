@@ -12,7 +12,7 @@ struct Uniforms {
   camRight: vec3f,
   pad1: f32,
   camUp: vec3f,
-  pad2: f32,
+  pixel: f32,  // 1: the low-res pixel look (?px): thin things keep a pixel's width, no noise
   camFwd: vec3f,
   pad3: f32,
   // from fish.ts. A fish is three: place and size / heading (x, z) and the sine and cosine of its pitch /
@@ -492,7 +492,8 @@ fn mfLeaf(x: f32, f: f32, reach: f32, fac: f32, tilt: f32, px: f32) -> vec2f {
   let dl = abs(fract((x - abs(e) * fac) / pg) - 0.5) * pg * 0.7;
   let thread = (1.0 - smoothstep(w * 0.5, w * 1.5, dl)) * (1.0 - smoothstep(ext * 0.85, ext, abs(e)));
   let rib = 1.0 - smoothstep(w * 0.8, w * 1.8, abs(e));
-  return vec2f(max(thread, rib) * min(w0 / w * 4.0, 1.0) * mix(0.6, 1.0, fac), rn);
+  // a thread thinner than a pixel fades, except in the pixel look, where it keeps its pixel
+  return vec2f(max(thread, rib) * max(min(w0 / w * 4.0, 1.0), 0.8 * u.pixel) * mix(0.6, 1.0, fac), rn);
 }
 
 // what the milfoil lays over a ray up to tmax: colour (already weighted) and cover. No march: each stem
@@ -533,7 +534,7 @@ fn milfoil(ro: vec3f, rd: vec3f, tmax: f32) -> vec4f {
     // the stem
     let rs = 0.0030 * (1.0 - 0.5 * up);
     let rsE = max(rs, px * 0.6);
-    let stem = (1.0 - smoothstep(rsE * 0.6, rsE * 1.4, x)) * min(rs / rsE * 1.5, 1.0);
+    let stem = (1.0 - smoothstep(rsE * 0.6, rsE * 1.4, x)) * max(min(rs / rsE * 1.5, 1.0), u.pixel);
     let stemCol = mix(vec3f(0.50, 0.30, 0.20), vec3f(0.74, 0.50, 0.36), up);
 
     // its whorl here: four leaves, two pairs at right angles, each whorl turned from the last
@@ -1045,6 +1046,8 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let rd = normalize(u.camFwd + u.camRight * (in.ndc.x * aspect * u.fovTan) + u.camUp * (in.ndc.y * u.fovTan));
   var col = vec3f(0.0);
   gJitter = fract(sin(dot(in.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453);
+  // in the pixel look the samples are not staggered at all: no grain, no pattern
+  if (u.pixel > 0.5) { gJitter = 0.5; }
   if (u.study > 2.5) {
     col = renderStudyMilfoil(u.camPos, rd);
   } else if (u.study > 1.5) {
