@@ -20,6 +20,10 @@ struct Uniforms {
   fish: array<vec4f, 6>,
   // how far each plant is pushed over (x, z): five bladderwrack, the hair algae, two clumps of milfoil
   sway: array<vec4f, 8>,
+  // from straw.ts: the bubbles blown down the straw (place, radius; 0 is none), then how troubled the
+  // surface is round the straw and whether there is a bubble at all
+  blown: array<vec4f, 16>,
+  blow: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var linearSamp: sampler;
@@ -579,6 +583,18 @@ fn sdBubbles(p: vec3f) -> f32 {
   return d;
 }
 
+// the bubbles blown down the straw: they stay in a column round it
+fn sdBlown(p: vec3f) -> f32 {
+  let column = length(p.xz) - 0.20;
+  if (column > 0.03) { return column; }
+  var d = 1e3;
+  for (var i = 0; i < 16; i++) {
+    let B = u.blown[i];
+    if (B.w > 0.0) { d = min(d, length(p - B.xyz) - B.w); }
+  }
+  return d;
+}
+
 // everything in the cup that is a thing
 fn mapObjs(p: vec3f) -> vec2f {
   var res = vec2f((p.y - sandH(p.xz)) * 0.8, ID_SAND);
@@ -596,6 +612,7 @@ fn mapObjs(p: vec3f) -> vec2f {
       res = opU(res, vec2f(sdFish(fishLocal(p, i), u.fish[i * 3 + 2]) * SC * A.w, ID_FISH));
     }
     res = opU(res, vec2f(sdBubbles(p), ID_BUBBLE));
+    if (u.blow.y > 0.5) { res = opU(res, vec2f(sdBlown(p), ID_BUBBLE)); }
     for (var i = 0; i < FUCUS_N; i++) {
       let K = FUCUS[i];
       let sz = SC * K.z;
@@ -613,7 +630,13 @@ fn mapObjs(p: vec3f) -> vec2f {
 
 fn waterH(xz: vec2f) -> f32 {
   let t = u.time;
-  return WY + 0.004 * sin(xz.x * 11.0 + t * 1.7) + 0.003 * sin(xz.y * 14.0 - t * 2.1 + xz.x * 5.0);
+  var h = WY + 0.004 * sin(xz.x * 11.0 + t * 1.7) + 0.003 * sin(xz.y * 14.0 - t * 2.1 + xz.x * 5.0);
+  // where bubbles break it: rings going out from the straw, and a chop across them
+  if (u.blow.x > 0.002) {
+    let r = length(xz);
+    h += u.blow.x * exp(-r * 4.5) * (0.008 * sin(r * 46.0 - t * 11.0) + 0.005 * sin(xz.x * 31.0 + t * 7.0) * sin(xz.y * 29.0 - t * 8.0));
+  }
+  return h;
 }
 
 fn waterNormal(xz: vec2f) -> vec3f {

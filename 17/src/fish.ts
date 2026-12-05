@@ -310,6 +310,14 @@ export function createFish(water: Water, seed = 7) {
     fishes,
     plants: PLANTS,
     phase: () => phase,
+    // a fright in the middle of the cup: they shoot off toward the wall, then go on with what they were doing
+    scare() {
+      for (const f of fishes) {
+        const r = Math.hypot(f.p[0], f.p[2]) || 1e-4;
+        f.v = [f.v[0] + (f.p[0] / r) * 0.3, f.v[1] + 0.05, f.v[2] + (f.p[2] / r) * 0.3];
+        f.pace = 0.26;
+      }
+    },
     step(dt: number) {
       direct(dt);
       swim(fishes[0], fishes[1], dt);

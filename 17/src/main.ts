@@ -4,6 +4,7 @@ import bakeWgsl from './bake.wgsl?raw';
 import postWgsl from './post.wgsl?raw';
 import { createFish, FISH_FLOATS, SWAY_FLOATS } from './fish';
 import { createWater } from './water';
+import { createStraw, STRAW_FLOATS } from './straw';
 
 const params = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -86,6 +87,27 @@ function waterUnder(x: number, y: number): { from: Vec3; to: Vec3 } | null {
   return { from: at(t0), to: at(t1) };
 }
 
+// Is a pointer on the straw, where it stands out of the water? A finger is wider than a straw
+function strawUnder(x: number, y: number): boolean {
+  const box = canvas.getBoundingClientRect();
+  const aspect = box.width / box.height;
+  const c = camera(aspect);
+  const nx = (((x - box.left) / box.width) * 2 - 1) * aspect * FOV_TAN;
+  const ny = (1 - ((y - box.top) / box.height) * 2) * FOV_TAN;
+  const d = norm([c.fwd[0] + c.right[0] * nx + c.up[0] * ny, c.fwd[1] + c.right[1] * nx + c.up[1] * ny, c.fwd[2] + c.right[2] * nx + c.up[2] * ny]);
+  const o = c.pos;
+  const A = d[0] * d[0] + d[2] * d[2];
+  const B = o[0] * d[0] + o[2] * d[2];
+  const C = o[0] * o[0] + o[2] * o[2] - 0.08 * 0.08;
+  const disc = B * B - A * C;
+  if (A < 1e-6 || disc <= 0) return false;
+  // where the ray goes into the wide straw and where it comes out: either in the right stretch will do
+  const s = Math.sqrt(disc);
+  const yIn = o[1] + (d[1] * (-B - s)) / A;
+  const yOut = o[1] + (d[1] * (-B + s)) / A;
+  return Math.max(yIn, yOut) > 1.45 && Math.min(yIn, yOut) < 2.42;
+}
+
 async function init() {
   const fail = () => { fallback.hidden = false; };
   if (!navigator.gpu) return fail();
@@ -101,7 +123,7 @@ async function init() {
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   // ---- scene pass
-  const uniforms = new Float32Array(20 + FISH_FLOATS + SWAY_FLOATS);
+  const uniforms = new Float32Array(20 + FISH_FLOATS + SWAY_FLOATS + STRAW_FLOATS);
   const ubo = device.createBuffer({ size: uniforms.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   // ---- the bladderwrack fronds, drawn once into an atlas the scene reads them back from
   const ATLAS = 1024;
@@ -179,8 +201,11 @@ async function init() {
   let views!: { scene: GPUTextureView; a: GPUTextureView; b: GPUTextureView };
 
   const dprCap = Number(params.get('dpr') ?? 2);
+  // ?px=4: one scene pixel to four screen pixels each way, scaled up hard-edged. A sixteenth of the work
+  const px = Number(params.get('px') ?? 0);
+  if (px > 0) canvas.style.imageRendering = 'pixelated';
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    const dpr = px > 0 ? 1 / px : Math.min(window.devicePixelRatio || 1, dprCap);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (canvas.width === w && canvas.height === h && sceneTex) return;
@@ -206,20 +231,23 @@ async function init() {
   window.addEventListener('resize', resize);
   resize();
 
-  // ---- input: a drag that starts on the water stirs it, one that starts anywhere else turns the cup;
-  // wheel or pinch to come closer
+  // ---- input: holding the straw blows down it, a drag that starts on the water stirs it, one that starts
+  // anywhere else turns the cup; wheel or pinch to come closer
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch = 0;
   let held = 0; // seconds since the last touch, for the idle turn
   // the finger in the water: where it is on screen, and where it was in the water a frame ago
   let finger: { id: number; x: number; y: number; was: Vec3[] | null } | null = null;
+  let lips = -1; // the pointer that holds the straw
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
-    // a second finger is a pinch, never a stir
-    finger = pointers.size === 0 && !STUDY && waterUnder(e.clientX, e.clientY) ? { id: e.pointerId, x: e.clientX, y: e.clientY, was: null } : null;
+    // a second finger is a pinch, never a stir or a blow
+    const first = pointers.size === 0 && !STUDY;
+    lips = first && strawUnder(e.clientX, e.clientY) ? e.pointerId : -1;
+    finger = first && lips < 0 && waterUnder(e.clientX, e.clientY) ? { id: e.pointerId, x: e.clientX, y: e.clientY, was: null } : null;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     pinch = 0;
-    if (finger) cam.vyaw = cam.vpitch = 0;
+    if (finger || lips >= 0) cam.vyaw = cam.vpitch = 0;
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = pointers.get(e.pointerId);
@@ -228,7 +256,9 @@ async function init() {
     const dy = e.clientY - p.y;
     p.x = e.clientX;
     p.y = e.clientY;
-    if (finger && finger.id === e.pointerId) {
+    if (lips === e.pointerId) {
+      // blowing: the cup stays where it is
+    } else if (finger && finger.id === e.pointerId) {
       finger.x = e.clientX;
       finger.y = e.clientY;
     } else if (pointers.size === 1) {
@@ -248,6 +278,7 @@ async function init() {
     pointers.delete(e.pointerId);
     pinch = 0;
     if (finger?.id === e.pointerId) finger = null;
+    if (lips === e.pointerId) lips = -1;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
@@ -261,9 +292,13 @@ async function init() {
   // the water, and the fish and plants in it; ?t= starts the game that far in
   const water = createWater();
   const fish = createFish(water);
+  const straw = createStraw(water);
   for (let i = 0; i < Math.min(time, 60) * 60; i++) fish.step(1 / 60);
   // ?stir: a moment in, a spoon goes round for a few seconds, to see the water take it up
   let spoon = params.has('stir') ? -1.5 : 99;
+  // ?blow: and somebody blows down the straw for a few seconds
+  let puff = params.has('blow') ? -1.5 : 99;
+  let blew = false;
 
   function update(dt: number) {
     time += dt;
@@ -295,7 +330,14 @@ async function init() {
       }
       finger.was = now;
     }
+    if (puff < 3) puff += dt;
+    const blowing = lips >= 0 || (puff > 0 && puff < 3);
+    if (blowing) held = 0;
+    // the first bubbles give the fish a fright
+    if (blowing && !blew) fish.scare();
+    blew = blowing;
     fish.step(dt);
+    straw.step(dt, blowing);
     if (pointers.size === 0) {
       // let go: it coasts, then the slow turn takes over
       cam.yaw += cam.vyaw;
@@ -320,6 +362,7 @@ async function init() {
     uniforms.set(up, 12);
     uniforms.set(fwd, 16);
     fish.write(uniforms, 20);
+    straw.write(uniforms, 20 + FISH_FLOATS + SWAY_FLOATS);
     device.queue.writeBuffer(ubo, 0, uniforms);
 
     const enc = device.createCommandEncoder();
@@ -364,6 +407,7 @@ async function init() {
     cam,
     fish,
     water,
+    straw,
     run(seconds: number) {
       for (let i = 0; i < Math.round(seconds * 60); i++) update(1 / 60);
       draw();
