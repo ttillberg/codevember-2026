@@ -32,7 +32,7 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 
 ## The pixel look
 
-`?px` draws the same scene half as wide and as high (`?px=3`, `4`: coarser) and lets the browser scale it up hard-edged. Nothing else: the same light, the same colours, on a quarter of the pixels, so it runs where the full frame does not.
+The page opens in it: the scene is drawn half as wide and as high (`?px=3`, `4`: coarser) and the browser scales it up hard-edged. Nothing else: the same light, the same colours, on a quarter of the pixels, so it runs where the full frame does not. `?px=1` is the full frame, every pixel.
 
 - **Thin things keep a pixel.** The milfoil's threads and stems fade out below a pixel's width in the soft frame; here they hold. The hair algae's samples are not staggered, so it has no grain.
 - `&pal` cuts the colours down to 35 (`toPalette` in `src/post.wgsl`), every one flat. They are the scene's own: most came out of frames of it (ffmpeg's `palettegen` over crops of the inside of the cup, a little more saturated than they are), the rest are by hand for what is small but matters: the room's one pink, the straw's reds, the fish, the bladderwrack's ochre.
@@ -42,7 +42,7 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 
 - **Hold the straw**: blow down it. **Drag on the water**: stir it. **Drag anywhere else**: turn the cup, all the way round to underneath. **Wheel / pinch**: come closer.
 - **Come near the clam** and it shuts. **Touch the sand** over the fish that hides in it (look from below to find it) and it comes out.
-- `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?dpr=1` a lighter frame, `?px` the pixel look (below), `?clean` no title.
+- `?still` no idle turn, `?yaw= &pitch= &dist= &t=` a fixed shot, `?px=1` the full frame instead of the pixel look (below; `&dpr=1` makes that one lighter), `?clean` no title.
 - `?study` one plant alone on white (`&seed=` picks it), `?study=slick` the stone and its tuft, `?study=milfoil` a clump of milfoil, `?ty=` the height the camera looks at, `?fps` the frame rate in the corner, `?stir` a spoon goes round the cup for a few seconds at the start, `?blow` somebody blows down the straw (`?blow=on`: and never stops), `?clam=open` / `?clam=shut` holds the clam that way, `?poke` wakes the fish under the sand a second in (`?poke=3`: three seconds in).
 
 ## Learned

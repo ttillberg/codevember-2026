@@ -31,10 +31,11 @@ const FOV_TAN = Math.tan((30 * Math.PI) / 360);
 const STUDY = params.has('study');
 const STUDY_SLICK = params.get('study') === 'slick';
 const STUDY_MILFOIL = params.get('study') === 'milfoil';
-// ?px: the pixel look. One scene pixel to two screen pixels each way (?px=3, 4: coarser), scaled up
-// hard-edged. A quarter of the work. &pal: the colours cut down to the scene's palette, &pal=dither: and
-// woven between
-const PX = params.has('px') ? Number(params.get('px')) || 2 : 0;
+// The pixel look, and how the page opens: one scene pixel to two screen pixels each way (?px=3, 4: coarser),
+// scaled up hard-edged. A quarter of the work. ?px=1: every pixel, the full frame. &pal: the colours cut
+// down to the scene's palette, &pal=dither: and woven between. A study is always the full frame
+const pxAsked = params.get('px') ? Number(params.get('px')) : 2;
+const PX = !STUDY && pxAsked >= 2 ? pxAsked : 0;
 const PAL = params.get('pal');
 const TARGET: Vec3 = [0, Number(params.get('ty') ?? (STUDY_MILFOIL ? 0.7 : STUDY_SLICK ? 0.3 : STUDY ? 0.38 : 1.12)), 0];
 const cam = {
