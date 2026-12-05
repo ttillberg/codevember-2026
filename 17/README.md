@@ -28,7 +28,7 @@ WebGPU, one fullscreen raymarch (`src/scene.wgsl`), then bloom and a neutral ton
 - **The fish under the sand** (`src/sandfish.ts`) lies on its side against the base of the cup. Turn the cup far enough to look from underneath (from below the floor is not drawn) and it shows through the base: the sand there is sand in section, and the fish is painted into it as a slice through its own distance field. Touch the sand over it, from above or below, and it wriggles loose, comes up through the sand, takes one turn round the water and dives back in. The other two get a fright.
 - **Sand in the water.** Where that fish goes through the bed it throws up a few clouds: points with a size that grow, slow down and sink back. In the shader a cloud is another haze on the wet legs, thick while small and gone by the time it is wide, broken into grains by a fine noise so it reads as sand and not as smoke.
 - **Light**: one sun with soft shadows and occlusion from the same field, a tileable caustic (after Dave Hoskins) projected down the sun's direction with its red and blue a little apart. The water's own colour lies thick on the water and thin on the things in it, so they keep their colours.
-- **The glass** mirrors tall light panels that turn with the camera, so it has its streaks from every side. The shadow on the floor is the colour of the water.
+- **The glass** mirrors tall light panels that turn with the camera, so it has its streaks from every side. The shadow on the floor is the colour of the water, but not right at the cup: light that lands there came in low, through the sand, so the sand's shadow is plain and the colour starts beyond it.
 
 ## The pixel look
 

@@ -1077,7 +1077,11 @@ fn shadeFloor(fp: vec3f) -> vec3f {
     let focus = exp(-lat * lat * 26.0) * smoothstep(0.15, 0.6, along) * smoothstep(1.5, 0.7, along);
     let ca = caustic(fp.xz * 2.6 + 3.0, u.time * 0.5 + 9.0);
     let through = vec3f(0.60, 0.74, 0.80) + vec3f(0.75, 1.0, 0.95) * (0.16 + 0.5 * ca) * focus;
-    col = mix(through, BG_LOW, s);
+    // Light that lands close to the cup came in low, through the sand, and the sand lets nothing through:
+    // its shadow is plain. The water's colour starts where the light cleared the sand at the wall
+    let reach = along - sqrt(max(R0 * R0 - lat * lat, 0.0));
+    let wet = smoothstep(0.15, 0.27, reach * SUN.y / length(SUN.xz));
+    col = mix(mix(BG_LOW * vec3f(0.86, 0.82, 0.86), through, wet), BG_LOW, s);
     col *= 1.0 - 0.4 * exp(-max(r - R0, 0.0) * 9.0);
   }
   return col;
