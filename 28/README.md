@@ -215,13 +215,13 @@ pnpm -C 28 dev                                                             # htt
   stays put as the ball turns), looking straight down, and scans slowly over it: the hole comes up the picture and
   passes under the camera 4 s in (`OPEN.before`, `OPEN.crawl`, half a cm a second), a dozen bees put down it coming up
   one by one, each off the mouth before the next. Past it the scan quickens over 4 s, along over the backs from
-  straight above till 13 s in, its way wandering left and right and its height breathing (`OPEN.turn`,
-  `OPEN.breathe`), then lower, a couple of cm over them, looking ahead (20 s in all); then the bee nearest where it looks takes off and the camera rides it, getting onto it over 2.5 s
-  from where it was (a soft spring firming up, its look turning slowly to the bee, the focus going over to it, and
-  3 cm a second at most at first: `RIDE.into`, `gentle`, `lookInto`, `fastInto`), into slow motion
-  (a quarter speed, 3.5 s) as it gets out to its round, and after a while lets it go and eases out (6 s) to the drift:
-  from where it was looking (the bee, not the ball's middle), the picture's up and the focus as the last frame had
-  them (`catchCamera`), so there is no cut; the tap's scan eases in from them too.
+  straight above, its way wandering left and right and its height breathing (`OPEN.turn`,
+  `OPEN.breathe`), 14 s in all (`OPEN.scan`). Then it pulls straight out to the drift over 9 s (`OPEN.out`), quick at
+  first and slowing to a stop (a quartic ease out: 15 cm the first second, the whole ball by the fifth), so the bees
+  close under it go from whole to their lower levels while it rushes past them, not under a slow look; from where it
+  was looking, the picture's up as the scan had it (no roll on the way) and the focus as the last frame had them
+  (`catchCamera`), so there is no cut; the tap's scan eases in from them too.
+  (It used to dip low over the backs and ride a bee taking off.)
   A hand on it, or `f`, ends it; `?far` (or `?out=`, `?scale=`) opens out there instead.
 - Left alone, the camera drifts: it looks at the ball's middle, turning slowly about its own axis, gliding over the
   ball from one place to another, as far out as scale 0.72 (the ball, the bees in the air and the meadow round them in
@@ -317,13 +317,16 @@ pnpm -C 28 dev                                                             # htt
   12, smear 8, bloom 5: `TAPS` in `post.ts`), 2x msaa, quality 1 (3 heroes). The bees'
   levels by the pixels drawn, not as if at 2x (a 3x phone drawn at 1x gave 650 bees the finer body, not 106). And the
   script, which is what is slow on a phone: an iPhone 16 Pro stepped 1000 bees in 45 ms (the M2, in WebKit, in 4), its
-  drawing 21. So lite has 600 bees, moves them thirty times a second (`liteDt`), and sets the legs of the small ones
+  drawing 21. So lite has 600 bees, on a smaller ball (10 cm times the root of the share: 7.7, as close together as
+  the full one's 1000; everything round it goes by the ball's radius), moves them thirty times a second (`liteDt`), and sets the legs of the small ones
   less often (`view.thin`: every 4th step, a speck's every 8th, each on its own). At the cpu slowed 4x the script of a
   frame went from 17 ms to 8.
 - `?perf` (dev only, `src/perf.ts`): on the device itself, what each part costs, in a table: the bees' step and its
   parts (`hive.profile`: launch, grid, bees and their pose, parting, dispatch, with the pose and without), then the
   picture drawn and waited for at one view, whole and with each part left out in turn, the blurs off, fewer pixels.
-  `?fps` says under its count what a frame's script took, the buffer, its pixel ratio, lite or full and the chip.
+  `?fps` says under its count what a frame's script took, the buffer, its pixel ratio, lite or full and the chip;
+  under that what has the camera (opening, ride, scan, drift), how far out it is, and `GL LOST` if the browser took
+  the context away (the canvas would be blank, the white page behind it).
 - The start, at a phone's pace (the cpu slowed 4x): 9.5 s to the first frames, now 5. The bees find room in 120 steps
   before anyone looks, not 400 (by 60 none is in another on the ground; `?warm=N`). The abdomen's coat and the plush's
   ground are drawn on the chip and handed to it as they are, the paint and the hair as two textures: read back into
