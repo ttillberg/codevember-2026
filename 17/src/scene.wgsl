@@ -401,8 +401,6 @@ fn fishLocal(p: vec3f, i: i32) -> vec3f {
   let q = p - A.xyz;
   let x = dot(q.xz, B.xy);
   var l = vec3f(B.w * x + B.z * q.y, B.w * q.y - B.z * x, dot(q.xz, vec2f(-B.y, B.x)));
-  // the one under the sand lies on its side there
-  if (i == 2) { l = vec3f(l.x, u.odd.z * l.y + u.odd.w * l.z, u.odd.z * l.z - u.odd.w * l.y); }
   return l / (SC * A.w);
 }
 
@@ -413,8 +411,44 @@ struct Skin {
   glow: f32,
 };
 
-// what a fish looks like at a place on it. hue: 0 the orange one, 1 the lilac, 2 the sandy one
+// The flatfish that lives under the sand: sandy and freckled on top, pale underneath, and underneath is
+// where its two eyes are, looking down through the base of the cup. The eyes are drawn straight down, so
+// the same paint serves the slice seen through the base
+fn flatSkin(q: vec3f) -> Skin {
+  var s: Skin;
+  let top = smoothstep(-0.006, 0.006, q.y);
+  let rim = smoothstep(0.75, 1.0, length(q.xz / vec2f(0.105, 0.092)));
+  let pale = mix(vec3f(1.0, 0.90, 0.72), vec3f(0.98, 0.76, 0.50), rim);
+  let back = mix(vec3f(0.92, 0.62, 0.30), vec3f(0.98, 0.76, 0.48), rim);
+  s.alb = mix(pale, mix(back, vec3f(0.52, 0.34, 0.22), smoothstep(0.58, 0.72, noise3(q * 62.0)) * 0.8), top);
+  s.alb = mix(s.alb, vec3f(0.98, 0.78, 0.50), smoothstep(-0.10, -0.15, q.x));
+  s.gloss = 0.5;
+  s.shin = 50.0;
+  s.glow = 0.0;
+  let under = 1.0 - top;
+  // cheeks, and a small mouth between them
+  let ck = length(vec2f(q.x - 0.036, abs(q.z) - 0.058));
+  s.alb = mix(s.alb, vec3f(1.0, 0.36, 0.42), under * smoothstep(0.020, 0.008, ck) * 0.75);
+  let mo = vec2f(q.x - 0.020, q.z);
+  let smile = abs(length(mo - vec2f(0.012, 0.0)) - 0.014);
+  s.alb = mix(s.alb, vec3f(0.35, 0.16, 0.14), under * smoothstep(0.0035, 0.0015, smile) * step(mo.x, 0.003));
+  // eyes
+  let qe = vec2f(q.x - 0.050, abs(q.z) - 0.027);
+  if (q.y < 0.004 && length(qe) < 0.0195) {
+    let pd = vec2f(0.004, -0.003);
+    s.alb = mix(vec3f(1.0), vec3f(0.03, 0.03, 0.05), smoothstep(0.0130, 0.0110, length(qe - pd)));
+    let glint = smoothstep(0.0050, 0.0035, length(qe - pd - vec2f(0.005, 0.005)));
+    s.alb = mix(s.alb, vec3f(1.0), glint);
+    s.glow = glint * 0.6;
+    s.gloss = 0.9;
+    s.shin = 120.0;
+  }
+  return s;
+}
+
+// what a fish looks like at a place on it. hue: 0 the orange one, 1 the lilac, 2 the flat one
 fn fishSkin(q: vec3f, hue: f32) -> Skin {
+  if (hue > 1.5) { return flatSkin(q); }
   let lilac = min(hue, 1.0);
   let sandy = step(1.5, hue);
   let back = mix(mix(vec3f(1.0, 0.42, 0.10), vec3f(0.56, 0.44, 1.0), lilac), vec3f(0.92, 0.62, 0.30), sandy);
@@ -466,6 +500,24 @@ fn sdFish(q0: vec3f, C: vec4f) -> f32 {
   // eyes
   d = smin(d, length(vec3f(q.x - 0.045, q.y - 0.014, abs(q.z) - 0.037)) - 0.019, 0.006);
   return d * 0.8;
+}
+
+// The flat one: a disc with a frill of fin round it and a small fan of a tail, its eyes underneath. It
+// swims by a wave running down its body, up and down, not side to side
+fn sdFlat(q0: vec3f, C: vec4f) -> f32 {
+  var q = q0;
+  let bound = length(q) - 0.19;
+  if (bound > 0.08) { return bound; }
+  q.y -= sin(C.x + q.x * 16.0) * 0.011 * C.z * smoothstep(0.06, -0.13, q.x);
+  q.z -= C.y * q.x * q.x * select(0.5, 1.0, q.x < 0.0);
+  var d = sdEllipsoid(q, vec3f(0.098, 0.024, 0.072));
+  // the frill
+  d = smin(d, sdEllipsoid(q + vec3f(0.006, 0.0, 0.0), vec3f(0.106, 0.006, 0.094)), 0.016);
+  // tail
+  d = smin(d, sdEllipsoid(q + vec3f(0.128, 0.0, 0.0), vec3f(0.040, 0.006, 0.036)), 0.022);
+  // eyes, underneath
+  d = smin(d, length(vec3f(q.x - 0.050, q.y + 0.016, abs(q.z) - 0.027)) - 0.017, 0.006);
+  return d * 0.7;
 }
 
 // Bladderwrack (Fucus vesiculosus). Three fronds fan out from one holdfast. A frond is flat, so its outline,
@@ -810,7 +862,10 @@ fn mapObjs(p: vec3f) -> vec2f {
         res = opU(res, vec2f(ball, ID_FISH));
         continue;
       }
-      res = opU(res, vec2f(sdFish(fishLocal(p, i), u.fish[i * 3 + 2]) * SC * A.w, ID_FISH));
+      let fq = fishLocal(p, i);
+      var fd = 0.0;
+      if (i == 2) { fd = sdFlat(fq, u.fish[i * 3 + 2]); } else { fd = sdFish(fq, u.fish[i * 3 + 2]); }
+      res = opU(res, vec2f(fd * SC * A.w, ID_FISH));
     }
     res = opU(res, vec2f(sdBubbles(p), ID_BUBBLE));
     for (var i = 0; i < FUCUS_N; i++) {
@@ -919,14 +974,14 @@ fn shadeIn(p: vec3f, rd: vec3f, id: f32, cut: f32, nCut: vec3f) -> vec3f {
       let band = 0.5 + 0.5 * sin(depth * 95.0 + 1.2 * sin(atan2(p.z, p.x) * 3.0) + g2 * 2.0);
       alb = mix(alb, vec3f(1.0, 0.80, 0.66), smoothstep(0.55, 0.9, band) * 0.6);
       alb *= 1.0 - 0.12 * smoothstep(0.0, 0.16, depth);
-      // through the base: the fish that lies under the sand, on its side against the glass
+      // through the base: the flatfish that lies under the sand, its eyes against the glass
       let A = u.fish[6];
       if (nCut.y < -0.5 && A.w > 0.0) {
         let q = fishLocal(vec3f(p.x, A.y, p.z), 2);
         if (length(q) < 0.3) {
-          let d = sdFish(q, u.fish[8]);
+          let d = sdFlat(q, u.fish[8]) / 0.7;
           let there = smoothstep(0.20, 0.08, A.y);
-          let skin = fishSkin(vec3f(q.x, q.y, 0.046), u.fish[8].w);
+          let skin = flatSkin(vec3f(q.x, -0.02, q.z));
           // the hollow it has pressed, then the fish itself, a few grains still on it
           alb *= 1.0 - 0.30 * there * smoothstep(0.035, 0.0, d);
           alb = mix(alb, skin.alb, there * smoothstep(0.003, -0.003, d) * (0.82 + 0.18 * smoothstep(0.75, 0.6, g)));

@@ -7,6 +7,7 @@ import { createWater, sandH } from './water';
 import { createStraw, strawAt, STRAW_FLOATS } from './straw';
 import { createClam, CLAM_AT } from './clam';
 import { createSandFish } from './sandfish';
+import { createSound } from './sound';
 
 const params = new URLSearchParams(location.search);
 // ?clean: no page furniture, the scene alone (screengrabs, clips)
@@ -306,7 +307,22 @@ async function init() {
   let pinch = 0;
   let held = 0; // seconds since the last touch, for the idle turn
   // the finger in the water: where it is on screen, and where it was in the water a frame ago
-  let finger: { id: number; x: number; y: number; was: Vec3[] | null } | null = null;
+  let finger: { id: number; x: number; y: number; x0: number; y0: number; at: number; was: Vec3[] | null } | null = null;
+  // a tap on the water shoves it: where, which way, and how long the shove has left
+  let shove: { at: Vec3[]; dir: Vec3; left: number } | null = null;
+  const sound = createSound();
+  // the sound's switch, top right
+  const mute = document.querySelector<HTMLButtonElement>('#sound')!;
+  const showMute = () => {
+    mute.classList.toggle('off', sound.muted);
+    mute.setAttribute('aria-pressed', String(!sound.muted));
+  };
+  showMute();
+  mute.addEventListener('click', () => {
+    sound.muted = !sound.muted;
+    if (!sound.muted) sound.start();
+    showMute();
+  });
   let lips = -1; // the pointer that holds the straw
   // where a pointer is, held or not: the clam minds it
   let hover: { x: number; y: number } | null = null;
@@ -320,10 +336,11 @@ async function init() {
   });
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
+    sound.start();
     // a second finger is a pinch, never a stir or a blow
     const first = pointers.size === 0 && !STUDY;
     lips = first && strawUnder(e.clientX, e.clientY) ? e.pointerId : -1;
-    finger = first && lips < 0 && waterUnder(e.clientX, e.clientY) ? { id: e.pointerId, x: e.clientX, y: e.clientY, was: null } : null;
+    finger = first && lips < 0 && waterUnder(e.clientX, e.clientY) ? { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now(), was: null } : null;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     hover = { x: e.clientX, y: e.clientY };
     pinch = 0;
@@ -360,7 +377,17 @@ async function init() {
   const release = (e: PointerEvent) => {
     pointers.delete(e.pointerId);
     pinch = 0;
-    if (finger?.id === e.pointerId) finger = null;
+    if (finger?.id === e.pointerId) {
+      // down and up on the spot: a tap, and the water gets a proper shove inward from there
+      const hit = e.type === 'pointerup' && performance.now() - finger.at < 350 && Math.hypot(e.clientX - finger.x0, e.clientY - finger.y0) < 8 ? waterUnder(finger.x, finger.y) : null;
+      if (hit) {
+        const dir = norm(sub(hit.to, hit.from));
+        shove = { at: [0.15, 0.4, 0.65].map((k): Vec3 => [hit.from[0] + (hit.to[0] - hit.from[0]) * k, hit.from[1] + (hit.to[1] - hit.from[1]) * k, hit.from[2] + (hit.to[2] - hit.from[2]) * k]), dir, left: 0.16 };
+        fish.scare();
+        sound.shove();
+      }
+      finger = null;
+    }
     if (lips === e.pointerId) lips = -1;
     // a finger lifted is gone; a mouse is still there
     if (e.pointerType !== 'mouse') hover = null;
@@ -391,6 +418,7 @@ async function init() {
   // ?poke: and a moment in (?poke=3: three seconds in) somebody touches the sand over the fish that hides in it
   let poke = params.has('poke') ? Number(params.get('poke')) || 1 : -1;
 
+  const SHOVE = 1.7; // how fast a tap sends the water, units a second
   function update(dt: number) {
     time += dt;
     held += dt;
@@ -399,6 +427,11 @@ async function init() {
       const a = spoon * 5;
       if (spoon > 0) for (const y of [0.45, 0.75, 1.05]) water.stir(Math.cos(a) * 0.22, y, Math.sin(a) * 0.22, -Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5, 0.2, 8, dt);
     }
+    if (shove) {
+      for (const q of shove.at) water.stir(q[0], q[1], q[2], shove.dir[0] * SHOVE, shove.dir[1] * SHOVE, shove.dir[2] * SHOVE, 0.24, 30, dt);
+      if ((shove.left -= dt) <= 0) shove = null;
+    }
+    let swept = 0; // how fast the finger went through the water this frame
     if (finger) {
       held = 0;
       // The finger reaches a little way in from the front of the glass, so a stroke across the front turns
@@ -415,6 +448,7 @@ async function init() {
           const v: Vec3 = [(q[0] - from[0]) / dt, (q[1] - from[1]) / dt, (q[2] - from[2]) / dt];
           const sp = Math.hypot(v[0], v[1], v[2]);
           if (sp < 0.01) return;
+          swept = Math.max(swept, sp);
           const k = Math.min(1, 1.2 / sp); // no faster than a finger in water
           water.stir(q[0], q[1], q[2], v[0] * k, v[1] * k, v[2] * k, 0.16, 14, dt);
         });
@@ -429,6 +463,8 @@ async function init() {
     blew = blowing;
     fish.step(dt);
     straw.step(dt, blowing);
+    sound.stir(swept);
+    sound.blow(straw.breath());
     // the clam shuts when a pointer comes near it, or when the bubbles start
     let near = blowing;
     if (hover) {

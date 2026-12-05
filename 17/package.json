@@ -1,7 +1,7 @@
 {
   "name": "day-17",
   "private": true,
-  "description": "A soda cup with a lid and a straw, and a small sea in it: sand, a stone with hair algae, bladderwrack, milfoil, two fish playing hide and seek, a clam that shuts when you come near, a fish under the sand, a straw to blow bubbles down, caustics. WebGPU",
+  "description": "A soda cup with a lid and a straw, and a small sea in it: sand, a stone with hair algae, bladderwrack, milfoil, two fish playing hide and seek, a clam that shuts when you come near, a flatfish under the sand, a straw to blow bubbles down, caustics, water sounds. WebGPU",
   "type": "module",
   "scripts": {
     "dev": "vite",

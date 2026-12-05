@@ -1,5 +1,5 @@
-// The fish under the sand. It lies on its side against the base of the cup, where only someone looking from
-// underneath sees it. Touch the sand over it and it wriggles, comes up through the sand, takes one turn
+// The fish under the sand: a flatfish, flat against the base of the cup with its two eyes looking down
+// through it, where only someone looking from underneath sees it. Touch the sand over it and it wriggles, comes up through the sand, takes one turn
 // round the water and dives back in where it came from. The sand it throws up hangs in the water a moment
 // and settles over it again.
 
@@ -14,7 +14,7 @@ const WAKE = 0.45;  // seconds it wriggles before it goes
 const OUT = 5.2;    // seconds from the base and back to it
 const SETTLE = 1.6; // seconds it wriggles itself in again
 const RISE = 0.8;   // how high it goes
-const SIZE = 1.25;
+const SIZE = 1.55;
 const PUFFS = 8;
 
 const R = Math.hypot(HOME[0] - TURN[0], HOME[2] - TURN[1]);
@@ -33,7 +33,6 @@ export function createSandFish(water: Water) {
   let clock = -1;  // seconds since it was woken; below 0: at home, asleep
   let p: V3 = [...HOME];
   let d: V3 = [-Math.sin(A0), 0, Math.cos(A0)];
-  let roll = 1;    // 1: on its side
   let tail = 0;
   let swing = 0.4;
   let bend = 0;
@@ -90,7 +89,6 @@ export function createSandFish(water: Water) {
           // nose up only once it is on its way: under the sand it still lies flat
           const tip = smooth(0, 0.03, s) * smooth(1, 0.97, s);
           d = [(to[0] - p[0]) / l, ((to[1] - p[1]) / l) * tip, (to[2] - p[2]) / l];
-          roll = 1 - smooth(0.03, 0.13, s) + smooth(0.88, 0.97, s);
           const sp = Math.hypot(p[0] - was[0], p[1] - was[1], p[2] - was[2]) / dt;
           tail += (3.5 + 62 * sp) * dt;
           swing = 0.7 + 4 * sp;
@@ -107,7 +105,6 @@ export function createSandFish(water: Water) {
           // back in: it shuffles until the sand lies over it
           p = [...HOME];
           d = [-Math.sin(A0), 0, Math.cos(A0)];
-          roll = 1;
           const k = 1 - (clock - WAKE - OUT) / SETTLE;
           tail += (4 + 22 * k) * dt;
           swing = 0.4 + 2 * k;
@@ -133,7 +130,7 @@ export function createSandFish(water: Water) {
       }
       return broke;
     },
-    // its three vec4 among the fish, the roll and whether there is sand in the water, then the sand
+    // its three vec4 among the fish, whether there is sand in the water, then the sand
     write(out: Float32Array, atFish: number, atOdd: number, atPuff: number) {
       const hl = Math.hypot(d[0], d[2]) || 1;
       const sinP = Math.max(-0.92, Math.min(0.92, d[1]));
@@ -141,8 +138,6 @@ export function createSandFish(water: Water) {
       let any = 0;
       for (let i = 0; i < PUFFS; i++) if (puff[i * 4 + 3] > 0) any = 1;
       out[atOdd + 1] = any;
-      out[atOdd + 2] = Math.cos((roll * Math.PI) / 2);
-      out[atOdd + 3] = Math.sin((roll * Math.PI) / 2);
       out.set(puff, atPuff);
     },
   };

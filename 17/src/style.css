@@ -38,5 +38,21 @@ canvas.on-straw, canvas.on-straw:active { cursor: pointer; }
 .fallback[hidden] { display: none; }
 .fallback h2 { font: 700 28px/1.1 "IBM Plex Sans", sans-serif; text-transform: uppercase; margin: 0 0 10px; }
 .fallback p { max-width: 420px; font: 400 13px/1.5 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; margin: 0; }
+/* the sound's switch, top right: round, frosted, a speaker (struck through when off), as day 28's */
+.sound {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  color: #1c1c1c; background: rgba(28, 28, 28, 0.07);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.sound .strike { display: none; }
+.sound.off svg { opacity: 0.5; }
+.sound.off .waves { display: none; }
+.sound.off .strike { display: inline; }
+@media (max-width: 640px) {
+  .sound { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+}
 /* ?clean: the scene alone */
-.clean .plate { display: none; }
+.clean .plate, .clean .sound { display: none; }
