@@ -341,8 +341,8 @@ pnpm -C 28 dev                                                             # htt
   swelling at its own rate, through a low pass, a bass note under them (G at 98 and 49 Hz, so the buzz has a ground),
   and a rustle of noise. Louder and brighter the nearer the
   camera, dull and low with the light off, quiet when paused. A browser lets a page make sound only after a touch, so
-  the page opens on a frosted card in the middle, a speaker and BEES MAKE SOUND (day 25's, in the ink on a light
-  frost in the white room) with OK and a grey Mute under it: OK (or any key, or a tap on the card) starts it, Mute (or
+  the page opens on a frosted card in the middle, a speaker and HUMMING SOUND? (day 25's, in the ink on a light
+  frost in the white room) with Play and a grey Mute under it: Play (or any key, or a tap on the card) starts it, Mute (or
   Escape) leaves it off; any other first touch on the scene starts it too.
   The round button top right (a speaker, struck through when off) and the m key switch it. `?mute` starts it off
   with no card; `?clean`, `?nocard` and a script driving the page get none. Not
