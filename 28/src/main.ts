@@ -143,8 +143,8 @@ if (buzz) {
   if (!buzz.muted && !query.has('clean') && !query.has('nocard') && !navigator.webdriver) {
     const card = document.createElement('div');
     card.className = 'soundcard';
-    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Bees make sound</b><i lang="ja">サウンドオンで体験</i><span class="choose"><button type="button" class="ok">OK</button><button type="button" class="hush">Mute</button></span></div>`;
-    // OK (or a tap on the card, or a key) starts the hum, being a press; Mute (or Esc) leaves it off. Either does nothing else
+    card.innerHTML = `<div class="card"><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SPEAKER}${WAVES}</svg><b>Humming sound?</b><span class="choose"><button type="button" class="ok">Play</button><button type="button" class="hush">Mute</button></span></div>`;
+    // Play (or a tap on the card, or a key) starts the hum, being a press; Mute (or Esc) leaves it off. Either does nothing else
     const lift = (on: boolean) => {
       if (card.classList.contains('gone')) return;
       card.classList.add('gone');

@@ -148,8 +148,7 @@ canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
 @supports (corner-shape: squircle) { .soundcard .card { corner-shape: squircle; border-radius: 56px; } }
 .soundcard .card > svg { margin-bottom: 4px; opacity: 0.95; }
 .soundcard .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
-.soundcard .card i { font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55; font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; }
-/* its two answers: OK in the ink, a pill; Mute grey */
+/* its two answers: Play in the ink, a pill; Mute grey */
 .soundcard .choose { display: flex; gap: 8px; margin-top: 6px; }
 .soundcard .choose button {
   height: 30px; padding: 0 16px; border: 0; border-radius: 999px; cursor: pointer;
