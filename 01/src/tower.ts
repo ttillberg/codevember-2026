@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { randomLanding, landingOrder, topEntry, foldTime, foldProgress, glidePose, randomGlide, makePlots, planFlight, sampleFlight, type Plot, type Flight } from './towerPacking';
 import { buildHouseNet, generateHouseSpec, MM, type RoofType } from './origamiHouseNet';
 import { buildOrigamiHouseRig, createOrigamiMaterials, PAPER_THICK, type OrigamiHouseRig } from './origamiPaperMesh';
@@ -13,7 +17,15 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.25, 350);
+const night = !new URLSearchParams(location.search).has('day');
+const composer = night ? new EffectComposer(renderer) : undefined;
+if (composer) {
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.18, 0.48));
+  composer.addPass(new OutputPass());
+}
 function resize() {
+  composer?.setSize(innerWidth, innerHeight);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -22,9 +34,10 @@ resize();
 window.addEventListener('resize', resize);
 
 const paper = '#f5f4f0';
-scene.background = new THREE.Color(paper);
-scene.fog = new THREE.Fog(paper, 115, 310);
-const sun = new THREE.DirectionalLight('#fffdf6', 2.02);
+const sky = night ? '#060b1b' : paper;
+scene.background = new THREE.Color(sky);
+scene.fog = new THREE.Fog(sky, night ? 38 : 115, night ? 92 : 310);
+const sun = new THREE.DirectionalLight(night ? '#91baff' : '#fffdf6', night ? 0.34 : 2.02);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.00032;
@@ -32,10 +45,12 @@ sun.shadow.normalBias = 0.045;
 sun.shadow.radius = 2.4;
 Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, far: 130 });
 sun.shadow.camera.updateProjectionMatrix();
-const fill = new THREE.DirectionalLight(paper, 0.28);
+const fill = new THREE.DirectionalLight(night ? '#889eff' : paper, night ? 0.54 : 0.28);
 fill.position.set(-38, 26, -24);
-scene.add(sun, sun.target, fill, new THREE.HemisphereLight('#fffef9', '#dfd9ce', 1.76));
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshStandardMaterial({ color: paper }));
+scene.add(sun, sun.target, fill, night
+  ? new THREE.HemisphereLight('#879bdf', '#453255', 0.19)
+  : new THREE.HemisphereLight('#fffef9', '#dfd9ce', 1.76));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshStandardMaterial({ color: night ? '#182543' : paper }));
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
@@ -48,6 +63,34 @@ const materials = createOrigamiMaterials(renderer.capabilities.getMaxAnisotropy(
 materials.setOutsideColor(paper);
 materials.inside.color.set('#fbfaf7');
 materials.edge.color.set('#f8f7f3');
+
+// The cutouts are real holes. Light the inner paper and cut edges only,
+// leaving the outer faces in moonlight. Settled instances stay lit while
+// the same rig is reused for the next unlit sheet.
+function lantern(rig: OrigamiHouseRig, index: number) {
+  const source = materials.duplexSlots![0];
+  const lit = source.clone();
+  const light = { value: 0 };
+  lit.emissive.set(['#ffad52', '#ffd08a', '#ff913e', '#ffc069'][index % 4]);
+  lit.emissiveIntensity = 1.38 + (index % 3) * 0.32;
+  lit.customProgramCacheKey = () => 'fold-lantern';
+  lit.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile(shader, renderer);
+    shader.uniforms.uLantern = light;
+    shader.fragmentShader = 'uniform float uLantern;\n' + shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+       float inside = smoothstep(0.0, 0.8, vPaperFaceY);
+       float rim = 1.0 - smoothstep(0.0, 0.5, abs(vPaperFaceY));
+       totalEmissiveRadiance *= inside + 0.10 * rim;
+       #ifndef USE_INSTANCING
+         totalEmissiveRadiance *= uLantern;
+       #endif`,
+    );
+  };
+  rig.panels.forEach(({ mesh }) => { mesh.material = lit; });
+  return light;
+}
 
 // Rebase the hinge tree on a selected face. Its fully folded transform
 // is the reference, so every route ends in the same upright house.
@@ -130,6 +173,7 @@ function makeHouse([roofType, levels]: HouseVariant, i: number) {
     parapetH: 0, hasChimney: roofType === 'gable', dormerCount: roofType === 'gable' ? 1 : 0,
   });
   const rig = buildOrigamiHouseRig(net, materials, false, 'city');
+  const light = night ? lantern(rig, i) : undefined;
   rig.root.rotation.y = 0;
   rig.setWindowOpen('random', 0.35);
   rig.setPaperRelief(1);
@@ -233,6 +277,7 @@ function makeHouse([roofType, levels]: HouseVariant, i: number) {
     group.position.setFromMatrixPosition(pose);
     group.quaternion.setFromRotationMatrix(pose);
     if (t >= 1) return settle();
+    if (light) light.value = THREE.MathUtils.smoothstep(t, 0.48, 0.94);
     fold(t);
   }
   return { launch, animate, roofType, path, radius, get active() { return flight; } };
@@ -328,5 +373,6 @@ renderer.setAnimationLoop(now => {
   // Follow the build height with the shadow map while keeping sunlight parallel.
   sun.target.position.y = focus;
   sun.position.set(24, 42 + focus, 19);
-  renderer.render(scene, camera);
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
 });
