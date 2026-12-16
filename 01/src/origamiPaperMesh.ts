@@ -525,7 +525,11 @@ varying float vPanelAngle;`,
             '#include <beginnormal_vertex>',
             `#include <beginnormal_vertex>
 vPaperFaceY = objectNormal.y;
-vec3 panelWorldUp = normalize((modelMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+vec4 panelUp = vec4(0.0, 1.0, 0.0, 0.0);
+#ifdef USE_INSTANCING
+  panelUp = instanceMatrix * panelUp;
+#endif
+vec3 panelWorldUp = normalize((modelMatrix * panelUp).xyz);
 vPanelAngle = acos(clamp(panelWorldUp.y, -1.0, 1.0));`,
           )
           .replace(
