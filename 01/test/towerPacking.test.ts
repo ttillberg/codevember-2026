@@ -42,6 +42,15 @@ describe('tower packing', () => {
     expect(flight.sweep.every(box => !box.intersectsOBB(left.lot))).toBe(true);
   });
 
+  it('rejects a landing on an existing road', () => {
+    const plots = makePlots(() => 0.5);
+    const plot = plots[0];
+    const road = plot.lot.clone();
+    road.center.y = 0.5;
+    road.halfSize.set(2, 0.1, 0.4);
+    expect(planFlight(plot, plots, [], path, 0, 2, 0, still, 0, plot, [road])).toBeUndefined();
+  });
+
   it('allows concurrent drops with clearance and defers conflicting ones', () => {
     const plots = makePlots(() => 0.5);
     const center = plots.find(p => p.radius === 0)!;

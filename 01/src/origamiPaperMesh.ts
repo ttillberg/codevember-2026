@@ -1047,6 +1047,17 @@ interface WallHingedFeature {
   h: number;
 }
 
+export interface WallOpening {
+  windowType?: string;
+  bayWidth?: number;
+  panel: PanelId;
+  level: number;
+  u: number;
+  bottom: number;
+  width: number;
+  door: boolean;
+}
+
 interface PunchedWallResult {
   features: WallHingedFeature[];
   /** Hole indices in `shape.holes` covered by hinged paper flaps (not dropped as loose chads!) */
@@ -1064,6 +1075,7 @@ function punchWallOpenings(
   fallbackSpec: HouseNetSpec,
   fallbackRoofRise: number,
   embedMuntinsInWall = false,
+  openings?: WallOpening[],
 ): PunchedWallResult {
   const features: WallHingedFeature[] = [];
   const hingedHoleIndices = new Set<number>();
@@ -1187,6 +1199,7 @@ function punchWallOpenings(
       if (b === doorIdx && doorParam) {
         const dw = Math.min(cellW * 0.68, (doorParam.style === 'double' ? 9.6 : 7.8) * doorParam.widthRatio);
         const dh = Math.min(storyH * doorParam.heightRatio, 13.8);
+        openings?.push({ panel: def.id, level: li, u, bottom: 0.6, width: dw, door: true });
         if (allowHingedDoor) {
           markNextHoleHinged();
           features.push({
@@ -1231,6 +1244,7 @@ function punchWallOpenings(
         const ph = Math.min(storyH * 0.48 * slot.heightScale, 8.6);
         const gap = Math.max(1.3, pw * 0.30);
         if (pw >= 1.8 && ph >= 2.8) {
+          openings?.push({ panel: def.id, level: li, u, bottom: vh - ph / 2, width: pw * 2 + gap, windowType: `pair-${style}`, bayWidth: cellW, door: false });
           for (const sgn of [-1, 1]) {
             const pu = u + sgn * (pw * 0.5 + gap * 0.5);
             if (openingMode === 'awning' || openingMode === 'casement') {
@@ -1293,6 +1307,8 @@ function punchWallOpenings(
       const clampedW = Math.min(ww, cellW * 0.84);
       const clampedH = Math.min(wh, storyH * 0.72);
       if (clampedW < 2.4 || clampedH < 2.8) continue;
+
+      openings?.push({ panel: def.id, level: li, u, bottom: vh - clampedH / 2, width: clampedW, windowType: `${style}-${detail}`, bayWidth: cellW, door: false });
 
       // 1. Hinged kirigami windows (`awning` top-hung from above, `shutters`, `casement`, `louver`)!
       // In City mode (`embedMuntinsInWall`), punch multi-pane muntin grids directly into the wall mesh (0 extra draw calls!)
@@ -1627,6 +1643,7 @@ export function buildOrigamiHouseRig(
   mats: OrigamiMaterials,
   includeCutout = false,
   detailLevel: RigDetailLevel = 'full',
+  openings?: WallOpening[],
 ): OrigamiHouseRig {
   const isCityDetail = detailLevel === 'city';
   const useSingleGroup = isCityDetail && Boolean(mats.duplexSlots);
@@ -1716,7 +1733,7 @@ export function buildOrigamiHouseRig(
   const wallHingedByPanel = new Map<PanelId, WallHingedFeature[]>();
   for (const def of net.panels) {
     const shape = makeLocalShape(def.poly, def.hingeOrigin[0], def.hingeOrigin[1]);
-    const punched = punchWallOpenings(shape, def, spec, roofRise, isCityDetail);
+    const punched = punchWallOpenings(shape, def, spec, roofRise, isCityDetail, openings);
     if (punched.features.length > 0) {
       wallHingedByPanel.set(def.id, punched.features);
     }

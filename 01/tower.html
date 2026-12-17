@@ -2,9 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>01 · Fold — Tower</title>
+    <link rel="stylesheet" href="./src/style.css" />
     <style>
+      #theme { pointer-events: auto; }
+      #theme[aria-pressed="true"] .moon,
+      #theme[aria-pressed="false"] .sun { display: none; }
       body { margin: 0; background: #060b1b; }
       canvas { display: block; touch-action: none; cursor: grab; }
       canvas:active { cursor: grabbing; }
@@ -12,6 +16,17 @@
   </head>
   <body>
     <canvas aria-label="Folding paper town. Drag to orbit, scroll to zoom, Space to pause, R to restart."></canvas>
+    <div class="bottom-right">
+      <button id="theme" class="icon-btn" type="button" aria-label="Dark mode" aria-pressed="true" title="Switch to daylight">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+        </svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+        </svg>
+      </button>
+    </div>
     <script type="module" src="./src/tower.ts"></script>
   </body>
 </html>

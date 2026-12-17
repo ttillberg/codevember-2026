@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 
 const halfLot = 1.55;
+export const streetAxis = 2.4;
 
 // Each square sits within an annular sector. Its inner corners determine
 // the angular spacing and its outer corners set the next ring's inner edge.
@@ -18,7 +19,7 @@ export function makePlots(random: () => number) {
       const limit = ring < 3 ? Infinity : 4 + random() * 6;
       const rotation = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationY(angle));
       const lot = new OBB(new THREE.Vector3(x, 0, z), new THREE.Vector3(halfLot, 0, halfLot), rotation);
-      plots.push({ ring, x, z, lot, radius, angle, limit,
+      plots.push({ ring, index: i, count, x, z, lot, radius, angle, limit,
         get height() { return this.lot.halfSize.y * 2; },
         set height(y: number) { this.lot.center.y = this.lot.halfSize.y = y / 2; },
       });
@@ -134,17 +135,36 @@ export function glidePose(t: number, glide: Glide, matrix = new THREE.Matrix4(),
   return matrix.setPosition(center.x + r * Math.sin(angle), y, center.z + r * Math.cos(angle));
 }
 
-// Offset from the original ring each time so overhangs never drift away.
+// Split both rows along the same axis to leave two gates and a central
+// crossing. Pull upper storeys toward the last roof to limit overhangs.
 export function randomLanding(plot: Plot, random: () => number) {
-  const radial = plot.ring >= 2 ? random() * 1.65 - 0.4 : (random() - 0.5) * 0.9;
-  const side = (random() - 0.5) * 1.1;
-  const yaw = plot.angle + (random() - 0.5) * 1.05;
-  const sin = Math.sin(plot.angle), cos = Math.cos(plot.angle);
-  return {
-    x: plot.x + radial * sin + side * cos,
-    z: plot.z + radial * cos - side * sin,
-    angle: yaw,
-  };
+  const y = plot.height;
+  const axis = streetAxis;
+  const jitter = (random() - 0.5);
+  const side = (random() - 0.5);
+  const rotation = (random() - 0.5);
+  let x: number, z: number, yaw: number;
+  if (plot.ring <= 1) {
+    const [u,v] = plot.ring === 0 ? [-1,0] : [[1,1],[1,0],[1,-1],[-1,-1],[-1,1]][plot.index];
+    const across = u * 2.82 + jitter * 0.72;
+    const along = v * 3.48 + side * 0.8;
+    x = across * Math.cos(axis) + along * Math.sin(axis);
+    z = along * Math.cos(axis) - across * Math.sin(axis);
+    yaw = axis + rotation * 0.43;
+  } else {
+    const split = Math.ceil(plot.count / 2);
+    const right = plot.index < split;
+    const t = right ? plot.index / (split - 1) : (plot.index - split) / (plot.count - split - 1);
+    const bearing = axis + (right ? 0 : Math.PI) + 0.35 + t * (Math.PI - 0.7) +
+      (side * 0.11 + 0.06 * Math.sin(y * 0.17)) * Math.sin(t * Math.PI);
+    const radial = (plot.ring === 2 ? 10.1 : 13.65) + jitter * 1.15;
+    x = radial * Math.sin(bearing);
+    z = radial * Math.cos(bearing);
+    yaw = bearing + rotation * 0.8;
+  }
+  const roof = plot.lot.center;
+  const drift = y ? Math.min(0.82, 1.35 / Math.hypot(x - roof.x, z - roof.z)) : 1;
+  return { x: THREE.MathUtils.lerp(roof.x, x, drift), z: THREE.MathUtils.lerp(roof.z, z, drift), angle: yaw };
 }
 
 export interface Flight {
@@ -187,7 +207,7 @@ export function sampleFlight(pose: (t: number) => THREE.Box3, drop: number) {
 }
 
 export function planFlight(plot: Plot, plots: Plot[], active: Flight[], sample: ReturnType<typeof sampleFlight>,
-  start: number, duration: number, firstTurn: number, glide: Glide, base = plot.height, target: Pick<Plot, 'x' | 'z' | 'angle'> = plot): Flight | undefined {
+  start: number, duration: number, firstTurn: number, glide: Glide, base = plot.height, target: Pick<Plot, 'x' | 'z' | 'angle'> = plot, road: OBB[] = []): Flight | undefined {
   const extra = Math.max(0, ...plots.map(p => p.height - base + 3));
   // Let facade edges interlock, but keep the core of each stack clear.
   const higher = plots.filter(p => p !== plot && p.height > base).map(p => {
@@ -195,6 +215,7 @@ export function planFlight(plot: Plot, plots: Plot[], active: Flight[], sample: 
     if (target !== plot) core.halfSize.x = core.halfSize.z = 1.05;
     return core;
   });
+  higher.push(...road);
   // Keep the landing envelope occupied until slower neighboring flights finish.
   const localGlide = (turns: number) => {
     const yaw = target.angle + turns * Math.PI / 2;
