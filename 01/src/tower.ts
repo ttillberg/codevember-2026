@@ -727,7 +727,7 @@ function enqueue(index: number, plan: Arrival) {
 }
 function planningView() {
   return { yaw: cameraYaw - tower.rotation.y - time * towerSpin, pitch: overhead ? pitch : undefined,
-    aspect: camera.aspect, fov: camera.fov, zoom };
+    aspect: camera.aspect, fov: camera.fov, zoom, mobile };
 }
 // Streets consume full collision sweeps and reserve two minutes of landings.
 // Ordinary playback only needs the final pose and glide parameters.
@@ -886,7 +886,7 @@ function frameCamera() {
   // Keep the overhead view independent of the opening push-in.
   const wide = THREE.MathUtils.smoothstep(camera.aspect, 1, 1.75);
   const front = 1 - THREE.MathUtils.smoothstep(tilt, 0, 0.4);
-  const d = viewDistance(THREE.MathUtils.lerp(distance, frontDistance(time), front));
+  const d = viewDistance(THREE.MathUtils.lerp(distance, frontDistance(time, mobile), front));
   const radius = d * Math.cos(tilt);
   // Frame the inhabited levels, even when a single roof races ahead.
   const tracking = focus - 4.8 * THREE.MathUtils.smoothstep(focus, 4, 17) * Math.cos(tilt);
