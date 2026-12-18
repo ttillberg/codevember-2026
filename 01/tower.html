@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>01 · Fold — Tower</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@700&family=Inter:wght@400;600&display=swap" />
+    <link rel="stylesheet" href="./src/style.css" />
+    <style>
+      #loading { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center;
+        background: #fff; color: var(--ink); }
+      #loading progress { width: 180px; height: 5px; accent-color: currentColor; justify-self: center; }
+      #loading ~ .plate { z-index: 21; }
+      .bottom-right button { pointer-events: auto; }
+      .bottom-right button[hidden] { display: none; }
+      body:not(.debug) :is(#copy-stats, #cloud-controls, #cloud-settings) { display: none; }
+      .mobile-town .bottom-right > :not(#clouds, #cloud-controls) { display: none; }
+      body:has(#cloud-settings:popover-open) #cloud-controls { background: #433c34; color: white; }
+      #cloud-settings {
+        position: fixed; inset: auto max(24px, env(safe-area-inset-right)) calc(max(22px, env(safe-area-inset-bottom)) + 46px) auto;
+        width: min(342px, 100vw - 48px); max-height: calc(100dvh - 100px); overflow: auto;
+        background: var(--surface-strong); color: var(--ink); padding: 14px 16px;
+        border: 1px solid var(--border); border-radius: 16px; font-size: 12px;
+        box-shadow: 0 6px 26px #1513191a; backdrop-filter: blur(12px);
+      }
+      #cloud-settings header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 14px; }
+      #cloud-settings h3 { font-size: 12px; margin: 6px 0 3px; padding-top: 12px; border-top: 1px solid var(--border); }
+      #cloud-settings button { font: inherit; font-size: 12px; padding: 5px 10px; cursor: pointer; color: inherit;
+        background: #433c340c; border-radius: 14px; border: 1px solid var(--border); }
+      #cloud-settings label { display: grid; align-items: center; grid-template-columns: 39% 1fr 38px; gap: 7px; min-height: 31px; }
+      #cloud-settings input { width: 100%; min-width: 0; cursor: pointer; accent-color: #51493d; }
+      #cloud-settings output { text-align: right; color: #665f57; font-variant-numeric: tabular-nums; }
+      #copy-stats { position: fixed; top: max(16px, env(safe-area-inset-top));
+        right: max(16px, env(safe-area-inset-right)); z-index: 10; }
+      #copy-stats:disabled { opacity: .45; }
+      #copy-stats .check, #copy-stats.copied .copy { display: none; }
+      #copy-stats.copied .check { display: block; }
+      .bottom-right button:not(#theme)[aria-pressed="true"] { color: white; background: #433c34; }
+      body:not(:has(#loading)):has(#theme[aria-pressed="true"]) .plate { --ink: #f5f4f0; }
+      #theme[aria-pressed="true"] .moon,
+      #theme[aria-pressed="false"] .sun { display: none; }
+      body { margin: 0; background: #060b1b; }
+      canvas { display: block; touch-action: none; cursor: grab; }
+      #inspect:not([hidden]) { display: flex; position: fixed; gap: 6px; align-items: center;
+        bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 12; padding: 4px;
+        border-radius: 24px; color: var(--ink); background: var(--surface-strong);
+        font: 600 12px system-ui; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #inspect button { width: 34px; height: 34px; border: 0; border-radius: 50%; cursor: pointer;
+        color: inherit; background: transparent; font-size: 18px; }
+      #inspect button:hover { background: #433c341c; }
+      body:has(#inspect:not([hidden])) .bottom-right { display: none; }
+      canvas:active { cursor: grabbing; }
+    </style>
+  </head>
+  <body>
+    <div id="loading" role="status"><progress aria-label="Loading town"></progress></div>
+    <canvas aria-label="Folding paper town. Command-click a house to inspect it. Click or tap to throw a paper plane. Drag to orbit, scroll to zoom, Space to pause, R to restart."></canvas>
+    <div class="plate">
+      <div class="head">
+        <b>01 Fold</b>
+        <i><span>CODEVEMBER 2026 <span lang="ja">折り</span> · <a class="home" href="https://x.com/theo_t">@THEO_T</a></span></i>
+      </div>
+    </div>
+
+    <div id="inspect" hidden>
+      <button aria-label="Previous house" title="Previous house (←)">←</button>
+      <output></output>
+      <button aria-label="Next house" title="Next house (→)">→</button>
+      <button aria-label="Exit inspection" title="Return to town (Esc)">×</button>
+    </div>
+    <button id="copy-stats" class="icon-btn" type="button" disabled aria-label="Copy performance data" title="Copy performance data">
+      <svg class="copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg>
+      <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+    </button>
+    <div class="bottom-right">
+      <button id="water" class="icon-btn" type="button" aria-label="Water" aria-pressed="false" title="Toggle water">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7q2.5-3 5 0t5 0 5 0 5 0M2 12q2.5-3 5 0t5 0 5 0 5 0M2 17q2.5-3 5 0t5 0 5 0 5 0"/></svg>
+      </button>
+      <button id="stars" class="icon-btn" type="button" aria-label="Stars" aria-pressed="true" title="Toggle stars" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5Q10 13 17 14Q10 15 9 22Q8 15 1 14Q8 13 9 5ZM18 2v8m-4-4h8M20 17v4m-2-2h4"/></svg>
+      </button>
+      <button id="clouds" class="icon-btn" type="button" aria-label="Clouds" aria-pressed="true" title="Toggle clouds">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.6 1.5A4.25 4.25 0 0 1 18 19Z"/></svg>
+      </button>
+      <button id="cloud-controls" class="icon-btn" type="button" aria-label="Cloud settings" title="Cloud settings" popovertarget="cloud-settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></svg>
+      </button>
+      <button id="theme" class="icon-btn" type="button" aria-label="Dark mode" aria-pressed="false" title="Switch to dark mode">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+        </svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+        </svg>
+      </button>
+    </div>
+    <section id="cloud-settings" popover aria-label="Cloud settings">
+      <header><strong>Clouds</strong><button type="button">Reset</button></header>
+    </section>
+    <script type="module" src="./src/tower.ts"></script>
+  </body>
+</html>

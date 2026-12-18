@@ -11,7 +11,15 @@ const day = Number(basename(dirname(fileURLToPath(import.meta.url))));
 export default defineConfig({
   base: process.env.CODEVEMBER_BASE ?? '/',
   plugins: [...(https ? [basicSsl()] : [])],
-  build: { target: 'esnext' },
+  build: {
+    target: 'esnext',
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        tower: fileURLToPath(new URL('./tower.html', import.meta.url)),
+      },
+    },
+  },
   server: {
     host: true,
     port: day ? 5100 + day : 5173,

@@ -21,3 +21,7 @@ pnpm -C 01 test
 pnpm -C 01 dev
 pnpm -C 01 build
 ```
+
+### Tower inspection
+
+In `tower.html?debug`, Command-click a house (Ctrl-click on Windows or Linux) to pause the town and isolate it. Drag to orbit, scroll to zoom, and use the left and right arrows to browse houses by elevation. Escape or another Command-click restores the previous camera and playback state.
