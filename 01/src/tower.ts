@@ -101,18 +101,20 @@ const road = options.get('road') === '1' ? spiralRoad(tower) : undefined;
 
 const supports = roofSupports();
 
-const coast = document.querySelector<HTMLAudioElement>('#coast')!;
-const soundButton = document.querySelector<HTMLButtonElement>('#sound')!;
-function syncSoundButton() {
-  soundButton.setAttribute('aria-pressed', String(!coast.paused));
-  soundButton.title = coast.paused ? 'Play wind and seagulls' : 'Mute wind and seagulls';
+const coast = document.querySelector<HTMLAudioElement>('#coast');
+const soundButton = document.querySelector<HTMLButtonElement>('#sound');
+if (coast && soundButton) {
+  const syncSoundButton = () => {
+    soundButton.setAttribute('aria-pressed', String(!coast.paused));
+    soundButton.title = coast.paused ? 'Play wind and seagulls' : 'Mute wind and seagulls';
+  };
+  coast.onplay = coast.onpause = syncSoundButton;
+  soundButton.onclick = event => {
+    if (coast.paused) void coast.play().catch(syncSoundButton);
+    else coast.pause();
+    if (event.detail) soundButton.blur();
+  };
 }
-coast.onplay = coast.onpause = syncSoundButton;
-soundButton.onclick = event => {
-  if (coast.paused) void coast.play().catch(syncSoundButton);
-  else coast.pause();
-  if (event.detail) soundButton.blur();
-};
 
 const waterButton = document.querySelector<HTMLButtonElement>('#water')!;
 const starsButton = document.querySelector<HTMLButtonElement>('#stars')!;
