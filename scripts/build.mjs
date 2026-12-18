@@ -32,7 +32,7 @@ for (const d of days) {
 // A day with a second piece (NN-name) gets a square for each, and an empty day in HIDDEN is left out for
 // every extra piece, so the grid stays at 30. A piece in UNLISTED is built and live but not linked: on a
 // desktop its day stands as an empty square, on a phone it goes with the missed days.
-const UNLISTED = new Set(['01']); // not ready to show
+const UNLISTED = new Set();
 const HIDDEN = new Set([]); // empty days left out, one per extra piece
 const listed = days.filter((d) => !UNLISTED.has(d.dir));
 const pieces = (day) => listed.filter((d) => d.day === day);
@@ -52,8 +52,9 @@ const squares = WORDS.flatMap((word, i) => {
     const img = d.clip
       ? `<video src="./${d.dir}/screengrab.mp4"${poster ? ` poster="${poster}"` : ''} autoplay muted loop playsinline preload="auto"></video>`
       : poster ? `<img src="${poster}" alt="" loading="lazy" />` : '';
+    const href = d.dir === '01' ? './01/tower.html' : `./${d.dir}/`;
     const title = d.description && d.description !== d.word ? ` title="${escapeHtml(d.description)}"` : '';
-    return `      <a class="sq${d.screengrab || d.clip ? ' has-img' : ''} ink-${d.ink}" href="./${d.dir}/"${title}>${img}${label}</a>`;
+    return `      <a class="sq${d.screengrab || d.clip ? ' has-img' : ''} ink-${d.ink}" href="${href}"${title}>${img}${label}</a>`;
   });
 }).join('\n');
 
