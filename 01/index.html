@@ -17,7 +17,6 @@
       .bottom-right button { pointer-events: auto; }
       .bottom-right button[hidden] { display: none; }
       body:not(.debug) :is(#copy-stats, #cloud-controls, #cloud-settings) { display: none; }
-      .mobile-town .bottom-right > :not(#clouds, #cloud-controls) { display: none; }
       body:has(#cloud-settings:popover-open) #cloud-controls { background: #433c34; color: white; }
       #cloud-settings {
         position: fixed; inset: auto max(24px, env(safe-area-inset-right)) calc(max(22px, env(safe-area-inset-bottom)) + 46px) auto;
