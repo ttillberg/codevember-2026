@@ -1,0 +1,25 @@
+{
+  "name": "day-21",
+  "private": true,
+  "description": "Twenty-six scrap metal characters keep time with a mechanical samba on a polished warehouse floor",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  },
+  "codevember": {
+    "day": 21,
+    "word": "Bolt",
+    "date": "2026-11-21"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}

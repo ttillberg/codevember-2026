@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#dedbd3" />
+    <title>21 · Bolt · Codevember 2026</title>
+    <meta name="description" content="Twenty-six scrap metal characters keep time with a mechanical samba on a polished warehouse floor" />
+    <meta name="author" content="Theo Tillberg" />
+    <!-- share image: 21/about/screengrab.png, copied next to the build by scripts/build.mjs -->
+    <meta property="og:title" content="21 · Bolt · Codevember 2026" />
+    <meta property="og:description" content="Twenty-six scrap metal characters keep time with a mechanical samba on a polished warehouse floor" />
+    <meta property="og:image" content="https://ttillberg.github.io/codevember-2026/21/screengrab.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="1200" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@700&family=Inter:wght@400;600&display=swap" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="c" role="button" tabindex="0" aria-label="Select a creature or click the floor to pause the parade" aria-pressed="false"></canvas>
+    <nav id="selection" aria-label="Creature inspection" hidden>
+      <button aria-label="Previous creature">←</button>
+      <output></output>
+      <button aria-label="Next creature">→</button>
+      <button aria-label="Return to parade" title="Return to parade (Esc)">×</button>
+    </nav>
+    <button id="sound" aria-label="Parade sound" aria-pressed="false" title="Sound (M)">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
+        <path class="off" d="m16 10 5 5m0-5-5 5"/>
+        <path class="on" d="M16 9q3 3 0 6m3-9q6 6 0 12"/>
+      </svg>
+    </button>
+    <!-- the title plate (docs/DESIGN.md): put the word in Japanese in the span -->
+    <div class="plate"><div class="head"><b>21 Bolt</b><i><a class="home" href="https://ttillberg.github.io/codevember-2026/">Codevember 2026 <span lang="ja">ボルト</span></a> · <a class="home" href="https://x.com/theo_t">@theo_t</a></i></div></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
