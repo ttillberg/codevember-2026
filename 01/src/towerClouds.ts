@@ -21,7 +21,7 @@ export function towerClouds(mobile: boolean, tower: THREE.Group, halfRadius: boo
   const banks = townBanks(noise, slices, halfRadius, backdrop, glow, settings);
   let last = 0;
   tower.add(banks);
-  return (view: THREE.PerspectiveCamera, time: number, night: boolean, centerY: number, roofline: number,
+  return (view: THREE.PerspectiveCamera, time: number, night: number, centerY: number, roofline: number,
     enabled: boolean, direction: THREE.Vector3, sunlight: THREE.Color) => {
     banks.visible = enabled;
     banks.material.uniforms.clock.value += (time - last) * settings.drift.value;
@@ -66,7 +66,7 @@ function townBanks(noise: THREE.Data3DTexture, slices: number, halfRadius: boole
       irradiance: { value: glow.texture }, lightGrid: { value: glow.origin },
       sunDirection: { value: new THREE.Vector3() }, sunTint: { value: new THREE.Color() },
       daylightSky: { value: new THREE.Color(backdrop) },
-      volume: { value: noise }, clock: { value: 0 }, night: { value: false },
+      volume: { value: noise }, clock: { value: 0 }, night: { value: 0 },
       first: { value: 0 }, roofline: { value: 0 }, center: { value: new THREE.Vector2() },
       radius: { value: halfRadius ? 7 : 13.5 },
     },
@@ -105,7 +105,7 @@ function townBanks(noise: THREE.Data3DTexture, slices: number, halfRadius: boole
       ${waterShader}
       uniform sampler3D volume, irradiance;
       uniform vec4 lightGrid;
-      uniform bool night;
+      uniform float night;
       uniform float roughness, density, moonlight, skyglow, lampGlow;
       uniform vec3 daylightSky, sunTint;
       varying vec3 local, sampleAt, townPoint, viewAxis, localSun;
@@ -124,15 +124,15 @@ function townBanks(noise: THREE.Data3DTexture, slices: number, halfRadius: boole
         float shape = 1.-min(dot(crown,crown),dot(side,side));
         float body = max(0., .62*shape + n - .67);
         float thickness = body*density*sqrt(edge)/float(SLICES);
-        float alpha;
+        float alpha = 0.;
         float height = local.y + .35*(n-.5);
-        vec3 color;
+        vec3 color = vec3(0.);
         if (body <= 0.) discard;
         float shoulder = smoothstep(-.32,.32,dot(crown,crown)-dot(side,side));
         vec3 slope = mix(crown*vec3(1.7,1.13,1.35),
           side*vec3(sign(local.x)*2.15,1.85,1.6), shoulder);
         vec3 normal = normalize(slope + vec3(0.,.001,0.));
-        if (night) {
+        if (night > 0.) {
           // Let light from the facade through the lower layers. Lift the
           // shadow tint slightly to retain the silhouette over the dark sky.
           float veil = 1.-smoothstep(-.38,.46,height);
@@ -151,13 +151,14 @@ function townBanks(noise: THREE.Data3DTexture, slices: number, halfRadius: boole
           color += vec3(.105,.044,.014) * skyglow * underside;
           float spill = texture(irradiance, lightGrid.xyz + townPoint * lightGrid.w).r;
           color += vec3(.52,.245,.074) * lampGlow * spill * (1. - .45*up);
-        } else {
-          color = mix(daylightSky, vec3(1.), smoothstep(-.36,.62,height));
+        }
+        if (night < 1.) {
+          vec3 dayColor = mix(daylightSky, vec3(1.), smoothstep(-.36,.62,height));
           float facing = smoothstep(.02,.94,dot(normal,localSun) + .25*(n-.5));
           float fringe = 1.-smoothstep(.04,.40,body);
           float warmth = facing * (.48 + .42*fringe) * smoothstep(-.4,.15,height);
-          color = mix(color, sunTint * 1.18, warmth);
-          alpha = fade*(1.-exp(-thickness*23.))*smoothstep(-.8,-.08,height);
+          color = mix(mix(dayColor, sunTint * 1.18, warmth), color, night);
+          alpha = mix(fade*(1.-exp(-thickness*23.))*smoothstep(-.8,-.08,height), alpha, night);
         }
         if (waterDepth(townPoint) > 0.) discard;
         gl_FragColor = vec4(color,alpha);
