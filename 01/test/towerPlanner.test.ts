@@ -37,19 +37,18 @@ it('paces compact arrivals and keeps building beyond the first minute', () => {
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(15);
 });
 
-it('starts closer on mobile and arrives at the same framing', () => {
-  expect(frontDistance(0)).toBe(98);
-  expect(frontDistance(0, true)).toBe(94);
-  expect(frontDistance(12, true)).toBeLessThan(frontDistance(12));
-  expect(frontDistance(24, true)).toBe(frontDistance(24));
+it.each([
+  { mobile: true, start: 94, duration: 3 },
+  { mobile: false, start: 98, duration: 5 },
+])('finishes the opening in $duration seconds', ({ mobile, start, duration }) => {
+  expect(frontDistance(0, mobile)).toBe(start);
+  expect(frontDistance(duration / 2, mobile)).toBe((start + 46) / 2);
+  expect(frontDistance(duration - .01, mobile)).toBeGreaterThan(46);
+  expect(frontDistance(duration, mobile)).toBe(46);
+  expect(frontDistance(60, mobile)).toBe(46);
 });
 
-it('moves in from a long shot and preserves the final approach', () => {
-  expect(frontDistance(0)).toBeGreaterThan(90);
-  expect(frontDistance(12)).toBeLessThan(frontDistance(0));
-  expect(frontDistance(12)).toBeGreaterThan(frontDistance(24));
-  expect(frontDistance(24)).toBe(46);
-  expect(frontDistance(60)).toBe(frontDistance(24));
+it('preserves the final approach', () => {
   const glide = randomGlide(() => .5);
   const high = { ...glide, entryLift: 25 };
   expect(glidePose(0, high).elements[13]).toBe(25);

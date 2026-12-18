@@ -20,7 +20,7 @@ import { towerClouds } from './towerClouds';
 import { furnish, card } from './towerRooms';
 import * as THREE from 'three';
 import { backgroundPlanner, type Arrival } from './towerBackground';
-import { frontDistance, horizon, towerPlanner, towerSpin } from './towerPlanner';
+import { frontDistance, horizon, openingProgress, towerPlanner, towerSpin } from './towerPlanner';
 import { foldTime, foldProgress, glidePose, landingFlex, sampleFlight } from './towerPacking';
 import { buildHouseNet, generateHouseSpec, MM, type RoofType } from './origamiHouseNet';
 import { buildOrigamiHouseRig, createOrigamiMaterials, PAPER_THICK, type OrigamiHouseRig, type WallOpening } from './origamiPaperMesh';
@@ -890,7 +890,7 @@ function frameCamera() {
   const radius = d * Math.cos(tilt);
   // Frame the inhabited levels, even when a single roof races ahead.
   const tracking = focus - 4.8 * THREE.MathUtils.smoothstep(focus, 4, 17) * Math.cos(tilt);
-  const intro = front * (1 - THREE.MathUtils.smoothstep(time, 3, 14));
+  const intro = front * (1 - openingProgress(time, mobile));
   const shoreline = THREE.MathUtils.lerp(tracking, frontHeight + 1.2 * (1 - wide), front);
   const centerY = THREE.MathUtils.lerp(tracking - 2.25 * intro, shoreline, waterEnabled ? THREE.MathUtils.smoothstep(focus, 10, 14) : 0);
   camera.position.set(radius * Math.sin(cameraYaw), centerY + d * Math.sin(tilt), radius * Math.cos(cameraYaw));
