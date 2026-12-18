@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Group, InstancedMesh, Matrix4, Vector3 } from 'three';
-import { cloudLight } from '../src/towerCloudLight';
+import { cloudLight, windowPower } from '../src/towerCloudLight';
 import { fixtureMaterial, sconce } from '../src/towerLanterns';
 
 it('follows room fades, nightfall and house retirement in tower space', () => {
@@ -36,4 +36,11 @@ it('collects only visible exterior fixtures', () => {
   lamps.visible = false;
   field.update(2, true, 0, 0);
   expect(field.texture.image.data.some(x => x > 0)).toBe(false);
+});
+
+it('staggers lights at dusk while newly settled houses keep their slower schedule', () => {
+  expect(windowPower(0, .4, false, true)).toBe(1);
+  expect(windowPower(.02, .4, false, true)).toBe(0);
+  expect(windowPower(.02, 1, false, true)).toBe(1);
+  expect(windowPower(.02, 1, false)).toBe(0);
 });

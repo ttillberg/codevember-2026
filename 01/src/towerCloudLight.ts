@@ -7,12 +7,12 @@ const size = 24, cell = 2;
 const fract = (x: number) => x - Math.floor(x);
 const { smoothstep } = THREE.MathUtils;
 
-export function windowPower(seed: number, age: number, side: boolean) {
+export function windowPower(seed: number, age: number, side: boolean, dusk = false) {
   // Match the roomLight schedule used by the paper shader.
   const x = fract(seed * 13.71), y = fract(seed * 31.37), z = fract(seed * 7.93);
   if (x > (side ? .49 : .84)) return 0;
-  const delay = .25 + 8 * y;
-  const on = smoothstep(age, delay, delay + .85);
+  const delay = dusk ? .08 + .72 * y : .25 + 8 * y;
+  const on = smoothstep(age, delay, delay + (dusk ? .26 : .85));
   if (z > .32 || !on) return on;
   const phase = age % (62 + 37 * x);
   const off = 19 + 52 * z + 7 * y, back = off + 12 + 9 * x;
@@ -64,7 +64,7 @@ export function cloudLight(tower: THREE.Group) {
         const age = time - Math.max(settled, nightfall);
         for (const { point, seed, side } of windows) {
           if (Math.abs(point.y - center) > 22) continue;
-          const power = windowPower(seed, age, side);
+          const power = windowPower(seed, age, side, settled <= nightfall);
           if (power) add(point, 59 * power);
         }
       }

@@ -44,13 +44,12 @@ export function paperMoon(yaw: number) {
   let lightDepth = -.4;
   return {
     moon,
-    setNight(night: boolean) {
+    setNight(night: number) {
       // Front-light the façades by day and backlight the roofs at night.
-      lightDepth = night ? -.4 : .56;
+      lightDepth = THREE.MathUtils.lerp(.56, -.4, night);
       // The pale daytime backdrop needs more contrast for the shafts to read.
       const tint = material.uniforms.beamTint.value;
-      if (night) tint.set(.43, .58, .84, 1);
-      else tint.set(1, .89, .64, 2.8);
+      tint.set(1 - .57 * night, .89 - .31 * night, .64 + .2 * night, 2.8 - 1.8 * night);
     },
     update(height: number, aspect: number, distance: number) {
       // Project the same direction onto the sky for the central shaft.
@@ -83,16 +82,16 @@ export function nightStars(pixelRatio: number) {
   geometry.setAttribute('brightness', new THREE.Float32BufferAttribute(brightness, 1));
   const stars = new THREE.Points(geometry, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
-    uniforms: { pixelRatio: { value: pixelRatio } },
+    uniforms: { fade: { value: 0 }, pixelRatio: { value: pixelRatio } },
     vertexShader: `
       attribute float brightness;
-      uniform float pixelRatio;
+      uniform float pixelRatio, fade;
       varying float intensity;
       void main() {
         vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.);
         gl_Position = clip.xyww;
         gl_PointSize = (1.55 + 1.15 * brightness) * pixelRatio;
-        intensity = (.55 + .45 * brightness) * smoothstep(.005, .085, position.y);
+        intensity = smoothstep(.35 * (1. - brightness), 1., fade) * (.55 + .45 * brightness) * smoothstep(.005, .085, position.y);
       }`,
     fragmentShader: `
       varying float intensity;

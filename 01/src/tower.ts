@@ -101,38 +101,70 @@ const road = options.get('road') === '1' ? spiralRoad(tower) : undefined;
 
 const supports = roofSupports();
 
+const coast = document.querySelector<HTMLAudioElement>('#coast')!;
+const soundButton = document.querySelector<HTMLButtonElement>('#sound')!;
+function syncSoundButton() {
+  soundButton.setAttribute('aria-pressed', String(!coast.paused));
+  soundButton.title = coast.paused ? 'Play wind and seagulls' : 'Mute wind and seagulls';
+}
+coast.onplay = coast.onpause = syncSoundButton;
+soundButton.onclick = event => {
+  if (coast.paused) void coast.play().catch(syncSoundButton);
+  else coast.pause();
+  if (event.detail) soundButton.blur();
+};
+
 const waterButton = document.querySelector<HTMLButtonElement>('#water')!;
 const starsButton = document.querySelector<HTMLButtonElement>('#stars')!;
 let waterRequested = params.get('water') === '1';
 let starsEnabled = params.get('stars') !== '0';
 let waterEnabled = false;
+const skyColor = new THREE.Color();
+scene.background = skyColor;
+const fog = new THREE.Fog(backdrop, 115, 310);
+const daySky = new THREE.Color(backdrop).convertLinearToSRGB();
+const nightSky = new THREE.Color('#060b1b').convertLinearToSRGB();
+const daySun = new THREE.Color('#ffdfb4'), nightSun = new THREE.Color('#a1c9ff');
+const dayFill = new THREE.Color(paper), nightFill = new THREE.Color('#889eff');
+const dayAmbient = new THREE.Color('#ffffff'), nightAmbient = new THREE.Color('#879bdf');
+const dayGround = new THREE.Color('#f1f0ee'), nightGround = new THREE.Color('#453255');
+let dusk = Number(night);
+let sweepFrom = dusk, sweepStart = -Infinity;
+function updateLighting(value: number) {
+  dusk = value;
+  const { lerp, smoothstep } = THREE.MathUtils;
+  skyColor.lerpColors(daySky, nightSky, dusk).convertSRGBToLinear();
+  fog.color.copy(skyColor);
+  moonlight.setNight(dusk);
+  stars.material.uniforms.fade.value = smoothstep(dusk, .36, .96);
+  stars.visible = starsEnabled && dusk > .36;
+  sun.color.lerpColors(daySun, nightSun, dusk);
+  sun.intensity = lerp(2.85, .61, dusk);
+  fill.color.lerpColors(dayFill, nightFill, dusk);
+  fill.intensity = lerp(.28, .68, dusk);
+  ambient.color.lerpColors(dayAmbient, nightAmbient, dusk);
+  ambient.groundColor.lerpColors(dayGround, nightGround, dusk);
+  ambient.intensity = lerp(2.15, .19, dusk);
+  lampStrength.value = smoothstep(dusk, .06, .75);
+  streetLighting(lampStrength.value);
+}
 function applyTheme() {
   waterEnabled = !night && waterRequested;
   waterButton.hidden = night;
   starsButton.hidden = !night;
   waterButton.setAttribute('aria-pressed', String(waterRequested));
   starsButton.setAttribute('aria-pressed', String(starsEnabled));
-  const sky = night ? '#060b1b' : backdrop;
-  scene.background = new THREE.Color(sky);
-  scene.fog = waterEnabled ? null : new THREE.Fog(sky, night ? 47 : 115, night ? 92 : 310);
-  moonlight.setNight(night);
-  stars.visible = night && starsEnabled;
-  sun.color.set(night ? '#a1c9ff' : '#ffdfb4');
-  sun.intensity = night ? 0.61 : 2.85;
-  fill.color.set(night ? '#889eff' : paper);
-  fill.intensity = night ? 0.68 : 0.28;
-  ambient.color.set(night ? '#879bdf' : '#ffffff');
-  ambient.groundColor.set(night ? '#453255' : '#f1f0ee');
-  ambient.intensity = night ? 0.19 : 2.15;
-  lampStrength.value = night ? 1 : 0;
-  streetLighting(night);
+  scene.fog = waterEnabled ? null : fog;
+  updateLighting(dusk);
   theme.setAttribute('aria-pressed', String(night));
   theme.title = night ? 'Switch to daylight' : 'Switch to dark mode';
 }
 applyTheme();
 theme.addEventListener('click', event => {
   night = !night;
-  if (night) lampClock.value.y = time;
+  sweepFrom = dusk;
+  sweepStart = performance.now();
+  if (night && dusk === 0) lampClock.value.y = time;
   applyTheme();
   const url = new URL(location.href);
   if (night) url.searchParams.set('day', '0');
@@ -203,8 +235,9 @@ function lantern(rig: OrigamiHouseRig) {
         float roomLight(float seed, float age, float occupancy) {
           vec3 pick = fract(seed * vec3(13.71, 31.37, 7.93));
           if (pick.x > occupancy) return 0.;
-          float delay = .25 + 8. * pick.y;
-          float on = smoothstep(delay, delay + .85, age);
+          bool dusk = vSettled <= uLampClock.y;
+          float delay = dusk ? .08 + .72 * pick.y : .25 + 8. * pick.y;
+          float on = smoothstep(delay, delay + (dusk ? .26 : .85), age);
           if (pick.z > .32) return on;
           // At most one quiet interval per minute, with long holds on both sides.
           float phase = mod(age, 62. + 37. * pick.x);
@@ -791,7 +824,7 @@ waterButton.onclick = event => {
 };
 starsButton.onclick = event => {
   starsEnabled = !starsEnabled;
-  stars.visible = night && starsEnabled;
+  stars.visible = starsEnabled && dusk > .36;
   starsButton.setAttribute('aria-pressed', String(starsEnabled));
   const url = new URL(location.href);
   if (starsEnabled) url.searchParams.delete('stars');
@@ -952,6 +985,10 @@ renderer.setAnimationLoop(now => {
   last = now;
   profile?.begin(now);
   if (!paused && !inspect.active) advance(dt);
+  if (dusk !== Number(night)) {
+    const t = THREE.MathUtils.clamp((now - sweepStart) / 1000, 0, 1);
+    updateLighting(THREE.MathUtils.lerp(sweepFrom, Number(night), 1 - (1 - t) ** 2));
+  }
   lampClock.value.x = time;
   profile?.mark('Fold');
   const { d, centerY } = frameCamera();
@@ -959,10 +996,10 @@ renderer.setAnimationLoop(now => {
   const view = inspect.active ? inspect.view(camera.aspect) : camera;
   // Portrait framing moves the camera back. Keep the same depth of mist
   // over the buildings instead of placing them beyond the night fog.
-  if (night && scene.fog instanceof THREE.Fog) {
+  if (scene.fog instanceof THREE.Fog) {
     const extra = d - Math.min(45, d * Math.min(camera.aspect, 1));
-    scene.fog.near = 47 + extra;
-    scene.fog.far = 92 + extra;
+    fog.near = THREE.MathUtils.lerp(115, 47 + extra, dusk);
+    fog.far = THREE.MathUtils.lerp(310, 92 + extra, dusk);
   }
   const height = inspect.active ? inspect.height : centerY;
   sun.target.position.y = height;
@@ -971,7 +1008,7 @@ renderer.setAnimationLoop(now => {
   profile?.mark('Camera');
   if (ambient.visible) sky.update(height);
   profile?.mark('Sky');
-  clouds(view, time, night, centerY, Math.min(top, focus + 3), cloudsEnabled, direction, sun.color);
+  clouds(view, time, dusk, centerY, Math.min(top, focus + 3), cloudsEnabled, direction, sun.color);
   profile?.mark('Clouds');
   // Keep the deep-water backdrop in the frustum as the camera climbs.
   ground.visible = waterEnabled;
@@ -981,7 +1018,7 @@ renderer.setAnimationLoop(now => {
   craft.update(time, waterEnabled, water.heightAt, centerY, d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), camera.aspect);
   // Reuse transforms and
   // visibility only while both the town and the camera remain stationary.
-  const dynamic = inspect.active || waterEnabled;
+  const dynamic = inspect.active || waterEnabled || dusk !== Number(night);
   view.updateWorldMatrix(true, false);
   scene.matrixWorldAutoUpdate = time !== lastTime || dynamic || wasDynamic ||
     lastRotation !== tower.rotation.y || lastNight !== night ||
@@ -991,7 +1028,7 @@ renderer.setAnimationLoop(now => {
     for (const h of houses) h.cull(visible);
     sconces.cull(visible);
     washes.cull(visible);
-    bridges.cull(visible, night, time);
+    bridges.cull(visible, lampStrength.value > 0, time);
     terraces.cull(time, visible);
     lastNight = night;
     road?.cull(visible);
@@ -1001,7 +1038,7 @@ renderer.setAnimationLoop(now => {
     lastRotation = tower.rotation.y;
     wasDynamic = dynamic;
   }
-  if (cloudsEnabled) glow.update(time, night, lampClock.value.y, centerY, waterEnabled ? water.heightAt : undefined);
+  if (cloudsEnabled) glow.update(time, dusk > 0, lampClock.value.y, centerY, waterEnabled ? water.heightAt : undefined);
   profile?.render();
   if (inspect.active) inspect.render(renderer, scene);
   else renderer.render(scene, view);

@@ -7,12 +7,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const fixtureMaterial = new THREE.MeshStandardMaterial({
   color: paper, roughness: paperRoughness, vertexColors: true,
 });
+const brightness = { value: 0 };
 fixtureMaterial.onBeforeCompile = shader => {
-  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
-    'totalEmissiveRadiance += vColor.rgb;');
+  shader.uniforms.streetPower = brightness;
+  shader.fragmentShader = 'uniform float streetPower;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+    'totalEmissiveRadiance += streetPower * vColor.rgb;');
 };
 export const lightPool = new THREE.ShaderMaterial({
-  uniforms: waterUniforms,
+  uniforms: { ...waterUniforms, streetPower: brightness },
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: `
     varying vec2 offset;
@@ -28,16 +30,18 @@ export const lightPool = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `
     ${waterShader}
+    uniform float streetPower;
     varying vec3 poolWorld;
     varying vec2 offset;
     void main() {
       if (waterDepth(poolWorld) > 0.) discard;
       float light = max(0., 1. - dot(offset, offset));
-      gl_FragColor = vec4(1., .49, .15, .48 * light * light * light);
+      gl_FragColor = vec4(1., .49, .15, .48 * streetPower * light * light * light);
     }`,
 });
-export function streetLighting(night: boolean) {
-  fixtureMaterial.visible = lightPool.visible = night;
+export function streetLighting(power: number) {
+  brightness.value = power;
+  fixtureMaterial.visible = lightPool.visible = power > 0;
 }
 
 function lantern(post: boolean) {
@@ -120,10 +124,11 @@ export function stairLights(tower: THREE.Group) {
   bulbs.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('bulb', bulbs);
   const material = new THREE.ShaderMaterial({
-    uniforms: waterUniforms,
+    uniforms: { ...waterUniforms, streetPower: brightness },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
     vertexShader: `
       ${waterShader}
+      uniform float streetPower;
       attribute vec4 bulb;
       varying vec2 offset;
       varying float power;
@@ -131,7 +136,7 @@ export function stairLights(tower: THREE.Group) {
         vec4 p = modelViewMatrix * vec4(bulb.xyz,1.);
         p.xy += position.xy*.46;
         offset = 2.*position.xy;
-        power = waterDepth(bulb.xyz) > 0. ? 0. : bulb.w;
+        power = waterDepth(bulb.xyz) > 0. ? 0. : bulb.w * streetPower;
         gl_Position = projectionMatrix*p;
       }`,
     fragmentShader: `
@@ -156,15 +161,16 @@ export function stairLights(tower: THREE.Group) {
   wire.setAttribute('position', ends.setUsage(THREE.DynamicDrawUsage));
   wire.setAttribute('strength', opacity.setUsage(THREE.DynamicDrawUsage));
   const cords = new THREE.LineSegments(wire, new THREE.ShaderMaterial({
-    uniforms: waterUniforms,
+    uniforms: { ...waterUniforms, streetPower: brightness },
     transparent: true, depthWrite: false,
     vertexShader: `
       varying vec3 cordPoint;
       attribute float strength;
+      uniform float streetPower;
       varying float power;
       void main() {
         cordPoint = position;
-        power = strength;
+        power = strength * streetPower;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
       }`,
     fragmentShader: `
