@@ -1,7 +1,7 @@
 {
   "name": "day-21",
   "private": true,
-  "description": "A little plane from a worn construction set, laid out on the felt: the pieces come together, you drive the bolts into the right holes",
+  "description": "Twenty-six scrap metal characters keep time with a mechanical samba on a polished warehouse floor",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,276 +1,272 @@
-// The construction set: strips with holes, bolts, nuts, wheels. One unit is the hole pitch.
-import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as T from 'three';
+import { toCreasedNormals, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
-export const PITCH = 1;
-export const THICK = 0.09;
-const HOLE = 0.2;
-
-// a small seeded random, so the wear is the same on every load
 let seed = 21;
-const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+export const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+export const tau = Math.PI * 2;
 
-function canvasTexture(size: number, draw: (c: CanvasRenderingContext2D) => void, srgb = false): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = size;
-  draw(cv.getContext('2d')!);
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+// Tileable layers of grit, from broad patches of oxidation down to pinholes.
+function grit() {
+  const size = 512;
+  const pixels = new Float32Array(size * size);
+  for (let n = 4; n <= size; n *= 2) {
+    const grid = Float32Array.from({ length: n * n }, () => random() - 0.5);
+    const at = (x: number, y: number) => grid[(x % n) + n * (y % n)];
+    for (let i = 0; i < pixels.length; i++) {
+      const x = ((i % size) * n) / size,
+        y = (Math.floor(i / size) * n) / size;
+      const a = Math.floor(x),
+        b = Math.floor(y);
+      const row = (j: number) => T.MathUtils.lerp(at(a, j), at(a + 1, j), x - a);
+      pixels[i] += T.MathUtils.lerp(row(b), row(b + 1), y - b) * 0.27;
+    }
+  }
+  const data = Uint8Array.from(pixels, (p) => T.MathUtils.clamp((p + 0.5) * 255, 0, 255));
+  const map = new T.DataTexture(data, size, size, T.RedFormat);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.generateMipmaps = map.needsUpdate = true;
+  map.magFilter = T.LinearFilter;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  return map;
+}
+export const noise = grit();
+
+function metal(color: number, grainStrength: number, oil = 0, oxidation = 0) {
+  const m = new T.MeshStandardMaterial({ color, metalness: 0.88, roughness: 0.29 });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.grit = { value: noise };
+    shader.uniforms.finish = { value: new T.Vector3(grainStrength, oil, oxidation) };
+    const varyings = 'varying vec3 localPos, localNormal;\n';
+    shader.vertexShader =
+      'attribute float wearSeed;\n' +
+      varyings +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      localPos = position + fract(wearSeed * vec3(13.13, 37.27, 71.53));
+      localNormal = normal;`,
+      );
+    // Triplanar coordinates stay fixed to the part as it moves. Weight by
+    // surface orientation so no face sees the grain projected edge-on.
+    shader.fragmentShader =
+      varyings +
+      `
+      uniform sampler2D grit;
+      uniform vec3 finish;
+      float metalNoise(vec3 p, vec3 weights) {
+        vec3 samples = vec3(
+          texture2D(grit, p.zy + vec2(.37,.13)).r,
+          texture2D(grit, p.xz + vec2(.17,.61)).r,
+          texture2D(grit, p.xy).r
+        );
+        return .5 + dot(samples - .5, weights);
+      }
+    ` +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+        vec3 w = localNormal * localNormal;
+        // Preserve the contrast of independent samples across the blend.
+        vec3 weights = normalize(w*w);
+        float stain = metalNoise(localPos*.78, weights);
+        float grain = metalNoise(localPos*3.2, weights);
+        float oil = finish.y * smoothstep(.56,.76,stain*.88+grain*.15);
+        float rust = finish.z * smoothstep(.63,.78,stain*.78+grain*.32);
+        diffuseColor.rgb *= 1. + finish.x*(grain-.5);
+        diffuseColor.rgb *= mix(vec3(1.), vec3(.83,.80,.74), oil);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.25,.095,.032)*grain,rust);
+      `,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
+        #include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor+.52*finish.x*(grain-.5)-.085*oil+.42*rust,.19,.95);
+      `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+        #include <normal_fragment_maps>
+        normal = normalize(normal + vec3(dFdx(grain),dFdy(grain),0.)*.15*finish.x);
+      `,
+        );
+  };
+  return m;
+}
+export const zinc = metal(0xccc8c2, 1),
+  iron = metal(0x605c57, 0.36),
+  tin = metal(0xb9a797, 0.84);
+const plain = metal(0xb2b4b5, 0.19),
+  oiled = metal(0x9e9a93, 0.34, 1),
+  rusty = metal(0x716054, 0.8, 0, 1);
+
+// Pick once per part, independently of the warehouse noise and texture offsets.
+let finishSeed = 317;
+function finishRandom() {
+  finishSeed = (finishSeed * 48271) % 2147483647;
+  return finishSeed / 2147483647;
+}
+export function threadFinish() {
+  return finishRandom() < 0.085 ? rusty : iron;
 }
 
-/** Used, enamelled sheet metal: paint with chips and scratches down to the steel. One texture square is 4 units. */
-function paint(color: string): THREE.MeshStandardMaterial {
-  const S = 512;
-  const wear: { x: number; y: number; r: number; scratch?: [number, number] }[] = [];
-  for (let i = 0; i < 60; i++) wear.push({ x: rnd() * S, y: rnd() * S, r: 1 + rnd() * rnd() * 7 });
-  for (let i = 0; i < 24; i++) wear.push({ x: rnd() * S, y: rnd() * S, r: 0.5 + rnd() * 0.6, scratch: [(rnd() - 0.5) * 90, (rnd() - 0.5) * 90] });
-  const marks = (c: CanvasRenderingContext2D, ink: string) => {
-    c.fillStyle = c.strokeStyle = ink;
-    c.lineCap = 'round';
-    for (const m of wear) {
-      // drawn nine times over, so it tiles
-      for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
-        c.beginPath();
-        if (m.scratch) {
-          c.lineWidth = m.r;
-          c.moveTo(m.x + ox, m.y + oy);
-          c.lineTo(m.x + ox + m.scratch[0], m.y + oy + m.scratch[1]);
-          c.stroke();
-        } else {
-          c.ellipse(m.x + ox, m.y + oy, m.r, m.r * 0.6, m.x, 0, Math.PI * 2);
-          c.fill();
+const dark = new T.MeshStandardMaterial({ color: 0x040201, roughness: 0.74 });
+type Parent = T.Object3D;
+export function group(p: Parent, x = 0, y = 0, z = 0) {
+  const g = new T.Group();
+  p.add(g);
+  g.position.set(x, y, z);
+  return g;
+}
+let partIndex = 0;
+export function mesh(p: Parent, geo: T.BufferGeometry, mat: T.Material) {
+  if (mat !== dark) {
+    // Separate wear patterns without changing the seeded warehouse layout.
+    const id = (++partIndex * 97) % 256;
+    const values = new Uint8Array(geo.getAttribute('position').count).fill(id);
+    geo.setAttribute('wearSeed', new T.BufferAttribute(values, 1, true));
+  }
+  const m = new T.Mesh(geo, mat);
+  p.add(m);
+  return m;
+}
+function plate(p: Parent, s: T.Shape, d: number, mat: T.Material, b: number) {
+  const geo = new T.ExtrudeGeometry(s, {
+    depth: d - 2 * b,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelSegments: d > 0.1 ? 6 : 4,
+    curveSegments: d > 0.1 ? 48 : 26,
+  });
+  // ExtrudeGeometry duplicates vertices and gives each triangle its own
+  // normal. Work in millimetres for the crease helper's 0.01-unit weld.
+  geo.deleteAttribute('uv');
+  geo.translate(0, 0, b - d / 2).scale(1000, 1000, 1000);
+  const smooth = toCreasedNormals(geo, Math.PI / 4);
+  smooth.scale(0.001, 0.001, 0.001);
+  return mesh(p, mergeVertices(smooth, 1e-6), mat);
+}
+function hole(s: T.Shape, r: number, y = 0) {
+  const h = new T.Path();
+  h.absarc(0, y, r, 0, tau, true);
+  s.holes.push(h);
+}
+// Reuse the bevelled geometry across walkers, retaining per-part wear.
+const dies = new Map<string, T.BufferGeometry>();
+// Parts face along +Z. Concentric ridges pick up a fine line of light inside the bore.
+export function nut(p: Parent, r: number, d: number, bore: number, mat = zinc, sides = 6) {
+  if (mat === zinc || mat === tin) {
+    const pick = finishRandom();
+    if (pick < 0.42) mat = plain;
+    else if (pick < 0.66) mat = oiled;
+  }
+  const s = new T.Shape(),
+    b = Math.min(0.022, d * 0.17, r * 0.075);
+  const key = [r, d, bore, sides === 6].join('/');
+  const die = dies.get(key);
+  if (die) {
+    const copy = new T.BufferGeometry();
+    copy.setIndex(die.index);
+    copy.setAttribute('position', die.getAttribute('position'));
+    copy.setAttribute('normal', die.getAttribute('normal'));
+    mesh(p, copy, mat);
+  } else {
+    if (sides === 6) {
+      // Roll the six vertical edges, leaving broad, planar wrench flats.
+      const corners = Array.from({ length: 6 }, (_, i) =>
+        new T.Vector2(Math.cos((i * tau) / 6), Math.sin((i * tau) / 6)).multiplyScalar(r - b),
+      );
+      for (let i = 0; i < 6; i++) {
+        const corner = corners[i];
+        const start = corner.clone().lerp(corners[(i + 5) % 6], 0.066);
+        const end = corner.clone().lerp(corners[(i + 1) % 6], 0.066);
+        if (!i) s.moveTo(start.x, start.y);
+        else s.lineTo(start.x, start.y);
+        for (let j = 1; j <= 6; j++) {
+          const t = j / 6;
+          const pt = start
+            .clone()
+            .multiplyScalar((1 - t) ** 2)
+            .addScaledVector(corner, 2 * t * (1 - t))
+            .addScaledVector(end, t * t);
+          s.lineTo(pt.x, pt.y);
         }
       }
+    } else {
+      s.absarc(0, 0, r - b, 0, tau, false);
     }
-  };
-  const map = canvasTexture(S, (c) => {
-    c.fillStyle = color;
-    c.fillRect(0, 0, S, S);
-    // the paint is not even: darker and lighter patches
-    for (let i = 0; i < 260; i++) {
-      c.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.045)';
-      c.beginPath();
-      c.arc(rnd() * S, rnd() * S, 6 + rnd() * 40, 0, Math.PI * 2);
-      c.fill();
-    }
-    marks(c, '#a3a6a9');
-  }, true);
-  // green channel roughness, blue channel metalness: paint is dull and not metal, a chip is bright steel
-  const orm = canvasTexture(S, (c) => {
-    c.fillStyle = 'rgb(0,125,0)';
-    c.fillRect(0, 0, S, S);
-    for (let i = 0; i < 500; i++) {
-      c.fillStyle = `rgba(0,${rnd() < 0.5 ? 60 : 200},0,0.12)`;
-      c.beginPath();
-      c.arc(rnd() * S, rnd() * S, 2 + rnd() * 14, 0, Math.PI * 2);
-      c.fill();
-    }
-    marks(c, 'rgb(0,120,255)');
-  });
-  map.repeat.set(0.25, 0.25);
-  orm.repeat.set(0.25, 0.25);
-  return new THREE.MeshStandardMaterial({ map, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 });
-}
-
-/** The felt the pieces lie on: fibres, fading into the page at its rim. */
-export function felt(): THREE.MeshStandardMaterial {
-  const S = 512;
-  const map = canvasTexture(S, (c) => {
-    c.fillStyle = '#b3ad9e';
-    c.fillRect(0, 0, S, S);
-    c.lineWidth = 1;
-    for (let i = 0; i < 9000; i++) {
-      const x = rnd() * S;
-      const y = rnd() * S;
-      const a = rnd() * Math.PI;
-      const l = 3 + rnd() * 9;
-      c.strokeStyle = rnd() < 0.5 ? 'rgba(90,84,70,0.16)' : 'rgba(255,252,244,0.2)';
-      c.beginPath();
-      c.moveTo(x, y);
-      c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
-      c.stroke();
-    }
-  }, true);
-  map.repeat.set(9, 9);
-  const fade = canvasTexture(256, (c) => {
-    const g = c.createRadialGradient(128, 128, 20, 128, 128, 128);
-    g.addColorStop(0, '#fff');
-    g.addColorStop(1, '#000');
-    c.fillStyle = g;
-    c.fillRect(0, 0, 256, 256);
-  });
-  fade.wrapS = fade.wrapT = THREE.ClampToEdgeWrapping;
-  return new THREE.MeshStandardMaterial({ map, alphaMap: fade, transparent: true, roughness: 1, color: 0xdadada });
-}
-
-export const mat = {
-  blue: paint('#1d55c4'),
-  sky: paint('#2a86e2'),
-  brown: paint('#4a2a22'),
-  steel: new THREE.MeshStandardMaterial({ color: 0xc9cbce, metalness: 1, roughness: 0.34 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x1b1b1d, metalness: 0.6, roughness: 0.5 }),
-  rubber: new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.75 }),
-};
-
-/** A closed outline with every corner rounded by r. */
-function rounded(pts: [number, number][], r: number): THREE.Shape {
-  const s = new THREE.Shape();
-  const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const p = new THREE.Vector2(...pts[i]);
-    const a = new THREE.Vector2(...pts[(i + n - 1) % n]);
-    const b = new THREE.Vector2(...pts[(i + 1) % n]);
-    const ra = Math.min(r, p.distanceTo(a) / 2);
-    const rb = Math.min(r, p.distanceTo(b) / 2);
-    const from = p.clone().add(a.sub(p).normalize().multiplyScalar(ra));
-    const to = p.clone().add(b.sub(p).normalize().multiplyScalar(rb));
-    if (i === 0) s.moveTo(from.x, from.y);
-    else s.lineTo(from.x, from.y);
-    s.quadraticCurveTo(p.x, p.y, to.x, to.y);
+    s.closePath();
+    if (bore) hole(s, bore + b);
+    dies.set(key, plate(p, s, d, mat, b).geometry);
   }
+  if (bore) {
+    const count = Math.ceil(d / 0.06);
+    for (let i = 1; i < count; i++)
+      mesh(p, new T.TorusGeometry(bore, 0.012, 8, 72), dark).position.z = d * (i / count - 0.5);
+  }
+}
+// Local origin is the hinge axis at the surface. The shank reaches back
+// through the joint and a dark washer outlines the socket head.
+export function fastener(parent: Parent, radius: number, depth: number) {
+  const shank = group(parent, 0, 0, -depth);
+  shank.rotation.x = Math.PI / 2;
+  screw(shank, radius * 0.58, depth, 5);
+  nut(parent, radius * 1.24, radius * 0.34, 0, iron, 24);
+  nut(group(parent, 0, 0, radius * 0.43), radius, radius * 0.62, radius * 0.32, zinc);
+  nut(group(parent, 0, 0, radius * 0.35), radius * 0.36, radius * 0.12, 0, dark);
+}
+
+// One bolt runs through both legs. Leave three thread crests past the nut.
+export function throughBolt(parent: Parent, halfWidth: number, radius: number) {
+  const shank = group(parent, 0, 0, -halfWidth);
+  shank.rotation.x = Math.PI / 2;
+  const length = 2 * halfWidth + 1.86 * radius;
+  screw(shank, radius * 0.53, length, Math.round(length / (radius * 0.34)));
+  for (const sign of [-1, 1]) {
+    nut(group(parent, 0, 0, sign * halfWidth), radius * 1.18, radius * 0.28, 0, iron, 24);
+  }
+  nut(group(parent, 0, 0, -halfWidth - radius * 0.47), radius, radius * 0.7, 0, zinc);
+  nut(group(parent, 0, 0, halfWidth + radius * 0.5), radius, radius * 0.78, radius * 0.48, zinc);
+}
+
+export function eye(p: Parent, round: boolean) {
+  nut(p, 0.266, 0.255, 0.145, zinc, round ? 48 : 6);
+  nut(group(p, 0, 0, -0.143), 0.222, 0.042, 0.148, iron, 40);
+}
+// Turned thread profile, Y axis, anchored at the lower end.
+export function screw(p: Parent, r: number, h: number, n: number, mat = threadFinish()) {
+  const points = [new T.Vector2(0, 0)];
+  for (let i = 0; i < n; i++)
+    for (const [dy, w] of [
+      [0, 0.81],
+      [0.34, 1],
+      [0.51, 1],
+      [0.86, 0.81],
+    ])
+      points.push(new T.Vector2(w * r, ((i + dy) * h) / n));
+  points.push(new T.Vector2(0.81 * r, h), new T.Vector2(0, h));
+  return mesh(p, new T.LatheGeometry(points, r > 0.1 ? 80 : 40), mat);
+}
+export function wire(p: Parent, pts: number[][], r: number, mat = iron) {
+  const curve = new T.CatmullRomCurve3(pts.map(([x, y, z]) => new T.Vector3(x, y, z)));
+  return mesh(p, new T.TubeGeometry(curve, Math.max(32, pts.length * 3), r, 24, false), mat);
+}
+export function tab(p: Parent, w: number, h: number, slot = true) {
+  const s = new T.Shape();
+  s.moveTo(-w * 0.54, 0);
+  s.bezierCurveTo(-w * 0.6, h * 0.5, -w * 1.35, h * 0.66, -w * 0.68, h * 0.94);
+  s.quadraticCurveTo(0, h * 1.17, w * 0.68, h * 0.94);
+  s.bezierCurveTo(w * 1.35, h * 0.66, w * 0.6, h * 0.5, w * 0.54, 0);
+  if (slot) hole(s, w * 0.4, h * 0.72);
+  plate(p, s, 0.046, tin, 0.009);
+}
+export function wrench(p: Parent) {
+  const s = new T.Shape();
+  s.absarc(0, 0, 0.148, 2.13, tau + 1.01, false);
+  s.lineTo(0.079, 0);
+  s.absarc(0, 0, 0.079, 0, -Math.PI, true);
   s.closePath();
-  return s;
-}
-
-// sheet parts: the edge is rounded over most of the thickness
-const EDGE = 0.03;
-const sheet = { depth: THICK - EDGE * 2, bevelEnabled: true, bevelSize: EDGE, bevelThickness: EDGE, bevelSegments: 4, curveSegments: 24 };
-
-function shadowed<T extends THREE.Object3D>(o: T): T {
-  o.traverse((c) => {
-    c.castShadow = true;
-    c.receiveShadow = true;
-  });
-  return o;
-}
-
-/** A flat strip of n holes along x, lying in the xz plane, centred, its corners cut. */
-export function strip(n: number, material: THREE.Material, width = 1): THREE.Mesh {
-  const hl = (n * PITCH) / 2;
-  const hw = width / 2;
-  const c = 0.28; // corner cut
-  const s = rounded(
-    [[-hl + c, -hw], [hl - c, -hw], [hl, -hw + c], [hl, hw - c], [hl - c, hw], [-hl + c, hw], [-hl, hw - c], [-hl, -hw + c]],
-    0.12,
-  );
-  for (let i = 0; i < n; i++) {
-    const h = new THREE.Path();
-    h.absarc(-hl + PITCH / 2 + i * PITCH, 0, HOLE, 0, Math.PI * 2, true);
-    s.holes.push(h);
-  }
-  const g = new THREE.ExtrudeGeometry(s, sheet);
-  g.translate(0, 0, -sheet.depth / 2);
-  g.rotateX(-Math.PI / 2);
-  return shadowed(new THREE.Mesh(g, material));
-}
-
-/** A socket cap bolt: the underside of its head at the origin, the shank down −y. The socket is a real hex hole. */
-export function bolt(length = 0.8, head = 0.3): THREE.Group {
-  const g = new THREE.Group();
-  const flange = new THREE.Mesh(new THREE.CylinderGeometry(head * 1.25, head * 1.3, 0.06, 32), mat.steel);
-  flange.position.y = 0.03;
-  const ring = new THREE.Shape();
-  ring.absarc(0, 0, head * 0.92 - 0.02, 0, Math.PI * 2, false);
-  const hex = new THREE.Path();
-  for (let i = 0; i < 6; i++) {
-    const a = -(i / 6) * Math.PI * 2;
-    const x = Math.cos(a) * head * 0.52;
-    const y = Math.sin(a) * head * 0.52;
-    if (i === 0) hex.moveTo(x, y);
-    else hex.lineTo(x, y);
-  }
-  hex.closePath();
-  ring.holes.push(hex);
-  const capGeo = new THREE.ExtrudeGeometry(ring, {
-    depth: 0.18,
-    bevelEnabled: true,
-    bevelSize: 0.04,
-    bevelThickness: 0.04,
-    bevelSegments: 4,
-    curveSegments: 32,
-  });
-  capGeo.rotateX(-Math.PI / 2);
-  const cap = new THREE.Mesh(capGeo, mat.steel);
-  cap.position.y = 0.06 + 0.04;
-  const pit = new THREE.Mesh(new THREE.CylinderGeometry(head * 0.6, head * 0.6, 0.1, 6), mat.dark);
-  pit.position.y = 0.06 + 0.05;
-  const shank = threaded(length, 0.16);
-  shank.position.y = -length / 2;
-  g.add(flange, cap, pit, shank);
-  return shadowed(g);
-}
-
-/** A threaded rod along y, centred: stacked ridges read as a thread. */
-export function threaded(length: number, r = 0.13): THREE.Mesh {
-  const pitch = 0.07;
-  const n = Math.max(1, Math.round(length / pitch));
-  const pts: THREE.Vector2[] = [new THREE.Vector2(0, -length / 2)];
-  for (let i = 0; i <= n; i++) {
-    const y = -length / 2 + (i / n) * length;
-    pts.push(new THREE.Vector2(r * 0.82, y));
-    if (i < n) pts.push(new THREE.Vector2(r, y + length / n / 2));
-  }
-  pts.push(new THREE.Vector2(0, length / 2));
-  return shadowed(new THREE.Mesh(new THREE.LatheGeometry(pts, 20), mat.steel));
-}
-
-/** A coil spring along y, centred. */
-export function spring(length: number, r = 0.2, turns = 5, wire = 0.035): THREE.Mesh {
-  class Helix extends THREE.Curve<THREE.Vector3> {
-    constructor() {
-      super();
-    }
-    getPoint(t: number, target = new THREE.Vector3()) {
-      const a = t * turns * Math.PI * 2;
-      return target.set(Math.cos(a) * r, (t - 0.5) * length, Math.sin(a) * r);
-    }
-  }
-  return shadowed(new THREE.Mesh(new THREE.TubeGeometry(new Helix(), turns * 24, wire, 8), mat.steel));
-}
-
-/** A washer, its axis y, centred. */
-export function washer(r = 0.32, h = 0.04): THREE.Mesh {
-  return shadowed(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32), mat.steel));
-}
-
-/** A flat plate cut from an outline in the xy plane, standing (its normal z), with round holes [x, y, r]. */
-export function plate(outline: [number, number][], holes: [number, number, number][], material: THREE.Material): THREE.Mesh {
-  const s = rounded(outline, 0.12);
-  for (const [x, y, r] of holes) {
-    const h = new THREE.Path();
-    h.absarc(x, y, r, 0, Math.PI * 2, true);
-    s.holes.push(h);
-  }
-  const g = new THREE.ExtrudeGeometry(s, sheet);
-  g.translate(0, 0, -sheet.depth / 2);
-  return shadowed(new THREE.Mesh(g, material));
-}
-
-/** A hex nut, its axis y, centred. */
-export function nut(r = 0.3, h = 0.2): THREE.Mesh {
-  return shadowed(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 6), mat.steel));
-}
-
-/** A balloon tyre on a steel hub, its axle along z, centred. */
-export function wheel(radius = 0.75): THREE.Group {
-  const g = new THREE.Group();
-  const tube = radius * 0.44;
-  const tyre = new THREE.Mesh(new THREE.TorusGeometry(radius - tube, tube, 24, 64), mat.rubber);
-  tyre.scale.z = 1.05;
-  const seam = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.004, 0.012, 6, 64), mat.rubber);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.4, radius * 0.4, tube * 1.5, 32), mat.steel);
-  hub.rotation.x = Math.PI / 2;
-  g.add(tyre, seam, hub);
-  return shadowed(g);
-}
-
-export function box(x: number, y: number, z: number, material: THREE.Material): THREE.Mesh {
-  return shadowed(new THREE.Mesh(new RoundedBoxGeometry(x, y, z, 4, Math.min(0.06, Math.min(x, y, z) * 0.48)), material));
-}
-
-export function rod(length: number, r = 0.13, material: THREE.Material = mat.steel): THREE.Mesh {
-  return shadowed(new THREE.Mesh(new THREE.CylinderGeometry(r, r, length, 16), material));
+  plate(p, s, 0.079, tin, 0.009);
 }
