@@ -1,8 +1,10 @@
+import type { Visible } from './towerVisibility';
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 import { MM } from './origamiHouseNet';
 import type { WallOpening } from './origamiPaperMesh';
 import { trim } from './towerDetails';
+import { stairLights, streetPosts } from './towerLanterns';
 
 const up = new THREE.Vector3(0, 1, 0);
 const box = new THREE.BoxGeometry();
@@ -81,9 +83,7 @@ function drawbridge(route: Span) {
   const length = Math.hypot(run, rise);
   const count = 4 * Math.ceil(Math.max(length / 1.65, Math.abs(rise) / 0.8));
   const pitch = length / count;
-  const mesh = new THREE.InstancedMesh(box, trim, count * 7 + 2);
-  mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  const matrices = new Float32Array((count * 7 + 2) * 16);
   const m = new THREE.Matrix4();
   const size = new THREE.Vector3();
   // Compress the folded packet across the sill, preserving its length
@@ -94,7 +94,7 @@ function drawbridge(route: Span) {
   function piece(parent: THREE.Matrix4, x: number, y: number, z: number,
     w: number, h: number, d: number, angle = 0) {
     m.makeRotationZ(angle).scale(size.set(w, h, d)).setPosition(x, y, z).premultiply(parent).premultiply(packet);
-    mesh.setMatrixAt(n++, m);
+    m.toArray(matrices, n++ * 16);
   }
   const ends = [a, b].map(p => new THREE.Matrix4().makeRotationY(Math.atan2(p.normal.x, p.normal.z))
     .setPosition(p.point));
@@ -135,10 +135,8 @@ function drawbridge(route: Span) {
         tip.set(dx, dy, 0).applyMatrix4(leaf);
       }
     }
-    mesh.count = n;
-    mesh.instanceMatrix.needsUpdate = true;
   }
-  return { mesh, pose };
+  return { matrices, pose };
 }
 
 // Score each facade in tower coordinates, since the landing can be
@@ -166,22 +164,43 @@ export function sidewalkSide(house: House, width: number, depth: number, occupie
   return side;
 }
 
-export function bridgeNetwork(tower: THREE.Group) {
+export function bridgeNetwork(tower: THREE.Group, castShadow = true) {
   const houses = new Set<House>();
   const pending = new Set<OBB>();
   type Link = ReturnType<typeof drawbridge> & {
-    route: Span; from: House; to: House; t: number; retract: boolean;
+    offset: number; route: Span; from: House; to: House; t: number; retract: boolean;
   };
   const links = new Set<Link>();
+  const bulbs = stairLights(tower);
+  const strings = new Set<{ a: THREE.Vector3; b: THREE.Vector3; start: number }>();
+  const railA = new THREE.Vector3(), railB = new THREE.Vector3();
+  const lamps = streetPosts(tower, 1024, .57);
+  const side = new THREE.Vector3(), foot = new THREE.Vector3();
+  // All treads and rails share a unit box. Store each link's pose locally
+  // so culling never forces us to recompute the hinges of a settled bridge.
+  let batch: THREE.InstancedMesh | undefined;
+  const shown: Link[] = [];
+  function allocate(count: number) {
+    if (batch && count <= batch.instanceMatrix.count) return batch;
+    batch?.removeFromParent();
+    batch?.dispose();
+    batch = new THREE.InstancedMesh(box, trim, THREE.MathUtils.ceilPowerOfTwo(count));
+    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    batch.castShadow = castShadow;
+    batch.receiveShadow = true;
+    batch.frustumCulled = false;
+    tower.add(batch);
+    for (const link of shown) link.offset = -1;
+    return batch;
+  }
   function remove(link: Link) {
-    tower.remove(link.mesh);
-    link.mesh.dispose();
     link.from.links--;
     link.to.links--;
     link.route.a.used = link.route.b.used = false;
     links.delete(link);
   }
   return {
+    houses,
     settledBounds: () => Array.from(houses, h => h.envelope),
     sidewalk(house: House, width: number, depth: number) {
       return sidewalkSide(house, width, depth, [
@@ -200,23 +219,92 @@ export function bridgeNetwork(tower: THREE.Group) {
         const { route, neighbor } = match;
         const bridge = drawbridge(route);
         bridge.pose(0);
-        tower.add(bridge.mesh);
         house.links++;
         neighbor.links++;
         route.a.used = route.b.used = true;
-        links.add({ ...bridge, route, from: house, to: neighbor, t: 0, retract: false });
+        links.add({ ...bridge, offset: -1, route, from: house, to: neighbor, t: 0, retract: false });
       }
       return () => {
         houses.delete(house);
         for (const link of links) if (link.from === house || link.to === house) remove(link);
       };
     },
-    advance(dt: number) {
+    rail(a: THREE.Vector3, b: THREE.Vector3, start: number) {
+      const string = { a, b, start };
+      strings.add(string);
+      return () => strings.delete(string);
+    },
+    cull(visible: Visible, night = true, time = 0) {
+      lamps.reset();
+      shown.length = 0;
+      let floats = 0;
+      for (const link of links) {
+        const { route, t } = link;
+        const { bounds, rise, basis, a, b } = route;
+        if (!visible(bounds.center, bounds.halfSize.length() + 1)) {
+          link.offset = -1;
+          continue;
+        }
+        if (trim.visible) {
+          shown.push(link);
+          floats += link.matrices.length;
+        } else {
+          link.offset = -1;
+        }
+        if (!night || Math.abs(rise) <= .27 || t <= .73) continue;
+        side.setFromMatrixColumn(basis, 2);
+        const open = THREE.MathUtils.smoothstep(t, .73, 1);
+        // Hang the string between the actual hinged lamp caps.
+        for (const sign of [-1, 1]) {
+          foot.copy(sign > 0 ? a.end : b.end);
+          foot.y -= .025;
+          lamps.add(foot, side, up, sign * width / 2, open, sign > 0 ? railA : railB);
+        }
+        if (t > .84) bulbs.add(railA, railB, THREE.MathUtils.smoothstep(t, .84, 1), true);
+      }
+      if (night) {
+        lamps.upload();
+        for (const { a, b, start } of strings) {
+          if (visible(a, a.distanceTo(b))) bulbs.add(a, b, THREE.MathUtils.smoothstep(time-start, 0, .35));
+        }
+      }
+      bulbs.upload();
+      if (!floats) {
+        if (batch) batch.visible = false;
+        return;
+      }
+      const mesh = allocate(floats / 16);
+      mesh.visible = true;
+      mesh.count = floats / 16;
+      let offset = 0, first = floats, end = 0;
+      for (const link of shown) {
+        if (link.offset !== offset) {
+          mesh.instanceMatrix.array.set(link.matrices, offset);
+          link.offset = offset;
+          first = Math.min(first, offset);
+          end = offset + link.matrices.length;
+        }
+        offset += link.matrices.length;
+      }
+      if (end > first) {
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(first, end - first);
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    },
+    syncPose() {
+      for (const link of links) {
+        link.pose(link.t);
+        link.offset = -1;
+      }
+    },
+    advance(dt: number, draw = true) {
       for (const link of links) {
         if (link.retract && link.t <= 0) { remove(link); continue; }
         if (!link.retract && link.t >= 1) continue;
         link.t = THREE.MathUtils.clamp(link.t + dt * (link.retract ? -1.1 : 0.66), 0, 1);
-        link.pose(link.t);
+        if (draw) link.pose(link.t);
+        link.offset = -1;
       }
     },
   };

@@ -1,4 +1,7 @@
-import { streetAxis } from './towerPacking';
+import type { Visible } from './towerVisibility';
+import { paper as paperColor, paperRoughness } from './towerPaper';
+import { streetPosts } from './towerLanterns';
+import { district } from './towerPacking';
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 
@@ -14,12 +17,13 @@ const lateral = (lane: number) => (lane - streetLane) * 0.16;
 // Test the whole span in wall coordinates, including both ends and the
 // space swept by the curbs. Checking the nodes alone misses corners.
 const clearance = half + 0.49;
-function crossesWall(b: OBB, x: number, z: number, dx: number, dz: number) {
+export const tightClearance = half + 0.08;
+function crossesWall(b: OBB, x: number, z: number, dx: number, dz: number, margin = clearance) {
   const m = b.rotation.elements;
   const cx = x + dx / 2 - b.center.x, cz = z + dz / 2 - b.center.z;
   const u = cx * m[0] + cz * m[2], v = cx * m[6] + cz * m[8];
   const du = dx * m[0] + dz * m[2], dv = dx * m[6] + dz * m[8];
-  const w = b.halfSize.x + clearance, d = b.halfSize.z + clearance;
+  const w = b.halfSize.x + margin, d = b.halfSize.z + margin;
   return Math.abs(u) <= w + Math.abs(du) / 2 && Math.abs(v) <= d + Math.abs(dv) / 2 &&
     Math.abs(u * dv - v * du) <= w * Math.abs(dv) + d * Math.abs(du);
 }
@@ -40,12 +44,12 @@ function makeGuides(first: number) {
         [11.7,-7], [6.5,-11.9], [1.4,-13.4], [0,-11.8], [0,-7.65]]
       : [[0,7.65], [3.8,7.15], [6.2,4.7], [6.55,0], [6.1,-4.8], [3.6,-7.2], [0,-7.65]];
     const curve = new THREE.CatmullRomCurve3(knots.map(([x,z]) =>
-      new THREE.Vector3(x * side, 0, z * start).applyAxisAngle(new THREE.Vector3(0, 1, 0), streetAxis)));
+      new THREE.Vector3(x * side, 0, z * start)));
     const points = curve.getSpacedPoints(through ? 28 : outside ? 80 : 40);
     for (let j = 0; j < points.length - 1; j++) {
       const p = points[j];
       const tangent = points[j+1].clone().sub(points[Math.max(0,j-1)]).normalize();
-      guides.push({ x: p.x, z: p.z, nx: tangent.z, nz: -tangent.x, distance: outside ? 5.8 : 4.5 });
+      guides.push({ x: p.x, z: p.z, nx: tangent.z, nz: -tangent.x, distance: outside ? 6.2 : 4.8 });
     }
   }
   return guides;
@@ -53,7 +57,11 @@ function makeGuides(first: number) {
 // The low skirt needs two inner turns before the road clears its roofs.
 const lower = makeGuides(0), upper = makeGuides(8);
 function guide(n: number) {
-  return n < lower.length ? lower[Math.max(0, n)] : upper[(n - lower.length) % upper.length];
+  const g = n < lower.length ? lower[Math.max(0, n)] : upper[(n - lower.length) % upper.length];
+  const shift = district(n * rise);
+  const c = Math.cos(shift.angle), s = Math.sin(shift.angle);
+  return { x: g.x * c + g.z * s + shift.x, z: g.z * c - g.x * s + shift.z,
+    nx: g.nx * c + g.nz * s, nz: g.nz * c - g.nx * s, distance: g.distance };
 }
 
 export function streetPoint(n: number, lane: number) {
@@ -68,19 +76,21 @@ export function leaveStreet(target: { x: number; z: number; angle: number }, rin
     new THREE.Vector3(halfSize, 0, halfSize),
     new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationY(target.angle)));
   const first = Math.max(1, Math.floor((base - 1.6) / rise));
+  // Allow a small nudge for the street, never displace a stack for it.
   for (let n = first; n * rise <= base + height + 0.5; n++) {
     const p = guide(n), prev = guide(n - 1);
     const dx = prev.x - p.x, dz = prev.z - p.z;
-    if (!crossesWall(box, p.x, p.z, dx, dz)) continue;
+    if (!crossesWall(box, p.x, p.z, dx, dz, tightClearance)) continue;
     const d = box.center.clone().sub(new THREE.Vector3(p.x, 0, p.z)).normalize();
-    for (let j = 0; j < 32 && crossesWall(box, p.x, p.z, dx, dz); j++) box.center.addScaledVector(d, 0.08);
+    box.center.addScaledVector(d, 0.12);
+    if (Math.hypot(box.center.x - target.x, box.center.z - target.z) > 0.35) break;
   }
   return { x: box.center.x, z: box.center.z, angle: target.angle };
 }
 
 // Search sideways across the route at each step. Prefer
 // streets with room for both curbs, and avoid steering sharply at corners.
-export function routeRoad(first: number, lane: number, blocks: OBB[], ceiling = Infinity, count = 24, doors: Door[] = [], previous: THREE.Vector3[] = []) {
+export function routeRoad(first: number, lane: number, blocks: OBB[], ceiling = Infinity, count = 24, doors: Door[] = [], previous: THREE.Vector3[] = [], margin = clearance) {
   const nearby = blocks.filter(b => b.center.y + b.halfSize.y > first * rise - 0.5 &&
     b.center.y - b.halfSize.y < (first + count) * rise + 1.6);
   const parents: Int16Array[] = [];
@@ -114,11 +124,11 @@ export function routeRoad(first: number, lane: number, blocks: OBB[], ceiling = 
         const distance = Math.hypot(Math.max(0, u), Math.max(0, v));
         gap = Math.min(gap, distance);
         if (b.center.y - b.halfSize.y <= y && b.center.y + b.halfSize.y >= y - 0.12 &&
-          (g.distance > 4.5 || Math.abs(dx * g.nz - dz * g.nx) < 3.2)) {
+          (g.distance > 4.8 || Math.abs(dx * g.nz - dz * g.nx) < 3.2)) {
           support = Math.min(support, distance);
         }
       }
-      if (gap < clearance) continue;
+      if (gap < margin) continue;
       if (support > g.distance) continue;
       let frontage = 0;
       for (const { point, normal } of entries) {
@@ -136,7 +146,7 @@ export function routeRoad(first: number, lane: number, blocks: OBB[], ceiling = 
         const dx = before.x + before.nx * offset - x;
         const dz = before.z + before.nz * offset - z;
         if (dx * dx + dz * dz > 1.6) continue;
-        if (row.some(b => crossesWall(b, x, z, dx, dz))) continue;
+        if (row.some(b => crossesWall(b, x, z, dx, dz, margin))) continue;
         const total = cost[prev] + weight + (k - prev) ** 2 * 0.55;
         if (total < next[k]) { next[k] = total; parent[k] = prev; }
       }
@@ -195,14 +205,15 @@ export function spiralRoad(tower: THREE.Group) {
   const indices = [];
   for (let i = 0; i < vertices; i += 4) indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
   geometry.setIndex(indices);
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: paperRoughness, flatShading: true, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   tower.add(mesh);
-  const paper = new THREE.Color('#fffaf0'), roadWhite = new THREE.Color('#ffffff');
-  const paint = new THREE.Color('#bd8d54'), sidewalk = new THREE.Color('#e3dcd0');
-  const edge = new THREE.Color('#e6dfd3');
+  const spacing = 6;
+  const posts = streetPosts(tower, Math.ceil(samples / spacing));
+  const paper = new THREE.Color(paperColor);
+  const paint = new THREE.Color('#bd8d54');
   let cursor = 0;
   type Frame = { p: THREE.Vector3; side: THREE.Vector3; normal: THREE.Vector3 };
   function vertex(f: Frame, offset: number, h: number, color: THREE.Color) {
@@ -288,7 +299,7 @@ export function spiralRoad(tower: THREE.Group) {
         const ink = phase < dash;
         const stop = Math.min(length, at + (ink ? dash : period) - phase + 1e-6);
         const to = stop === length ? b : mix(a, b, stop / length);
-        strip(from, to, -stripe, 0, stripe * 2, 0, ink ? paint : roadWhite);
+        strip(from, to, -stripe, 0, stripe * 2, 0, ink ? paint : paper);
         from = to;
         at = stop;
       }
@@ -296,22 +307,22 @@ export function spiralRoad(tower: THREE.Group) {
     for (const s of [-1, 1]) {
       const start = marked ? stripe : 0;
       const lane = exits.includes(s) ? width : width - curb;
-      strip(a, b, s * start, 0, s * (lane - start), 0, roadWhite);
+      strip(a, b, s * start, 0, s * (lane - start), 0, paper);
       if (lane === width) continue;
-      strip(a, b, s * lane, 0, 0, 0.025, edge);
-      strip(a, b, s * lane, 0.025, s * curb, 0, sidewalk);
+      strip(a, b, s * lane, 0, 0, 0.025, paper);
+      strip(a, b, s * lane, 0.025, s * curb, 0, paper);
     }
   }
   function section(a: Frame, b: Frame, i: number, distance: number, railing: number, exits: number[] = []) {
     paving(a, b, half, distance, exits);
-    strip(a, b, -half, -0.035, half * 2, 0, edge);
+    strip(a, b, -half, -0.035, half * 2, 0, paper);
     for (const s of [-1, 1]) {
       strip(a, b, s * half, -0.035, 0, exits.includes(s) ? 0.035 : 0.06, paper);
     }
     if (railing > 0 && !exits.includes(1)) {
       const y = 0.028 + 0.095 * railing;
       if (Math.sin(i * 0.39) > 0) {
-        strip(a, b, half, 0.025, 0, y - 0.025, edge);
+        strip(a, b, half, 0.025, 0, y - 0.025, paper);
         strip(a, b, half, y, -0.04, 0, paper);
         strip(a, b, half - 0.04, y, 0, -y, paper);
         return;
@@ -411,7 +422,7 @@ export function spiralRoad(tower: THREE.Group) {
       if (j % 2) p.y += Math.sin(fold) * delta.length() / count;
       const b = { p, normal: tangent.clone().cross(side), side };
       paving(a, b, branchHalf);
-      strip(a, b, -branchHalf, -0.03, branchHalf * 2, 0, edge);
+      strip(a, b, -branchHalf, -0.03, branchHalf * 2, 0, paper);
       for (const s of [-1, 1]) strip(a, b, s * branchHalf, -0.03, 0, 0.055, paper);
       a = b;
     }
@@ -428,7 +439,10 @@ export function spiralRoad(tower: THREE.Group) {
     while (last * rise + 1.6 < ceiling) {
       const previous = [];
       for (let i = Math.max(0, last - 180); i <= last; i++) previous.push(point(i));
-      const next = routeRoad(last, lane, blocks, ceiling, 80, doors, previous);
+      let next = routeRoad(last, lane, blocks, ceiling, 80, doors, previous);
+      if (next.length < 20 && (last + 20) * rise + 1.6 <= ceiling) {
+        next = routeRoad(last, lane, blocks, ceiling, 80, doors, previous, tightClearance);
+      }
       if (next.length < 20) break;
       if (!last) path.set(0, next[0]);
       for (const candidate of next.slice(0, next.length - 19)) {
@@ -448,7 +462,7 @@ export function spiralRoad(tower: THREE.Group) {
           if (base <= b.y && envelope.center.y + envelope.halfSize.y >= b.y - 0.12) {
             const distance = envelope.clampPoint(b, new THREE.Vector3()).distanceToSquared(b);
             if (distance <= 2.5 ** 2) support = Math.min(support, landed);
-            if (distance <= 5.8 ** 2) fallback = Math.min(fallback, landed);
+            if (distance <= 6.2 ** 2) fallback = Math.min(fallback, landed);
           }
           if (landed > clear && sweep.some(s => s.intersectsOBB(box))) clear = landed;
         }
@@ -462,6 +476,27 @@ export function spiralRoad(tower: THREE.Group) {
     }
   }
 
+  const offsets = new Uint32Array(samples + 1);
+  let drawnFirst = 0, drawnEnd = 0;
+  function cull(visible: Visible) {
+    // One contiguous draw, trimmed at both ends of the climb.
+    let lo = drawnFirst, hi = drawnEnd;
+    while (lo < hi && !visible(smooth.get(lo)!.p, 5)) lo++;
+    while (hi > lo && !visible(smooth.get(hi - 1)!.p, 5)) hi--;
+    const from = offsets[lo - drawnFirst];
+    geometry.setDrawRange(from, offsets[hi - drawnFirst] - from);
+    mesh.visible = hi > lo;
+    posts.reset();
+    for (let i = Math.ceil(lo / spacing) * spacing; i < hi && i < head - 1; i += spacing) {
+      const f = smooth.get(i)!;
+      const side = i % (spacing * 2) ? -1 : 1;
+      if (exits.get(i) === side || exits.get(i + 1) === side || exits.get(i - 1) === side) continue;
+      posts.add(f.p, f.side, f.normal, side * half * pavingScale * .89,
+        THREE.MathUtils.smoothstep(head - i, 1, 6));
+    }
+    posts.upload();
+  }
+
   function advance(time: number, dt: number, draw = true) {
     while (ready < last && release.get(ready + 1)! <= time) release.delete(++ready);
     head = Math.min(Math.max(0, ready - 6), head + dt * 12);
@@ -473,6 +508,8 @@ export function spiralRoad(tower: THREE.Group) {
     const first = Math.max(0, end - samples + 8);
     while (start < first - 2) { smooth.delete(start); junctions.delete(start); exits.delete(start); path.delete(start++); }
     cursor = 0;
+    drawnFirst = first;
+    drawnEnd = end + 2;
     let a: Frame = smooth.get(first)!;
     for (let i = first; i < end + 2; i++) {
       let b: Frame = smooth.get(i + 1)!;
@@ -501,6 +538,7 @@ export function spiralRoad(tower: THREE.Group) {
           if (back > 0) crossStreet(branch.rejoin.index, branch, back, true);
         }
       }
+      offsets[i + 1 - first] = cursor * 1.5;
       a = b;
     }
     geometry.setDrawRange(0, cursor * 1.5);
@@ -510,5 +548,5 @@ export function spiralRoad(tower: THREE.Group) {
       attr.needsUpdate = true;
     }
   }
-  return { plan, needsPlan, advance, clearance };
+  return { plan, needsPlan, advance, clearance, cull };
 }

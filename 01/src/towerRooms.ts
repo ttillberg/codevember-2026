@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { paper, paperRoughness } from './towerPaper';
 import { PAPER_THICK } from './origamiPaperMesh';
 
-export const card = new THREE.MeshStandardMaterial({ color: '#e5cbaa', side: THREE.DoubleSide });
+export const card = new THREE.MeshStandardMaterial({ color: paper, roughness: paperRoughness, side: THREE.DoubleSide });
 // Side panels hinge under a level top. Their lower edges slide along
 // the floor as the top rises by the vertical reach of each panel.
-export function furnish(floor: THREE.Mesh, seed: number, card: THREE.MeshStandardMaterial, storyHeight: number) {
+export function furnish(floor: THREE.Mesh, seed: number, card: THREE.MeshStandardMaterial, storyHeight: number, withFurniture: boolean) {
   const rand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
@@ -68,9 +69,14 @@ export function furnish(floor: THREE.Mesh, seed: number, card: THREE.MeshStandar
   const side = rand() < 0.5 ? -1 : 1;
   const x = -side * (0.25 + 0.38 * rand());
   const z = desk ? -0.94 : -0.38;
-  furniture(x, z, desk ? 1.38 : 1, desk ? 0.59 : 0.8, 0.4, 'table');
-  furniture(x + (rand() - 0.5) * 0.4, z + 0.77, 0.37, 0.37, 0.24, 'chair');
-  furniture(side * 0.97, 0.8 + rand() * 0.28, 0.45, 0.45, 0.4, 'cube');
+  // Keep the lighting sequence identical for both layouts.
+  const chairX = x + (rand() - 0.5) * 0.4;
+  const cubeZ = 0.8 + rand() * 0.28;
+  if (withFurniture) {
+    furniture(x, z, desk ? 1.38 : 1, desk ? 0.59 : 0.8, 0.4, 'table');
+    furniture(chairX, z + 0.77, 0.37, 0.37, 0.24, 'chair');
+    furniture(side * 0.97, cubeZ, 0.45, 0.45, 0.4, 'cube');
+  }
 
   // An accordion crease packs the divider into the smaller room. The
   // second half swings back so its top edge stays above the floor hinge.
@@ -87,13 +93,12 @@ export function furnish(floor: THREE.Mesh, seed: number, card: THREE.MeshStandar
     joint.add(leaf);
   }
   const normal = new THREE.Vector3(side, 0, 0).applyQuaternion(room.quaternion);
-  const onset = 0.63 + 0.16 * rand();
-  const secondary = rand() < 0.36 ? onset + 0.12 : 2;
+  const lightSeeds = new THREE.Vector2(rand(), rand());
   const fold = (opening: number) => {
     const angle = side * Math.acos(THREE.MathUtils.clamp(opening, 0, 1));
     hinge.rotation.z = -angle;
     middle.rotation.z = 2 * angle;
     for (const unfold of folds) unfold(opening);
   };
-  return { fold, normal, onset, secondary };
+  return { fold, normal, lightSeeds };
 }

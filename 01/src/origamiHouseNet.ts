@@ -139,6 +139,8 @@ export interface HouseMixOptions extends GrammarOverrides {
 }
 
 export interface HouseNetSpec {
+  /** Extra paper beyond the cap seam on cross-net mansards, in mm. */
+  mansardLip?: number;
   generation: number;
   label: string;
   /** Unfolding net topology */
@@ -2012,7 +2014,7 @@ function buildCrossPanels(
     label: 'Right wall',
   });
 
-  const lip = isMansard ? 1.8 : 0;
+  const lip = isMansard ? (spec.mansardLip ?? 1.8) : 0;
   const Llip = L + lip;
   const hwTopLip = isMansard ? Math.max(2, hwTop - (lip / Math.max(L, 1)) * (hw - hwTop)) : hwTop;
   const hdTopLip = isMansard ? Math.max(2, hdTop - (lip / Math.max(L, 1)) * (hd - hdTop)) : hdTop;

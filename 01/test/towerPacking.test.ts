@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Matrix4, Vector3, PerspectiveCamera, Frustum } from 'three';
-import { landingOrder, topEntry, elevation, foldTime, foldProgress, glidePose, randomGlide, makePlots, planFlight, sampleFlight } from '../src/towerPacking';
+import { randomLanding, landingOrder, topEntry, elevation, foldTime, foldProgress, glidePose, landingFlex, randomGlide, makePlots, planFlight, sampleFlight } from '../src/towerPacking';
 
 const still = { ...randomGlide(() => 0.5), entry: new Vector3(0, 10, 0), flip: 0, spiral: 0 };
 const path = sampleFlight(t => new Box3(
@@ -160,4 +160,54 @@ describe('tower packing', () => {
     expect(foldProgress(1)).toEqual({ wall: 1, roof: 1, cap: 1 });
     expect(elevation(1)).toBe(0);
   });
+});
+
+it('halves the outer landing radius without scaling the lots', () => {
+  const middle = () => 0.5;
+  const full = makePlots(middle);
+  const compact = makePlots(middle, true);
+  const radius = (plot: typeof full[number]) => {
+    const { x, z } = randomLanding(plot, middle);
+    return Math.hypot(x, z);
+  };
+  expect(Math.max(...compact.map(radius))).toBeCloseTo(Math.max(...full.map(radius)) / 2);
+  expect(compact.length).toBeLessThan(full.length);
+  for (const plot of compact) expect(plot.lot.halfSize).toEqual(full[0].lot.halfSize);
+});
+
+it('tips faster arrivals over the leading edge without scaling or airborne rebound', () => {
+  for (const bearing of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const glide = { ...still, bearing, entry: new Vector3(25, 30, 0) };
+    const flight = { glide, lift: 0, duration: 2.7, start: .55 };
+    const flex = landingFlex(flight, 7, 1.5)!;
+    const forward = new Vector3(-Math.round(Math.sin(bearing)), 0, -Math.round(Math.cos(bearing)));
+    const side = new Vector3(forward.z, 0, -forward.x);
+    const edge = forward.clone().multiplyScalar(1.5);
+    expect(flex(0, new Matrix4())).toEqual(new Matrix4());
+    expect(flex(.6, new Matrix4())).toEqual(new Matrix4());
+    const peak = flex(.18, new Matrix4());
+    expect(edge.clone().negate().applyMatrix4(peak).y).toBeGreaterThan(.1);
+    expect(new Vector3(0, 4, 0).applyMatrix4(peak).dot(forward)).toBeGreaterThan(.1);
+    for (let i = 0; i <= 60; i++) {
+      const pose = flex(i / 100, new Matrix4());
+      for (const sign of [-1, 1]) {
+        const corner = edge.clone().addScaledVector(side, sign * 1.5);
+        expect(corner.clone().applyMatrix4(pose).distanceTo(corner)).toBeLessThan(1e-8);
+        expect(corner.negate().applyMatrix4(pose).y).toBeGreaterThanOrEqual(-1e-8);
+      }
+      for (const size of new Vector3().setFromMatrixScale(pose).toArray()) expect(size).toBeCloseTo(1);
+    }
+    expect(landingFlex({ ...flight, duration: 7 }, 7, 1.5)).toBeUndefined();
+    expect(landingFlex({ ...flight, start: 0 }, 7, 1.5)).toBeUndefined();
+  }
+});
+
+it('carries approach speed through the final frame without changing entry or contact', () => {
+  const soft = { ...still, entry: new Vector3(12, 24, 0) };
+  const firm = { ...soft, carry: .105 };
+  expect(glidePose(.75, firm)).toEqual(glidePose(.75, soft));
+  expect(glidePose(1, firm)).toEqual(glidePose(1, soft));
+  const remaining = (t: number) => new Vector3().setFromMatrixPosition(glidePose(t, firm));
+  expect(remaining(.9999).y / .0001).toBeCloseTo(24 * firm.carry, 2);
+  expect(remaining(.9999).z).toBeGreaterThan(0);
 });

@@ -2839,6 +2839,17 @@ export function buildOrigamiHouseRig(
     return maxF;
   };
 
+  // Index once. Tower flights override castShadow, so always write the flag.
+  const detailsByPanel = new Map<FoldablePanelId, KirigamiDetailRig[]>();
+  const detailMeshes = new Map<KirigamiDetailRig, THREE.Mesh[]>();
+  for (const detail of details) {
+    const group = detailsByPanel.get(detail.driverPanel) ?? [];
+    group.push(detail);
+    detailsByPanel.set(detail.driverPanel, group);
+    const meshes: THREE.Mesh[] = [];
+    detail.pivot.traverse(obj => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
+    detailMeshes.set(detail, meshes);
+  }
   const syncShadowsForPanels = () => {
     let anyRaised = false;
     panels.forEach((pv, pid) => {
@@ -2850,9 +2861,7 @@ export function buildOrigamiHouseRig(
     for (const det of details) {
       const lift = getPanelLiftForGating(det.driverPanel);
       const raised = forceFlatShadows || lift > 0.065;
-      det.pivot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) obj.castShadow = raised;
-      });
+      for (const mesh of detailMeshes.get(det)!) mesh.castShadow = raised;
     }
     if (baseMesh) {
       const baseLift = anchorPoseSynced ? (panelPhysicalLift.get(rootBaseId) ?? 0) : 0;
@@ -3023,12 +3032,11 @@ export function buildOrigamiHouseRig(
     pv.mesh.castShadow = raised;
 
     // Drive any attached kirigami pop-up details & hinged window leaves smoothly as their host panel folds shut!
-    for (const det of details) {
-      if (det.driverPanel !== id) continue;
+    const attached = detailsByPanel.get(id);
+    if (!attached) return;
+    for (const det of attached) {
       applyDetailAngle(det, fold01);
-      det.pivot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) obj.castShadow = raised;
-      });
+      for (const mesh of detailMeshes.get(det)!) mesh.castShadow = raised;
     }
   };
 

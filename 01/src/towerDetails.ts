@@ -1,15 +1,18 @@
 import * as THREE from 'three';
+import { paper, paperRoughness } from './towerPaper';
+import { sconce, wallPool, fixtureMaterial, lightPool } from './towerLanterns';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MM } from './origamiHouseNet';
 import { PAPER_THICK, type OrigamiHouseRig, type WallOpening } from './origamiPaperMesh';
 
-export const trim = new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.92, side: THREE.DoubleSide });
+export const trim = new THREE.MeshStandardMaterial({ color: paper, roughness: paperRoughness, side: THREE.DoubleSide });
 const quarter = Math.PI / 2;
 
 // Each wall gets a local frame with Y up the facade and Z pointing outside.
 export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index: number) {
-  const access: { root: THREE.Group; feet: THREE.Vector3[] }[] = [];
+  const access: { root: THREE.Group; feet: THREE.Vector3[]; rail?: [THREE.Vector3, THREE.Vector3] }[] = [];
   const walls: THREE.Group[] = [];
+  const strips: THREE.Mesh<THREE.BoxGeometry>[] = [];
   const fences = new Set<THREE.Mesh>();
   const folds: ((t: number) => void)[] = [];
   function joint(parent: THREE.Object3D, x: number, y: number, z = 0) {
@@ -21,6 +24,7 @@ export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index
   function strip(parent: THREE.Object3D, w: number, h: number, x: number, y: number, z = 0) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, PAPER_THICK), trim);
     mesh.position.set(x, y, z);
+    strips.push(mesh);
     mesh.receiveShadow = true;
     parent.add(mesh);
   }
@@ -34,8 +38,12 @@ export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index
     wall = joint(wall, 0, 0);
     const feet = [x + run - dx, x + run].flatMap(u =>
       [0.02, 0.185, 0.35].map(z => new THREE.Vector3(u, -PAPER_THICK, z)));
-    access.push({ root: wall, feet });
+
     const depth = 0.37;
+    access.push({ root: wall, feet, rail: [
+      new THREE.Vector3(x, y + .32, depth + .04),
+      new THREE.Vector3(x + run, y + .32 - drop, depth + .04),
+    ] });
     const slope = Math.atan(-drop / run);
     const length = Math.hypot(run, drop);
     const center = x + run / 2;
@@ -126,9 +134,11 @@ export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index
   }
   for (const [k, id] of ['front', 'right', 'back', 'left'].entries()) {
     const panel = rig.panels.get(id)!;
-    const frame = joint(panel.pivot, 0, -PAPER_THICK * 1.8);
-    frame.rotation.set(quarter, 0, 0);
-    frame.rotateZ(-k * quarter);
+    const face = joint(panel.pivot, 0, -PAPER_THICK * 1.8);
+    face.rotation.set(quarter, 0, 0);
+    face.rotateZ(-k * quarter);
+    // Lanterns stay independent when profiling without façade trim.
+    const frame = joint(face, 0, 0);
     walls.push(frame);
     const sign = k === 1 || k === 2 ? -1 : 1;
     const bays = openings.filter(o => o.panel === id);
@@ -138,6 +148,17 @@ export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index
       const x = bay.u * MM * sign;
       if (bay.door) {
         const box = joint(frame, x + (x > 0 ? -1 : 1) * (bay.width * MM / 2 + 0.19), 0.48);
+        const mount = joint(face, box.position.x, 1.03);
+        const bracket = joint(mount, 0, 0);
+        bracket.add(new THREE.Mesh(sconce, fixtureMaterial));
+        const wash = new THREE.Mesh(wallPool, lightPool);
+        mount.add(wash);
+        folds.push(t => {
+          const open = THREE.MathUtils.smoothstep(t, .55, .91);
+          bracket.rotation.y = (x > 0 ? -1 : 1) * quarter * (1 - open);
+          bracket.scale.set(1, open, open);
+          wash.scale.setScalar(open);
+        });
         const flap = joint(box, 0, 0.18);
         strip(box, 0.27, 0.17, 0, 0.085);
         strip(flap, 0.31, 0.13, 0, -0.065);
@@ -237,5 +258,5 @@ export function facadeFolds(rig: OrigamiHouseRig, openings: WallOpening[], index
     const t = 0.36 + 0.64 * progress;
     for (const fold of folds) fold(t);
   };
-  return { fold, access, fences, walls, walk, width, depth: half * 2 };
+  return { fold, access, fences, strips, walls, walk, width, depth: half * 2 };
 }

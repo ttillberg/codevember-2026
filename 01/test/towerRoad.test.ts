@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Group, Matrix3, Matrix4, Vector3 } from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 import { makePlots, randomLanding } from '../src/towerPacking';
-import { routeRoad, spiralRoad, streetPoint } from '../src/towerRoad';
+import { tightClearance, leaveStreet, routeRoad, spiralRoad, streetPoint } from '../src/towerRoad';
 
 function blocks(height: number) {
   return Array.from({ length: 16 }, (_, i) => {
@@ -40,12 +40,19 @@ describe('spiral road', () => {
   });
 
   it('crosses between the middle houses and comes back around the outside', () => {
-    const houses = makePlots(() => 0.5).filter(p => p.ring < 3).map(plot => {
-      const { x, z, angle } = randomLanding(plot, () => 0.5);
-      return new OBB(new Vector3(x, 16, z), new Vector3(1.45, 16, 1.45),
-        new Matrix3().setFromMatrix4(new Matrix4().makeRotationY(angle)));
-    });
-    const path = routeRoad(0, 0, houses, 32, 320);
+    const houses: OBB[] = [];
+    // The stacks turn with height. Test against individual storeys.
+    for (const plot of makePlots(() => 0.5).filter(p => p.ring < 3)) {
+      for (let base = 0; base < 32; base += 3) {
+        const { x, z, angle } = leaveStreet(randomLanding(plot, () => 0.5), plot.ring, base, 3, 1.45);
+        houses.push(new OBB(new Vector3(x, base + 1.5, z), new Vector3(1.45, 1.5, 1.45),
+          new Matrix3().setFromMatrix4(new Matrix4().makeRotationY(angle))));
+        plot.height = base + 3;
+        plot.lot.center.x = x;
+        plot.lot.center.z = z;
+      }
+    }
+    const path = routeRoad(0, 0, houses, 32, 320, [], [], tightClearance);
     expect(path).toHaveLength(320);
     const distances = path.map((lane, i) => {
       const p = streetPoint(i + 1, lane);

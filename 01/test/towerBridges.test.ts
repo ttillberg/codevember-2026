@@ -22,6 +22,7 @@ describe('folding crossings', () => {
     const network = bridgeNetwork(tower);
     network.land(house(0));
     network.land(house(6, 1, 'back'));
+    network.cull(() => true, false);
     const mesh = tower.children[0] as InstancedMesh;
     const position = (i: number) => {
       const m = new Matrix4();
@@ -43,14 +44,17 @@ describe('folding crossings', () => {
       }
     }
     network.advance(0.7);
+    network.cull(() => true, false);
     const mid = position(tip);
     network.advance(1);
+    network.cull(() => true, false);
     expect(mid.z).toBeLessThan(start.z);
     expect(position(tip).z).toBeLessThan(mid.z);
     expect(position(tip).z + position(mesh.count / 2 + tip).z).toBeCloseTo(6);
     network.reserve(house(3).bounds);
     for (let i = 0; i < 12; i++) network.advance(0.1);
-    expect(tower.children).toHaveLength(0);
+    network.cull(() => true, false);
+    expect(mesh.visible).toBe(false);
   });
 });
 
@@ -59,4 +63,56 @@ it('faces sidewalks outward after rotation and avoids occupied space', () => {
   expect(sidewalkSide(edge, 2.56, 0.82, [])).toBe(3);
   expect(sidewalkSide(edge, 2.56, 0.82, [house(10).bounds])).toBe(-1);
   expect(sidewalkSide(house(0), 2.56, 0.82, [])).toBe(-1);
+});
+
+it('packs visible crossings together and restores their poses after culling', () => {
+  const tower = new Group();
+  const network = bridgeNetwork(tower, false);
+  for (const z of [0, 20]) {
+    network.land(house(z));
+    network.land(house(z + 6, 1, 'back'));
+  }
+  network.advance(2);
+  network.cull(() => true, false);
+  expect(tower.children).toHaveLength(1);
+  const batch = tower.children[0] as InstancedMesh;
+  expect(batch.castShadow).toBe(false);
+  const count = batch.count;
+  const before = batch.instanceMatrix.array.slice(0, count * 16);
+  const version = batch.instanceMatrix.version;
+  network.cull(() => true, false);
+  expect(batch.instanceMatrix.version).toBe(version);
+  network.cull(center => center.z > 10, false);
+  expect(batch.count).toBe(count / 2);
+  expect(batch.instanceMatrix.array.slice(0, batch.count * 16)).toEqual(before.slice(count * 8));
+  network.cull(() => true, false);
+  expect(batch.instanceMatrix.array.slice(0, count * 16)).toEqual(before);
+});
+
+it('fades stair bulbs in with the handrail and hides them on retraction or in daylight', () => {
+  const tower = new Group();
+  const network = bridgeNetwork(tower);
+  network.land(house(0));
+  network.land(house(6, 1, 'back'));
+  const visible = () => true;
+  network.advance(1.2);
+  network.cull(visible, true);
+  const lights = () => tower.children.find(m => (m as InstancedMesh).geometry.hasAttribute('bulb')) as InstancedMesh;
+  expect(lights()).toBeUndefined();
+  network.advance(.2);
+  network.cull(visible, true);
+  const bulbs = lights().geometry.getAttribute('bulb');
+  expect(bulbs.getW(0)).toBeGreaterThan(0);
+  expect(bulbs.getW(0)).toBeLessThan(1);
+  network.advance(.2);
+  network.cull(visible, true);
+  expect(bulbs.getW(0)).toBe(1);
+  network.cull(visible, false);
+  expect(lights().visible).toBe(false);
+  network.cull(visible, true);
+  expect(lights().visible).toBe(true);
+  network.reserve(house(3).bounds);
+  network.advance(.4);
+  network.cull(visible, true);
+  expect(lights().visible).toBe(false);
 });
