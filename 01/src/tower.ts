@@ -14,6 +14,7 @@ import { leaveStreet, spiralRoad } from './towerRoad';
 import { roofSupports } from './towerSupport';
 import { facadeFolds, trim } from './towerDetails';
 import { nightStars, paperMoon } from './towerMoon';
+import { startsAtNight } from './towerTheme';
 import { paperCraft } from './towerPaperCraft';
 import { cloudLight } from './towerCloudLight';
 import { towerClouds } from './towerClouds';
@@ -55,7 +56,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.25, 350);
 const theme = document.querySelector<HTMLButtonElement>('#theme')!;
-let night = params.get('day') === '0';
+let night = startsAtNight(params.get('day'));
 const lampStrength = { value: 1 };
 const lampClock = { value: new THREE.Vector2() }; // current time, last nightfall
 // Render straight to the antialiased canvas with fixed exposure.
@@ -169,8 +170,7 @@ theme.addEventListener('click', event => {
   if (night && dusk === 0) lampClock.value.y = time;
   applyTheme();
   const url = new URL(location.href);
-  if (night) url.searchParams.set('day', '0');
-  else url.searchParams.delete('day');
+  url.searchParams.set('day', night ? '0' : '1');
   history.replaceState(history.state, '', url);
   if (event.detail) theme.blur();
 });
