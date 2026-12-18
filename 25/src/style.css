@@ -1,0 +1,134 @@
+/* a dark day: backdrop #0b0b0d, ink #f4f4f2. A light one: a light backdrop, ink #1c1c1c (docs/DESIGN.md) */
+html, body { margin: 0; height: 100%; background: #0b0b0d; overflow: hidden; }
+/* Nothing to select or long-press: a drag on the scene or on its furniture must not start a text selection,
+   a callout or a tap flash. A day with real text to copy turns it back on for that text (user-select: text). */
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); left: max(24px, env(safe-area-inset-left));
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  color: #f4f4f2;
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block; white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase;
+}
+.plate .head > i {
+  display: block; margin-top: 6px; font-style: normal;
+  font-weight: 600; font-size: 14px; line-height: 1.15; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.plate .home { color: inherit; text-decoration: none; pointer-events: auto; }
+.plate .home span[lang="ja"] { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; letter-spacing: 0.06em; }
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: 36px; }
+  .plate .head > i { font-size: 10px; }
+}
+/* ?clean: the scene alone */
+.clean .plate { display: none; }
+
+/* top right: the sound, on or off */
+.round {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  color: #f4f4f2; background: rgba(244, 244, 242, 0.12);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.round.off svg { opacity: 0.5; }
+@media (max-width: 640px) { .round { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); } }
+.clean .round { display: none; }
+
+/* the browser kept the sound locked: one tap here opens it (as on days 14 and 18) */
+.start {
+  position: fixed; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(0.96);
+  display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px 0 18px; border: 0; border-radius: 999px;
+  background: #f4f4f2; color: #0b0b0c; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.14em; text-transform: uppercase;
+  box-shadow: 0 0 0 10px rgba(244, 244, 242, 0.08), 0 14px 40px rgba(0, 0, 0, 0.5);
+  opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.start.show { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%); }
+.start:active { transform: translate(-50%, -50%) scale(0.95); }
+.clean .start, .nogpu .start { display: none; }
+
+/* first, a frosted square in the middle: this one is with sound. A click and it goes (day 14's card) */
+.soundcard { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; cursor: pointer; transition: opacity 0.45s ease-out; }
+.soundcard .card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  width: 240px; min-height: 240px; border-radius: 36px; box-sizing: border-box; padding: 24px 22px 22px;
+  color: #f4f4f2; text-align: center; font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: rgba(58, 58, 60, 0.2);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8); backdrop-filter: blur(6px) saturate(1.8);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  animation: card-in 0.7s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@supports (corner-shape: squircle) { .soundcard .card { corner-shape: squircle; border-radius: 56px; } }
+.soundcard .card > svg { margin-bottom: 4px; opacity: 0.95; }
+.soundcard .card b { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.soundcard .card i { font-style: normal; font-size: 12px; letter-spacing: 0.08em; opacity: 0.55; font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; }
+/* and two ways out of it: OK, the page's light on dark, and Mute beside it in grey */
+.soundcard .choice { display: flex; gap: 8px; margin-top: 6px; }
+.soundcard button {
+  height: 36px; min-width: 88px; padding: 0 18px; border: 0; border-radius: 999px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  font: 600 11px/1 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.14em; text-transform: uppercase;
+}
+.soundcard .ok { background: #f4f4f2; color: #0b0b0c; }
+.soundcard .mute { background: rgba(244, 244, 242, 0.14); color: rgba(244, 244, 242, 0.62); }
+.soundcard button:active { transform: scale(0.95); }
+.soundcard.gone { opacity: 0; pointer-events: none; }
+.soundcard.gone .card { transform: scale(0.94); }
+.nogpu .soundcard { display: none; }
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
+
+/* the drawing the page stands on while the picture is built: a copy of it over the canvas, faded out when the picture is there */
+.drawing { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 1.2s ease-out; }
+.ready .drawing { opacity: 0; }
+/* shown until the frames flow, and only once that has taken over half a second. Over the drawing, which comes
+   after it in the page, and on a plate of its own: the drawing is all white lines */
+.warming { position: fixed; z-index: 1; left: 50%; bottom: max(11vh, 72px); transform: translateX(-50%); padding: 9px 16px; border-radius: 999px; background: rgba(8, 8, 8, 0.82); white-space: nowrap; pointer-events: none; color: #f4f4f2; font: 600 12px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0; animation: warm 1.4s ease-in-out 0.6s infinite alternate; }
+.ready .warming, .nogpu .warming, .clean .warming { display: none; }
+@keyframes warm { from { opacity: 0.45; } to { opacity: 1; } }
+
+.nogpu-note { display: none; position: fixed; inset: 0; place-items: center; color: #f4f4f2; font: 600 14px Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+.nogpu .nogpu-note { display: grid; }
+.nogpu-note { align-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
+.nogpu-note small { max-width: 34ch; font-weight: 400; font-size: 12px; letter-spacing: 0.02em; line-height: 1.5; text-transform: none; opacity: 0.6; }
+
+/* ?debug: the page's own console, for a phone */
+.debug { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #f4f2ec; background: rgba(0, 0, 0, 0.72); }
+.debug button { display: block; width: 100%; padding: 6px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.debug button::before { content: "▸ "; }
+.debug.open button::before { content: "▾ "; }
+.debug.bad button { color: #ff8a6a; }
+.debug pre { display: none; max-height: 45vh; overflow: auto; margin: 0; padding: 0 10px 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.debug.open pre { display: block; }
+.debugcam { position: fixed; z-index: 11; left: 16px; top: 104px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font: 11px/1 ui-monospace, Menlo, Consolas, monospace; color: #f4f2ec; background: rgba(0, 0, 0, 0.72); }
+.debugcam label, .debugpost label { display: flex; align-items: center; gap: 6px; }
+.debugcam input[type=range] { width: 110px; }
+.debugcam output { min-width: 3.2em; }
+/* under it, the grading: a switch, and a slider for each number folded away behind a button */
+.debugpost { position: fixed; z-index: 11; left: 16px; top: 144px; padding: 6px 10px; border-radius: 8px; font: 11px/1 ui-monospace, Menlo, Consolas, monospace; color: #f4f2ec; background: rgba(0, 0, 0, 0.72); }
+.debugpost > div { display: flex; align-items: center; gap: 8px; }
+.debugpost ul { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 5px; }
+.debugpost ul[hidden] { display: none; }
+.debugpost li { display: grid; grid-template-columns: 10ch 130px 5ch; align-items: center; gap: 8px; }
+.debugpost input[type=range] { width: 130px; margin: 0; }
+.debugcam button, .debugpost button { padding: 4px 8px; border: 1px solid rgba(244, 242, 236, 0.4); border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+
+/* the desk's controls again, large, bottom left: for a finger (hud.ts). The picture is the canvas's, that part of the
+   machine seen from the front; this is the line round it, and what rounds its corners */
+.hud {
+  position: fixed; z-index: 2; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
+  box-sizing: border-box; border: 1px solid rgba(244, 242, 236, 0.5); border-radius: 14px; box-shadow: 0 0 0 7px #000;
+  opacity: 0; pointer-events: none; transition: opacity 0.15s;
+}
+.hud.show { opacity: 1; }
+.clean .hud { display: none; }

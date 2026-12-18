@@ -1,0 +1,58 @@
+/* a dark day: backdrop #0b0b0d, ink #f4f4f2. A light one: a light backdrop, ink #1c1c1c (docs/DESIGN.md) */
+html, body { margin: 0; height: 100%; background: #f9d9d0; overflow: hidden; }
+/* Nothing to select or long-press: a drag on the scene or on its furniture must not start a text selection,
+   a callout or a tap flash. A day with real text to copy turns it back on for that text (user-select: text). */
+html, body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+canvas.on-straw, canvas.on-straw:active { cursor: pointer; }
+
+/* the title plate, top left: the day in Plex capitals, the way home under it */
+.plate {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); left: max(24px, env(safe-area-inset-left));
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+  color: #1c1c1c;
+  font: 13px/1.4 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.plate b {
+  display: block; white-space: nowrap;
+  font: 700 56px/0.9 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.02em; text-transform: uppercase;
+}
+.plate .head > i {
+  display: block; margin-top: 6px; font-style: normal;
+  font-weight: 600; font-size: 14px; line-height: 1.15; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.plate .home { color: inherit; text-decoration: none; pointer-events: auto; }
+.plate .home span[lang="ja"] { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; letter-spacing: 0.06em; }
+@media (max-width: 640px) {
+  .plate { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); }
+  .plate b { font-size: 36px; }
+  .plate .head > i { font-size: 10px; }
+}
+.fallback {
+  position: fixed; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center;
+  padding: 24px; text-align: center; color: #1c1c1c;
+}
+.fallback[hidden] { display: none; }
+.fallback h2 { font: 700 28px/1.1 "IBM Plex Sans", sans-serif; text-transform: uppercase; margin: 0 0 10px; }
+.fallback p { max-width: 420px; font: 400 13px/1.5 Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; margin: 0; }
+/* the sound's switch, top right: round, frosted, a speaker (struck through when off), as day 28's */
+.sound {
+  position: fixed; z-index: 2;
+  top: max(24px, env(safe-area-inset-top)); right: max(24px, env(safe-area-inset-right));
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  color: #1c1c1c; background: rgba(28, 28, 28, 0.07);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.sound .strike { display: none; }
+.sound.off svg { opacity: 0.5; }
+.sound.off .waves { display: none; }
+.sound.off .strike { display: inline; }
+@media (max-width: 640px) {
+  .sound { top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
+}
+/* ?clean: the scene alone */
+.clean .plate, .clean .sound { display: none; }

@@ -10,11 +10,12 @@
 // they go behind ferns and trunks and fade softly where they meet the moss.
 import * as THREE from 'three';
 import { mossLighting } from './shaders';
+import { COARSE } from './perf';
 
-const MAX = 9000;
+const MAX = COARSE ? 3500 : 9000;
 // a phone draws a little over half the particles: the soft puffs are big on screen near you, and their overdraw
 // slowed it for as long as the smoke lingered
-const Q = matchMedia('(pointer: coarse)').matches ? 0.5 : 1;
+const Q = COARSE ? 0.45 : 1;
 
 interface Shot { from: THREE.Vector3; to: THREE.Vector3; t: number; dur: number; peak: number; onLand: (p: THREE.Vector3) => void }
 
@@ -32,6 +33,7 @@ export class Spores {
   private iPos: THREE.InstancedBufferAttribute;
   private iData: THREE.InstancedBufferAttribute; // size, alpha, kind (0 puff, 1 mote, 2 band), seed
   private next = 0;
+  private active = 0;
   private shots: Shot[] = [];
 
   constructor(setup: (m: THREE.ShaderMaterial) => void, depth: THREE.DepthTexture | null = null) {
@@ -72,6 +74,7 @@ export class Spores {
   private emit(p: THREE.Vector3, vx: number, vy: number, vz: number, life: number, size: number, kind: number, grow = 1, lift = 0, str = 1) {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
+    if (this.life[i] <= 0) this.active++;
     this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z;
     this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
     this.life[i] = this.span[i] = life;
@@ -86,7 +89,7 @@ export class Spores {
   /** Throw a pinch of spores from `from` to `to` along an arc; `onLand` gets the landing point. */
   throw(from: THREE.Vector3, to: THREE.Vector3, onLand: (p: THREE.Vector3) => void) {
     const d = from.distanceTo(to);
-    this.shots.push({ from: from.clone(), to: to.clone(), t: 0, dur: 0.5 + d * 0.3, peak: 0.08 + d * 0.2, onLand });
+    this.shots.push({ from: from.clone(), to: to.clone(), t: 0, dur: 0.36 + d * 0.22, peak: 0.1 + d * 0.19, onLand });
   }
 
   private burst(p: THREE.Vector3) {
@@ -139,6 +142,17 @@ export class Spores {
     }
   }
 
+  /** A tiny drifting wisp & glitter shed by a spore-dusted squirrel as it scampers away. */
+  trail(p: THREE.Vector3) {
+    const r = Math.random;
+    for (let k = 0; k < Math.max(2, Math.round(4 * Q)); k++) {
+      this.emit(p, (r() - 0.5) * 0.04, 0.02 + r() * 0.05, (r() - 0.5) * 0.04, 1.4 + r() * 1.2, 0.014 + r() * 0.01, 0, 2.0 + r(), 0.01, 1.4);
+    }
+    for (let k = 0; k < Math.max(8, Math.round(24 * Q)); k++) {
+      this.emit(p, (r() - 0.5) * 0.14, 0.01 + r() * 0.12, (r() - 0.5) * 0.14, 1.0 + r() * 1.4, 0.0007 + r() * 0.0007, 1, 1, 0, 1.4);
+    }
+  }
+
   /** A puffball pressed: a jet of spore smoke out of its pore, up and over, settling around it. */
   puff(p: THREE.Vector3) {
     const r = Math.random;
@@ -158,6 +172,11 @@ export class Spores {
   }
 
   update(dt: number, time: number) {
+    if (this.shots.length === 0 && this.active === 0) {
+      this.mesh.visible = false;
+      return;
+    }
+    this.mesh.visible = true;
     const tmp = new THREE.Vector3();
     const r = Math.random;
     for (let s = this.shots.length - 1; s >= 0; s--) {
@@ -165,13 +184,22 @@ export class Spores {
       const t0 = Math.min(sh.t, 1);
       sh.t += dt / sh.dur;
       const t1 = Math.min(sh.t, 1);
-      // the arc: puffs left hanging all along the way (several per frame, spread over the step, so the arc
-      // is a continuous wisp), slowly sinking and fading over a few seconds
-      for (let k = 0; k < 6; k++) {
-        const t = t0 + (t1 - t0) * (k + r()) / 6;
+      // the arc: a continuous wisp of spore smoke hanging in the air behind the flying pinch, plus glittering
+      // motes shed off the leading cloud so the trajectory reads clearly from the slingshot to landing
+      const nPuff = Math.max(4, Math.round(9 * Q));
+      for (let k = 0; k < nPuff; k++) {
+        const t = t0 + (t1 - t0) * (k + r()) / nPuff;
         tmp.lerpVectors(sh.from, sh.to, t);
         tmp.y += sh.peak * 4 * t * (1 - t);
-        this.emit(tmp, (r() - 0.5) * 0.01, (r() - 0.6) * 0.01, (r() - 0.5) * 0.01, 2.5 + r() * 1.5, 0.007 + r() * 0.005, 0, 2.5 + r() * 2, 0, 1.3);
+        this.emit(tmp, (r() - 0.5) * 0.014, (r() - 0.55) * 0.012, (r() - 0.5) * 0.014, 2.4 + r() * 1.6, 0.011 + r() * 0.007, 0, 2.2 + r() * 1.8, 0.002, 2.1);
+      }
+      // leading spore motes shedding off the pinch in flight
+      const nMote = Math.max(6, Math.round(20 * Q));
+      for (let k = 0; k < nMote; k++) {
+        const t = t0 + (t1 - t0) * r();
+        tmp.lerpVectors(sh.from, sh.to, t);
+        tmp.y += sh.peak * 4 * t * (1 - t);
+        this.emit(tmp, (r() - 0.5) * 0.05, (r() - 0.4) * 0.05, (r() - 0.5) * 0.05, 0.9 + r() * 1.1, 0.0008 + r() * 0.0008, 1, 1, 0, 1.4);
       }
       if (sh.t >= 1) {
         this.burst(sh.to);
@@ -184,6 +212,7 @@ export class Spores {
     for (let i = 0; i < MAX; i++) {
       if (this.life[i] <= 0) { d[i * 4 + 1] = 0; continue; }
       this.life[i] -= dt;
+      if (this.life[i] <= 0) { this.active = Math.max(0, this.active - 1); d[i * 4 + 1] = 0; continue; }
       const k = i * 3;
       const x = this.pos[k], y = this.pos[k + 1], z = this.pos[k + 2];
       // the air: a slow swirl that varies over space, so the smoke curls instead of spreading evenly,
@@ -202,7 +231,7 @@ export class Spores {
       d[i * 4] = this.size0[i] * (1 + (this.grow[i] - 1) * (1 - Math.pow(1 - age, 2)));
       // the band comes in slowly as the burst clears, and goes out very slowly
       const band = d[i * 4 + 2] > 1.5;
-      d[i * 4 + 1] = (band ? THREE.MathUtils.smoothstep(age, 0.02, 0.15) * f : Math.min(1, age * 10) * Math.pow(f, 1.3)) * this.str[i];
+      d[i * 4 + 1] = (band ? THREE.MathUtils.smoothstep(age, 0.02, 0.15) * f : Math.min(1, age * 35) * Math.pow(f, 1.3)) * this.str[i];
     }
     this.iPos.needsUpdate = true;
     this.iData.needsUpdate = true;

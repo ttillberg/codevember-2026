@@ -8,9 +8,9 @@
 // Drawn after the atmosphere pass like the spores, testing itself against the scene's depth.
 import * as THREE from 'three';
 import { mossLighting } from './shaders';
+import { COARSE } from './perf';
 
-const coarse = matchMedia('(pointer: coarse)').matches;
-const COUNT = coarse ? 500 : 1200;
+const DEFAULT_COUNT = COARSE ? 280 : 1200;
 const BOX = new THREE.Vector3(3.2, 0.9, 3.2); // how far round the eye there is dust (metres): wide, low, deep
 
 /**
@@ -25,7 +25,7 @@ export class Dust {
   readonly material: THREE.ShaderMaterial;
 
   constructor(setup: (m: THREE.ShaderMaterial) => void, opts: DustOptions = {}) {
-    const COUNT = opts.count ?? (coarse ? 500 : 1200);
+    const COUNT = opts.count ?? DEFAULT_COUNT;
     const BOX = opts.box ?? new THREE.Vector3(3.2, 0.9, 3.2);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f9d9d0" />
+    <title>17 · Kelp · Codevember 2026</title>
+    <meta name="description" content="A soda cup with a lid and a straw, and a small sea in it: sand, a stone, kelp, fish, a shy clam, a straw to blow bubbles down. WebGPU." />
+    <meta name="author" content="Theo Tillberg" />
+    <!-- share image: 17/about/screengrab.png, copied next to the build by scripts/build.mjs -->
+    <meta property="og:title" content="17 · Kelp · Codevember 2026" />
+    <meta property="og:description" content="A soda cup with a lid and a straw, and a small sea in it: sand, a stone, kelp, fish, a shy clam, a straw to blow bubbles down. WebGPU." />
+    <meta property="og:image" content="https://ttillberg.github.io/codevember-2026/17/screengrab.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="1200" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@700&family=Inter:wght@400;600&display=swap" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div class="fallback" id="fallback" hidden><h2>Needs WebGPU</h2><p>This one is drawn with WebGPU. Try a recent Chrome, Edge or Safari.</p></div>
+    <!-- the title plate (docs/DESIGN.md): put the word in Japanese in the span -->
+    <div class="plate"><div class="head"><b>17 Kelp</b><i><a class="home" href="https://ttillberg.github.io/codevember-2026/">Codevember 2026 <span lang="ja">昆布</span></a> · <a class="home" href="https://x.com/theo_t">@theo_t</a></i></div></div>
+    <!-- the sound's switch: a speaker, struck through when off -->
+    <button class="sound" id="sound" aria-label="Sound" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" /><path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /><path class="strike" d="M4 3l17 18" /></svg></button>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

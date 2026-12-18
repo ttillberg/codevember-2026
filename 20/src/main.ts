@@ -8,11 +8,12 @@ import { Rays } from './rays';
 import { Post } from './post';
 import { Dof } from './dof';
 import { Cable } from './cables';
-import { pods } from './pods';
 import { Blood } from './blood';
 import { Screen } from './screen';
+import { Sound, type Place } from './sound';
+import { doorLamps } from './lamps';
 import { buildHall, SCENE_TARGETS } from './hall';
-import { dress, DOOR_GLOW, GLOWING, instances, rubber, SHADE, shareCover, wire as wireSteel } from './materials';
+import { dress, GLOWING, instances, rubber, SHADE, shareCover, wire as wireSteel } from './materials';
 
 // A pod hanging in a hall. The model comes from Blender (model/cocoon.blend → public/cocoon.glb) and says by
 // name what is what:
@@ -59,6 +60,10 @@ function start() {
   // ---------- the controls, bottom left: the hall's machines and the eye, one symbol each, in white. The roof first
   let roofWanted = query.has('debug'); // (the hall starts with the roof shut: only the fans let light in; ?debug open)
   let railOn = false; // the crane's round along the girder: off until asked for
+  let sound: Sound | null = null; // the hall's sound (sound.ts), made on the first press
+  let lamps: ReturnType<typeof doorLamps> = null; // the door's red and green (lamps.ts)
+  /** the eye has gone to the door: the first time, its lamp goes green as it gets there, with a beep */
+  const doorSeen = (after: number) => setTimeout(() => { if (lamps?.green()) sound?.ok(); }, after);
   const controls = (() => {
     const list = document.querySelector<HTMLElement>('.controls')!;
     const roofBtn = list.querySelector<HTMLButtonElement>('[data-ctl="roof"]')!;
@@ -69,8 +74,9 @@ function start() {
       const btn = list.querySelector<HTMLButtonElement>(`[data-ctl="fans-${w}"]`)!;
       const blades = btn.querySelector<SVGGElement>('.blades')!;
       let wanted = true; // (the fans are open from the start: the light the hall starts in)
-      btn.addEventListener('click', () => { wanted = !wanted; hall?.fanShutter(false, wanted); btn.setAttribute('aria-pressed', String(wanted)); watch('fans'); });
-      return (s: number) => { blades.style.opacity = (0.18 + 0.82 * s).toFixed(2); };
+      const set = (on: boolean) => { wanted = on; hall?.fanShutter(false, wanted); btn.setAttribute('aria-pressed', String(wanted)); };
+      btn.addEventListener('click', () => { set(!wanted); watch('fans'); });
+      return { show: (s: number) => { blades.style.opacity = (0.18 + 0.82 * s).toFixed(2); }, set };
     });
     // the crane: off it stands where it is, on it goes its round along the girder, hoisting at each end
     const railBtn = list.querySelector<HTMLButtonElement>('[data-ctl="rail"]')!;
@@ -83,15 +89,46 @@ function start() {
     });
     // the eye: yours (drag, pinch), or on its own, a new shot every few seconds
     const eyeBtn = list.querySelector<HTMLButtonElement>('[data-ctl="eye"]')!;
-    eyeBtn.addEventListener('click', () => { if (cine || auto) cine = auto = null; else play(); });
+    eyeBtn.addEventListener('click', () => { if (cine || auto) letGo(); else play(); });
     let eyeWas: boolean | null = null;
+    // the sound: off until this symbol turns it on (and off again). Nothing is made until then. (?sound: on from the
+    // first press anywhere, as a page may not make a sound before one)
+    const soundBtn = list.querySelector<HTMLButtonElement>('[data-ctl="sound"]')!;
+    let soundOn = query.has('sound');
+    soundBtn.setAttribute('aria-pressed', String(soundOn));
+    const unlock = () => {
+      if (!soundOn) return;
+      if (!sound) { try { sound = new Sound(); } catch { return; } }
+      sound.muted = false;
+      if (!sound.running && !document.hidden) sound.ac.resume().catch(() => {});
+    };
+    for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlock, { capture: true });
+    soundBtn.addEventListener('click', () => {
+      soundOn = !soundOn;
+      soundBtn.setAttribute('aria-pressed', String(soundOn));
+      if (soundOn) unlock();
+      else if (sound) {
+        sound.muted = true;
+        // (faded out, then it stops working altogether until it is turned on again)
+        const was = sound;
+        setTimeout(() => { if (!soundOn) was.ac.suspend().catch(() => {}); }, 1500);
+      }
+    });
+    // (and quiet while the page is not looked at)
+    document.addEventListener('visibilitychange', () => {
+      if (!sound) return;
+      if (document.hidden) sound.ac.suspend().catch(() => {});
+      else if (soundOn) sound.ac.resume().catch(() => {});
+    });
     return {
       /** the trolley's symbol goes along its line with the trolley */
       rail(along: number) { car.setAttribute('transform', `translate(${(along * 6).toFixed(2)} 0)`); },
       /** pressed while the eye is on its own (the opening, or the shots after) */
       eye(own: boolean) { if (own !== eyeWas) eyeBtn.setAttribute('aria-pressed', String((eyeWas = own))); },
       /** the fan's symbol follows the shutters: its blades fade as they shut */
-      fans(end: number) { fanBtns[0](end); },
+      fans(end: number) { fanBtns[0].show(end); },
+      /** the fans' shutters open, whatever they were */
+      fansOpen() { fanBtns[0].set(true); },
       /** the symbol follows the shutter: the rays under the roof's line come as it opens */
       roof(open: number, wanted: boolean) {
         light.style.opacity = (0.22 + 0.78 * open).toFixed(2);
@@ -132,6 +169,8 @@ function start() {
   post.insert(dof, 1);
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100); // the debug panel's iso: same eye, no perspective
   let eye: THREE.Camera = camera;
+  let ready = false;
+  let resK = 1; // how much of the pixel budget is drawn (pace, below)
   // the opening: from well below and off to the side, looking up at the pod and past it into the dark of a hall
   // shut down, as it fades in; a moment, and the roof's shutter rolls up, the eye turning slowly. A touch, a drag or the
   // wheel and the eye is yours
@@ -147,6 +186,9 @@ function start() {
   // the side, low, which came right before the landing and was nearly the landing's own angle)
   const BACK: Shot = { yaw: Math.PI + 0.7, pitch: -0.45, radius: 6.5, target: new THREE.Vector3(0, 1.2, 0) }; // its back, the machinery and its lamps
   const ABOVE: Shot = { yaw: 2.4, pitch: 0.6, radius: 6.5, target: new THREE.Vector3(0, 0.9, -0.2) }; // from above, down on its top and the mount: the opposite of where it lands
+  // where a tap on the pod sends the eye: in front of it, a little to the door's side, level, all of the pod in the
+  // picture with room round it (not close on the door: you want to see what you are about to pull at)
+  const FRONT: Shot = { yaw: 0.26, pitch: 0.05, radius: 6.3, target: new THREE.Vector3(0.1, 0.22, 0) };
   const LAND: Shot = { yaw: -0.51, pitch: -0.38, radius: 9, target: new THREE.Vector3(0.9, 0.64, -0.8) };
   // each a shot: from, to, how long, eased at both ends (the opening), even (the cuts) or eased only into its end
   type Take = { from: Shot; to: Shot; s: number; ease: 'both' | 'even' | 'end'; fit?: boolean };
@@ -209,6 +251,24 @@ function start() {
     at(0.6, 0.35, 5.5, 0, 0.3, 0, 0.8), // from its front right, above, half way in
     fly([4.5, -2, -11], [-1.5, -1.5, -11.5], [0, 0.6, 0], 1.35, 40), // passing behind it, low
   ];
+  // The moving ones and the far ones are slower and longer: the same way gone in half as long again, a far view
+  // held a third longer. (Close, a shot is over in a second and a half and that is right; far off or on the
+  // move, three or four seconds was a glimpse.)
+  for (const a of AUTO) a.s *= a.fly ? 1.5 : a.radius >= 9 ? 1.35 : 1;
+  // And the hall on its own, the pod not in it: the roof, the fans, a hoist, the steel going off into the dark.
+  // Slow, six or seven seconds each, spread through the round
+  const HALL: [number, Auto][] = [
+    // (from well back, not close on them: the thing small in the hall, the eye kept on it all the same)
+    [4, fly([-8, 0, -8], [8, 0, -8], [0, 50, -72], 2.2, 42)], // across the hall, the eye on the end wall's fans high up
+    [9, fly([6, -2, 16], [6, -2, 2], [-10, 75, -20], 2.3, 55)], // from low down, looking up at the roof: the glass in its bands, the trusses
+    [14, fly([30, -8, 12], [30, 0, 12], [15.7, -2, -1.2], 2.2, 40)], // rising, off to one side of a hoist's mast, its cage on it
+    // (one down into the dark under everything was tried, twice: a black picture)
+    [21, fly([-18, 6, 12], [-18, 6, 2], [-60, 14, -34], 2.2, 38)], // drifting, the eye into the steel: tower behind tower, the lamps far off
+    [26, fly([-6, 14, 10], [6, 14, 10], [-40, 78, -10], 2.3, 48)], // along under the roof, far below it, towards the shutter's end
+    [31, fly([5, -6, -10], [-5, -6, -10], [0, 53, -72], 2.0, 34)], // the middle fan from under the pod's height, the blades going round
+  ];
+  const OF_HALL = new Set(HALL.map(([, a]) => a)); // (and while one of these is on, the hall's fine steel is drawn)
+  HALL.reverse().forEach(([i, a]) => AUTO.splice(i, 0, a));
   // And when one of the hall's machines is set going while the eye is on its own, it looks: a cut at once, and
   // the next three shots have it in the picture, before the round goes on. Not close on it, the other way: wide,
   // the pod still there, so that what happens is seen and no more is made of it than that.
@@ -283,7 +343,18 @@ function start() {
     cutNow = true;
   };
   // (it goes on from where the round had got to, not from its first shot again)
-  const play = () => { queue = []; auto = { t: 0, i: next((roundAt + 1) % AUTO.length), n: 0, q: null }; anchor.copy(carry); cutNow = true; };
+  // (and from a clean start: whatever had the eye is let go of. Pressed while the eye was looking in, the look in
+  // went on under the shots, its long lens and its focus on the screen with it; pressed while it was on its way to
+  // the door after a tap, that move ended the shots again the next frame)
+  const play = () => {
+    peek = null;
+    goal = null;
+    vyaw = vpitch = 0;
+    queue = [];
+    auto = { t: 0, i: next((roundAt + 1) % AUTO.length), n: 0, q: null };
+    anchor.copy(carry);
+    cutNow = true;
+  };
   const watch = (what: keyof typeof SEE) => {
     if (!auto) return; // (the eye is yours, or the opening is on: it is not taken)
     // three of them: the ones not seen for longest
@@ -301,13 +372,33 @@ function start() {
   const SCREEN_AT = new THREE.Vector3(0.06, 0.2, -0.08); // where the screen is, stood on end: a metre tall
   const PEEK_AT = new THREE.Vector3(0.06, -0.02, -0.05); // what the eye looks at: low on it, over the line being typed
   let peek: null | { t: number; yaw: number; pitch: number; radius: number; target: THREE.Vector3; fov: number } = null;
-  const peekStart = () => { cine = auto = null; goal = null; peek = { t: 0, yaw, pitch, radius, target: target.clone(), fov: camera.fov }; };
+  // The eye's own distance is taken through its own lens, 40 degrees: drawn through any other, it stands as far off
+  // as frames the target the same. A shot's long lens let go of widens back to 40 over a moment, and the eye moving
+  // in at the same time had the two at odds: the widening ate the start of the move, which seemed to begin slowly,
+  // nothing happening, and then pull in. Now the widening comes with a step in that keeps the pod its size: all
+  // that is seen is the move. (The shots and the look in keep their own distances: `dist`)
+  const T20 = Math.tan(THREE.MathUtils.degToRad(20));
+  const reach = () => Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / T20;
+  /** the eye given back, from just where it is */
+  const letGo = () => {
+    if (auto || peek) {
+      // (a shot standing still had it on where the crane had the pod at its cut, not where it is now)
+      if (auto && shown().fixed) target.add(anchor).sub(carry);
+      radius *= reach();
+    }
+    cine = auto = peek = null;
+  };
+  const peekStart = () => { cine = auto = null; goal = null; peek = { t: 0, yaw, pitch, radius: radius / reach(), target: target.clone(), fov: camera.fov }; };
   // held in the hand, the close shots: the eye wanders a little and breathes (?hand=0 off, ?hand=2 twice as much)
   const HAND = Math.max(0, +(query.get('hand') ?? 1));
   let sway = 0;
   // (?debug skips it: the roof open, the eye on the pod, no fade)
   const QUICK = query.has('debug');
-  let cine: null | { t: number; on: boolean; cue: number } = QUICK ? null : { t: 0, on: false, cue: 0 }; // (on once the scene is there)
+  let cine: null | { t: number; on: boolean } = QUICK ? null : { t: 0, on: false }; // (on once the scene is there)
+  // how many of the opening's cues have been given. They are not the opening's to lose: cut it short, with a
+  // press before it has begun even, and what it had still to set going is set going at once (the roof opens,
+  // the fans run): the hall is not left shut and dark because you were quick
+  let cuesDone = QUICK ? CUES.length : 0;
   const target = (QUICK ? LAND : SHOT).target.clone();
   // the view people get, as the hall picture has it: from below, looking up at the pod's left side and front
   const home = new THREE.Vector3(0.1, 0.15, 0);
@@ -320,7 +411,8 @@ function start() {
   let radius = QUICK ? LAND.radius : SHOT.radius;
   let homeRadius = 7.5;
   // a view the camera is easing to (the debug panel's), null while it is yours
-  let goal: null | { yaw: number; pitch: number; radius: number; target: THREE.Vector3 } = null;
+  // (`rate`: how fast the eye goes there, per second; 6 unless said, which is the debug panel's snap)
+  let goal: null | { yaw: number; pitch: number; radius: number; target: THREE.Vector3; rate?: number; tap?: boolean } = null;
   const NUDGE = 0.06; // it is heavy: how far a hand can lean it, radians
   let still = true; // the debug panel's hold still: no swing, no crane round; on from the start
   const podRest = new THREE.Quaternion(); // how the pod hangs, askew, as it comes from Blender
@@ -361,7 +453,7 @@ function start() {
   // the other, heavy, against the girder's ends; the hoist lets the pod back down to its rest as you go
   const END = 10; // the trolley's travel along the girder, either way
   const DOCK = 9;
-  let hand: null | { push: number; v: number } = null;
+  let hand = null as null | { push: number; v: number }; // (nothing links it now: it was linked through pods.ts, which is gone with the twin)
   let doorFree = false; // in the dock: the door opens on its own
   const carry = new THREE.Vector3(); // where the crane has the pod: along the girder (x), up (y)
   let carryWas = 0, carryWas2 = 0; // along, the steps before: how hard the trolley pulls
@@ -452,18 +544,28 @@ function start() {
   };
   let blood: Blood | null = null;
   let screen: Screen | null = null; // what is in there (screen.ts)
+  let dayWas = 0, fansWas = 1; // (how far the shutters had got last frame: the sound hears them move)
+  const v3s = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  // what makes a sound of its own where it is (sound.ts): the pod, the end wall's fans, the hoists' cages, the roof
+  let places: Place[] = [];
+  const cageWas: number[] = [];
   const restInverse = new THREE.Matrix4(); // the pod as it hangs at rest, inverted: the look in is written in that frame
-  let bloodAt: THREE.Object3D | null = null; // where it drips from: the end of the run down the door's seam
-  let others: ReturnType<typeof pods> | null = null;
+  let bloodAt: THREE.Object3D | null = null; // where it drips from: the lowest point of the pod's edge under the door's corner
   let raysPass: Rays | null = null;
-  const inside = new THREE.PointLight(0xff2410, 1.6, 1.6, 2);
+  const inside = new THREE.PointLight(0xff2410, 1.6, 2.4, 2);
+  // the lamp it comes from: a red bar under the pod's ceiling (it was a light at the pod's middle with nothing to see)
+  const lamp = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.025, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x060606, roughness: 0.6, emissive: 0xff2410, emissiveIntensity: 0 }),
+  );
+  GLOWING.push({ material: lamp.material, gain: 2.5 });
   /** something in there breathing, slowly: in for two and a half seconds, out for four; 0 out, 1 in */
   const heart = (t: number) => {
     const u = (t % 6.5) / 6.5;
     const w = u < 0.38 ? (u / 0.38) * 0.5 : 0.5 + ((u - 0.38) / 0.62) * 0.5;
     return (0.5 - 0.5 * Math.cos(2 * Math.PI * w)) ** 1.4;
   };
-  const GLOW = { rest: 0.06, beat: 2.2 }; // how bright the seams and the window, breathed out and in
+  const GLOW = { rest: 0.06, beat: 2.2 }; // how bright the window and the lamp in there, breathed out and in
 
   const Y = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion();
@@ -529,12 +631,24 @@ function start() {
     swing.updateWorldMatrix(true, true);
     twist.attach(pod);
     podRest.copy(pod.quaternion);
-    inside.position.copy(podCentre);
-    pod.add(inside);
+    // under the ceiling: straight up from the pod's middle to the first of its own shell
+    {
+      pod.updateWorldMatrix(true, true);
+      const from = podCentre.clone().applyMatrix4(pod.matrixWorld);
+      const up = new THREE.Vector3(0, 1, 0).transformDirection(pod.matrixWorld);
+      const shell = (o: THREE.Object3D) => o === pod || (o.parent === pod && /^pod/.test(o.name));
+      const hit = new THREE.Raycaster(from, up, 0.05, 3).intersectObject(pod, true).find((h) => shell(h.object));
+      const top = hit ? pod.worldToLocal(hit.point.clone()) : podCentre.clone().setY(podCentre.y + podRadii.y * 0.6);
+      lamp.position.copy(top).setY(top.y - 0.03);
+      inside.position.copy(top).setY(top.y - 0.14);
+      pod.add(lamp, inside);
+    }
     // nobody in there: the wrapped thing and its straps are in the model still, and not shown
     pod.traverse((o) => { if (/^(body|strap[._]?\d+)$/.test(o.name)) o.visible = false; });
     // the screen in there, on what held it, turned a little towards the door's opening (placed in the world, then hung on the pod)
     restInverse.copy(pod.matrixWorld).invert();
+    // the door's two lamps, red until the eye first goes to the door
+    if (door) lamps = doorLamps(door);
     screen = new Screen();
     screen.mesh.position.copy(SCREEN_AT);
     screen.mesh.rotation.y = 0.3;
@@ -563,9 +677,6 @@ function start() {
       doorRest.copy(door.quaternion);
       localBox(door).getCenter(doorCom);
       doorArm2 = Math.max(0.01, doorCom.x * doorCom.x + doorCom.z * doorCom.z);
-      const box = localBox(door);
-      DOOR_GLOW.lo.value.copy(box.min);
-      DOOR_GLOW.hi.value.copy(box.max);
       // open is the way that takes the door away from the pod
       const far = (sign: number) => {
         door!.quaternion.copy(doorRest).multiply(q.setFromAxisAngle(Y, sign * 0.4));
@@ -586,38 +697,46 @@ function start() {
       cables.push(cable);
       scene.add(cable.mesh);
     });
-    if (hall) {
-      const h = hall;
-      others = pods({
-        scene, pod,
-        podAt: podCentre.clone().applyMatrix4(pod.matrixWorld),
-        spans: h.spans,
-        lifts: h.lifts,
-        crane: {
-          link: () => { hand = { push: 0, v: 0 }; },
-          push: (d) => { if (hand) hand.push = d; },
-          at: () => carry.x,
-          speed: () => hand?.v ?? 0,
-          dock: DOCK,
-          end: END,
-        },
-      });
-    }
+    // (their maps drawn when the frame says: every other one)
+    hall.podSun.shadow.autoUpdate = hall.roof.shadow.autoUpdate = false;
+    hall.liftsRun(true); // (the hoists ride up and down: they had stood still, waiting for a cue never given)
+    places = [
+      { kind: 'pod', at: { x: 0, y: 0, z: 0 } },
+      ...hall.fans.list.map((f) => ({ kind: 'fan' as const, at: f.at })),
+      ...hall.cages.map((c) => ({ kind: 'cage' as const, at: c })),
+      { kind: 'roof', at: { x: 0, y: 0, z: 0 } },
+    ];
+    // (this is the only pod in the hall: its twin, which hung from a trolley under the next girder, is gone)
     // the roof's shutter darkens the sun wherever it is: every lit material takes its uniforms
     shareCover(scene, hall.spare);
-    // the page comes up black; once all of it is there and drawn (two frames, the shaders built), it fades in
     if (QUICK) { hall.roofSet(true); document.querySelector('.fade')?.remove(); }
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      document.querySelector('.fade')?.classList.add('in');
-      if (cine) cine.on = true;
-    }));
     // (one run only, at the door: the other point, under the pod, is left dry)
     bloodAt = drips[0] ?? null;
     if (bloodAt) blood = new Blood(bloodAt);
     if (blood) scene.add(blood.mesh);
 
-    // let the cables fall into place before anyone looks
-    for (let i = 0; i < 400; i++) physics(STEP, 0);
+    // the rest is done in pieces, the main thread let go between them, so the loader's fan keeps turning (a phone
+    // stood still for three seconds when it was all one go): the cables fall into place before anyone looks, the
+    // shaders are built off the thread where the browser can (KHR_parallel_shader_compile), and only then is
+    // anything drawn; two frames more and the black fades
+    void (async () => {
+      const breathe = () => new Promise((r) => setTimeout(r, 0));
+      for (let i = 0; i < 400; i += 25) {
+        for (let j = 0; j < 25; j++) physics(STEP, 0);
+        await breathe();
+      }
+      for (const c of cables) c.skin();
+      await breathe();
+      // the sun's map first (it sets the lights the shaders are built for), then the shaders
+      hall!.prepare(renderer, camera);
+      await breathe();
+      try { await renderer.compileAsync(scene, camera); } catch { /* drawn the old way, the first frame building them */ }
+      ready = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.querySelector('.fade')?.classList.add('in');
+        if (cine) cine.on = true;
+      }));
+    })();
   });
 
   /** push a rope point out of the pod, taken as an ellipsoid */
@@ -653,9 +772,35 @@ function start() {
   let pinch: null | { d: number; r: number } = null;
   const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
   let wasIn = false; // the press came while the eye was looking in: it takes the eye back, it does not start it again
-  canvas.addEventListener('pointerdown', () => { wasIn = !!peek; cine = auto = peek = null; }); // (the eye is yours)
-  canvas.addEventListener('wheel', () => { cine = auto = peek = null; });
+  // While the eye is on its own, only a press on the pod takes it: a press on the hall is let go by. (Any press
+  // took it, and a stray click during a shot of the roof left you holding the eye, looking at the roof.) Once
+  // it is yours, the hall is yours to drag round as before. And the pointer shows which: a hand over the pod
+  /** what of the pod is under (x, y), if any */
+  const podAt = (x: number, y: number) => {
+    if (!pod) return null;
+    ndc.set((x / canvas.clientWidth) * 2 - 1, -(y / canvas.clientHeight) * 2 + 1);
+    ray.setFromCamera(ndc, eye);
+    return ray.intersectObject(pod, true)[0] ?? null;
+  };
+  const overPod = (x: number, y: number) => podAt(x, y) !== null;
+  let missed = false; // this press was on the hall while the eye was on its own: nothing comes of it
+  let downHit: THREE.Intersection | null = null; // the press's own hit on the pod: cast once (88k triangles, on a phone)
   canvas.addEventListener('pointerdown', (e) => {
+    downHit = podAt(e.clientX, e.clientY);
+    missed = !!(cine || auto) && !downHit;
+    if (missed) return;
+    wasIn = !!peek;
+    letGo(); // (the eye is yours)
+  });
+  canvas.addEventListener('wheel', (e) => {
+    missed = !!(cine || auto) && !overPod(e.clientX, e.clientY);
+    if (!missed) letGo();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' && !e.buttons) canvas.classList.toggle('on-pod', overPod(e.clientX, e.clientY));
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (missed) return;
     if (e.pointerType === 'touch') {
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (fingers.size === 2) {
@@ -677,15 +822,18 @@ function start() {
     if (e.button === 2 || e.shiftKey) { grab = 'pan'; return; }
     grab = 'orbit';
     if (!pod) return;
-    ndc.set((e.clientX / canvas.clientWidth) * 2 - 1, -(e.clientY / canvas.clientHeight) * 2 + 1);
-    ray.setFromCamera(ndc, eye);
-    const hit = ray.intersectObject(pod, true)[0];
+    const hit = downHit;
     if (!hit) return;
     downAt.onPod = true;
+    // the eye sets off for the door at once, as the finger comes down, not as it lifts: a press is felt. A drag
+    // stops it where it has got to (pointermove); a tap goes on with it (release)
+    if (!(stuck && !wasIn)) goal = toDoor();
+    sound?.startMusic(); // (something starts playing in there)
     let o: THREE.Object3D | null = hit.object;
     while (o && o !== door) o = o.parent;
     if (o && door && latched) {
       latched = false;
+      sound?.latch();
       open = AJAR;
       vopen = 0.7; // (a pop: it springs out and settles a crack open, the strut holding it)
       blood?.start();
@@ -717,6 +865,8 @@ function start() {
       if (fingers.size >= 2) radius = THREE.MathUtils.clamp((pinch.r * pinch.d) / spread(), 2, 16);
       return;
     }
+    // (a press on the pod that turns into a drag: the eye stops where its way to the door has got it)
+    if (goal?.tap && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) >= 8) goal = null;
     const dx = e.clientX - px;
     const dy = e.clientY - py;
     px = e.clientX;
@@ -747,15 +897,21 @@ function start() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    if (missed) return;
     goal = null;
     radius = THREE.MathUtils.clamp(radius * Math.exp(e.deltaY * 0.001), 2, 16);
   }, { passive: false });
   const release = (e: PointerEvent) => {
     // let go of the door far enough open: it catches
-    if (grab === 'door' && open >= HOLD) stuck = true;
-    // a tap on the pod while its door stands open: the eye goes to look in (further down)
+    if (grab === 'door' && open >= HOLD) { stuck = true; sound?.caught(); }
+    // a tap on the pod: the eye goes to the door, wherever it was and whoever had it (it is not just left where
+    // the shot had it, for you to turn); and if the door stands open, caught, it goes to look in. A tap while it
+    // is looking in brings it back out to the door.
     const tap = downAt && performance.now() - downAt.t < 400 && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8;
-    if (tap && downAt!.stuck && downAt!.onPod && !wasIn && e.type === 'pointerup') { stuck = true; lookIn(); }
+    if (tap && downAt!.onPod && e.type === 'pointerup') {
+      if (downAt!.stuck && !wasIn) { stuck = true; lookIn(); }
+      else { goal = toDoor(); doorSeen(1400); }
+    }
     downAt = null;
     grab = null;
     fingers.delete(e.pointerId);
@@ -764,9 +920,11 @@ function start() {
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
 
-  const lookIn = () => peekStart();
+  const lookIn = () => { peekStart(); doorSeen(2500); };
+  /** the move to the door: fast off the mark, slower and slower in (no easing in: it goes the moment it is asked) */
+  function toDoor() { return { yaw: FRONT.yaw, pitch: FRONT.pitch, radius: FRONT.radius * fit(), target: FRONT.target.clone(), rate: 3, tap: true }; }
   // dev only: a look at the state from the console
-  if (import.meta.env.DEV) Object.assign(window, { cocoon: () => ({ grab, open, vopen, ax, az, tw, doorSign, cables: cables.length, carry: carry.x, hand, doorFree }), __x: () => carry.x, look: (y: number, p: number, r: number) => { goal = null; yaw = y; pitch = p; radius = r; vyaw = vpitch = 0; }, craneAt: (t: number) => { craneTime = t; }, doorAt: (v: number) => { latched = false; open = v; vopen = 0; stuck = v >= HOLD; }, peekAt: (t: number) => { if (!peek) peekStart(); peek!.t = t; }, shotKey: () => (auto ? key(shown()) : cine?.on ? 'cine' : null), shot: (i: number, x = 0.5) => { play(); auto!.i = i; auto!.t = CUT * AUTO[i].s * x; }, see: (what: 'roof' | 'fans' | 'rail', k: number) => { play(); auto!.q = SEE[what][k]; auto!.t = (CUT * auto!.q.s) / 2; }, cineAt: (t: number) => { if (cine) cine.t = t; }, view: (s: { yaw: number; pitch: number; radius: number; target: number[] }) => { goal = null; yaw = s.yaw; pitch = s.pitch; radius = s.radius; target.fromArray(s.target); vyaw = vpitch = 0; }, scene, camera, ao, renderer, post });
+  if (import.meta.env.DEV) Object.assign(window, { sound: () => sound, cocoon: () => ({ grab, open, vopen, ax, az, tw, doorSign, cables: cables.length, carry: carry.x, hand, doorFree }), __x: () => carry.x, look: (y: number, p: number, r: number) => { goal = null; yaw = y; pitch = p; radius = r; vyaw = vpitch = 0; }, craneAt: (t: number) => { craneTime = t; }, doorAt: (v: number) => { latched = false; open = v; vopen = 0; stuck = v >= HOLD; }, peekAt: (t: number) => { if (!peek) peekStart(); peek!.t = t; }, shotKey: () => (auto ? key(shown()) : cine?.on ? 'cine' : null), shot: (i: number, x = 0.5) => { play(); auto!.i = i; auto!.t = CUT * AUTO[i].s * x; }, see: (what: 'roof' | 'fans' | 'rail', k: number) => { play(); auto!.q = SEE[what][k]; auto!.t = (CUT * auto!.q.s) / 2; }, cineAt: (t: number) => { if (cine) cine.t = t; }, view: (s: { yaw: number; pitch: number; radius: number; target: number[] }) => { goal = null; yaw = s.yaw; pitch = s.pitch; radius = s.radius; target.fromArray(s.target); vyaw = vpitch = 0; }, scene, camera, ao, renderer, post });
 
   // ---------- physics, in fixed steps
 
@@ -1060,7 +1218,7 @@ function start() {
     if (!w || !h) return; // not laid out yet, or hidden
     // a budget of pixels: a big retina screen full has 7.5 million, and every pass pays for each; 4.5 million is
     // sharp still, at about half the cost
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, Math.sqrt(4.5e6 / (w * h))));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, Math.sqrt(4.5e6 / (w * h))) * resK);
     renderer.setSize(w, h, false);
     post.setSize(w, h);
     camera.aspect = w / h;
@@ -1079,11 +1237,30 @@ function start() {
   let owed = 0;
   let time = 0;
   let frameMs = 16.7; // smoothed, for the debug readout
+  // the resolution follows the frame rate: a phone that cannot keep up draws fewer pixels (down to 0.8 of them across:
+  // 0.6 was tried, and the roof's glass went to blocks)
+  // until it can, and more again when it has time to spare; not straight back up to a step it was too slow at, but
+  // that is forgotten bit by bit (a slow while, a hitch, is not the phone)
+  let paceMs = 16.7, slowFor = 0, fastFor = 0, calmFor = 0, resCeil = 1.01;
+  const pace = (ms: number, dt: number) => {
+    if (ms > 200) return; // (the page was hidden: not a slow frame)
+    paceMs += (ms - paceMs) * 0.08;
+    slowFor = paceMs > 25 ? slowFor + dt : 0;
+    fastFor = paceMs < 17.6 ? fastFor + dt : 0;
+    calmFor = paceMs < 17.6 ? calmFor + dt : 0;
+    if (calmFor > 15) { resCeil = Math.min(1.01, resCeil + 0.15); calmFor = 0; }
+    if (slowFor > 1 && resK > 0.8) { resCeil = resK; resK = Math.max(0.8, resK * 0.9); slowFor = 0; resize(); }
+    else if (fastFor > 3 && resK < 1 && resK / 0.9 < resCeil - 0.01) { resK = Math.min(1, resK / 0.9); fastFor = 0; resize(); }
+  };
+  let shadowTick = false;
   function frame(now: number) {
     // no more than 60 a second: a 120 Hz screen would draw all of it twice as often, for nothing seen
     if (now - then < 1000 / 62) { requestAnimationFrame(frame); return; }
+    // nothing is drawn until the scene is all there (the loader turning meanwhile)
+    if (!ready) { then = now; requestAnimationFrame(frame); return; }
     frameMs += (now - then - frameMs) * 0.05;
     const dt = Math.min(0.05, (now - then) / 1000);
+    pace(now - then, dt);
     then = now;
 
     if (grab !== 'orbit') {
@@ -1093,10 +1270,10 @@ function start() {
       vpitch *= 0.92;
     }
     // the opening shot, eased from one view to the next (a view from the debug panel ends it)
-    if (goal) cine = auto = peek = null;
+    if (goal) letGo();
     if (cine?.on) {
       cine.t += dt;
-      while (cine.cue < CUES.length && CUES[cine.cue][0] <= cine.t) CUES[cine.cue++][1]();
+      while (cuesDone < CUES.length && CUES[cuesDone][0] <= cine.t) CUES[cuesDone++][1]();
       // which take, and how far into it; a new take is a cut
       let start = 0, k = 0;
       while (k < TAKES.length - 1 && cine.t > start + TAKES[k].s) start += TAKES[k++].s;
@@ -1111,7 +1288,11 @@ function start() {
       target.lerpVectors(tk.from.target, tk.to.target, u);
       vyaw = vpitch = 0;
       // the opening over, the eye stays on its own: on into the shots (a touch and it is yours)
-      if (cine.t > start + tk.s && k === TAKES.length - 1 && cine.cue >= CUES.length) { cine = null; play(); }
+      if (cine.t > start + tk.s && k === TAKES.length - 1 && cuesDone >= CUES.length) { cine = null; play(); }
+    }
+    if (!cine && hall && cuesDone < CUES.length) {
+      while (cuesDone < CUES.length) CUES[cuesDone++][1]();
+      controls.fansOpen();
     }
     let stood: THREE.Vector3 | null = null; // the shot stands still: where the crane had the pod at its cut
     let lens = 40;
@@ -1140,7 +1321,7 @@ function start() {
       if (auto.t >= CUT * shown().s) cut();
       const s = shown();
       // (nearer, or through a longer lens, the same turn is a faster picture: less of it)
-      const rate = (s.radius < 6 ? 0.9 : 1.3) * Math.min(1, (s.fov ?? 40) / 40);
+      const rate = (s.radius < 6 ? 0.9 : s.radius >= 9 ? 0.9 : 1.3) * Math.min(1, (s.fov ?? 40) / 40);
       const x = auto.t / (CUT * s.s); // 0 at the cut, 1 at the next
       seen.set(key(s), clock());
       if (!auto.q) roundAt = auto.i;
@@ -1160,6 +1341,7 @@ function start() {
       vyaw = vpitch = 0;
       if (s.fixed) stood = anchor;
     }
+    hall?.detail(!!auto && OF_HALL.has(shown()));
     // the lens: each shot's own while the eye is on its own, back to the usual one after (eased, not a jump)
     {
       const fov = peek ? lens : auto ? shown().fov ?? 40 : 40;
@@ -1168,7 +1350,7 @@ function start() {
     }
     controls.eye(!!(cine?.on || auto || peek));
     if (goal) {
-      const k = 1 - Math.exp(-dt * 6);
+      const k = 1 - Math.exp(-dt * (goal.rate ?? 6));
       yaw += Math.atan2(Math.sin(goal.yaw - yaw), Math.cos(goal.yaw - yaw)) * k;
       pitch += (goal.pitch - pitch) * k;
       radius += (goal.radius - radius) * k;
@@ -1178,7 +1360,8 @@ function start() {
     if (!auto && !peek) pitch = THREE.MathUtils.clamp(pitch, -0.85, 0.6); // (on its own it may look straight down, from the girder)
     // the eye goes along with the pod, wherever the crane takes it
     v3.copy(target).add(stood ?? carry);
-    camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(radius).add(v3);
+    const dist = auto || peek ? radius : radius / reach(); // (the eye's own distance is through 40 degrees: above)
+    camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist).add(v3);
     camera.lookAt(v3);
     // held in the hand, when the eye is on its own and close: it wanders slowly, breathes, shakes a very little
     {
@@ -1233,7 +1416,6 @@ function start() {
     hall?.update(time, dt);
     screen?.update(dt, open > 0.2, now / 1000);
     blood?.update(dt, camera.position, (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / canvas.clientHeight);
-    others?.update(dt);
     // the daylight in the haze and the fill come with the open roof (a little of each when shut: the windows)
     if (hall) {
       const day = hall.open;
@@ -1248,14 +1430,39 @@ function start() {
       hall.left.intensity = 1.6 * (0.12 + 0.88 * day);
       hall.right.intensity = 0.9 * (0.12 + 0.88 * day);
     }
-    // the red light inside, breathing: on what it lights in there (through the open door) and out of the seams and window
+    // the red light inside, breathing: on what it lights in there (through the open door) and out of the window
     const beat = heart(time);
     inside.intensity = 1.2 + 7 * beat;
     for (const g of GLOWING) g.material.emissiveIntensity = g.gain * (GLOW.rest + GLOW.beat * beat);
-    if (door) DOOR_GLOW.inv.value.copy(door.matrixWorld).invert();
 
+    // the sound follows the eye: how near the pod, where it is in the picture, how far up the eye looks; and the
+    // shutters as they move
+    if (sound && hall && pod) {
+      v1.copy(podCentre).applyMatrix4(pod.matrixWorld);
+      const dist = camera.position.distanceTo(v1);
+      const pan = v3s[3].copy(v1).project(camera).x;
+      const up = camera.getWorldDirection(v2).y;
+      const day = hall.open, fans = hall.fans.shutter.end;
+      const h = Math.max(dt, 1e-3);
+      // (the door: how open; the opening: how near the eye is to where it would look in from)
+      const door = THREE.MathUtils.clamp(open / 1.3, 0, 1);
+      v2.copy(PEEK_AT).applyMatrix4(m4.multiplyMatrices(pod.matrixWorld, restInverse));
+      const inside = peek ? 1 : 1 - THREE.MathUtils.smoothstep(camera.position.distanceTo(v2), 1.2, 4);
+      const fwd = camera.getWorldDirection(v3s[0]);
+      const right = v3s[1].crossVectors(fwd, camera.up).normalize();
+      places[0].at = v1; // the pod (still where v1 has it)
+      places[places.length - 1].at = v3s[2].set(camera.position.x, hall.roofY, camera.position.z); // the roof, straight up
+      const cages = hall.cages.map((c, i) => { const v = (c.y - (cageWas[i] ?? c.y)) / h; cageWas[i] = c.y; return { at: c, speed: v }; });
+      sound.update(dt, { dist, pan, up, beat, day, fans, roll: hall.rolling, leaf: Math.abs(fans - fansWas) / h / 0.4, door, inside, eye: camera.position, fwd, right, places, cages, doorSpeed: vopen, fanTurns: hall.fans.list.map((f) => f.angle) });
+      dayWas = day;
+      fansWas = fans;
+    }
     ao.enabled = eye === camera && aoOn; // the debug panel's iso goes without, and it can be switched off
     hall?.prepare(renderer, camera);
+    // the pod's sun and the roof's skylight redraw their maps every other frame: the pod swings slowly, and the two
+    // 2048² maps were a sixth of the frame (after the hall's sun is baked, which must not catch them half drawn)
+    shadowTick = !shadowTick;
+    if (shadowTick && hall) { hall.podSun.shadow.needsUpdate = true; hall.roof.shadow.needsUpdate = true; }
     post.render(eye);
     requestAnimationFrame(frame);
   }

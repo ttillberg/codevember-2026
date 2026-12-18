@@ -22,12 +22,13 @@ export function makeDewMaterial(setup: (m: THREE.ShaderMaterial) => void) {
 }
 
 /** A mesh of drops at (x, y, z, radius) quadruples. */
-export function buildDew(drops: number[], material: THREE.Material) {
+export function buildDew(drops: number[] | Float32Array, material: THREE.Material) {
   const n = drops.length / 4;
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
-  g.setAttribute('iDrop', new THREE.InstancedBufferAttribute(new Float32Array(drops), 4));
+  const arr = drops instanceof Float32Array ? drops : new Float32Array(drops);
+  g.setAttribute('iDrop', new THREE.InstancedBufferAttribute(arr, 4));
   g.instanceCount = n;
   const mesh = new THREE.Mesh(g, material);
   mesh.frustumCulled = false;

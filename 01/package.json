@@ -1,7 +1,7 @@
 {
   "name": "day-01",
   "private": true,
-  "description": "Cut out a Malmö building and fold it up",
+  "description": "Watch paper houses fold into a growing town",
   "type": "module",
   "scripts": {
     "dev": "vite",

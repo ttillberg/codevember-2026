@@ -1,22 +1,19 @@
-// The pouch you hold: a little kraft-paper packet of spores at the bottom of the screen, with the specimen
-// you throw on its label, held like a shooter's weapon. Only the one in hand shows. Swapping (1 to 9 and 0,
-// or the wheel) drops it out of view and brings the next one up, as in Quake; it bobs
-// while you crawl and jerks up when you throw. Shift and a number plants that species' specimen at the sight. Tapping the packet opens the fungarium.
+// The active mushroom in hand, bottom right: shows the rendered 3D specimen you are about to sow or fling
+// instead of a paper packet. Swapping (1 to 9) updates in place with a gentle pop, and each throw gives a
+// quick upward kick. Tapping it opens the fungarium. Shift + digit plants directly at sight.
 import type { FungusKind } from './fungi';
 import { SPECIES, type Species } from './fungarium';
-
-const DOWN = 0.14, UP = 0.22; // seconds to drop out of view, and to come back up
 
 export class Pouch {
   private el: HTMLElement;
   private hold: HTMLElement;
+  private kickEl: HTMLElement;
   private pic: HTMLElement;
-  private label: HTMLElement;
+  private nameEl: HTMLElement;
   private thumbs = new Map<FungusKind, string>();
-  private wheelAt = 0;
   private shown: FungusKind;
-  private drop = 0; // 0 in hand .. 1 out of view
   private kickT = 0;
+  private lastTransform = '';
   selected: FungusKind = 'funnel';
 
   constructor(private onSelect: (kind: FungusKind) => void, private onPlant: (s: Species) => void, private blocked: () => boolean, private onOpen: () => void) {
@@ -24,24 +21,15 @@ export class Pouch {
     this.el = document.createElement('div');
     this.el.className = 'pouch';
     this.el.innerHTML = `
-      <button class="hold" type="button" aria-label="Spores in hand; tap for the fungarium, to pick another kind">
-        <svg class="paper" viewBox="0 0 120 160" aria-hidden="true">
-          <defs>
-            <linearGradient id="kraft" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#c49a62" /><stop offset="0.55" stop-color="#a87d48" /><stop offset="1" stop-color="#8a6236" />
-            </linearGradient>
-          </defs>
-          <path d="M8 22 L112 20 L116 156 Q60 162 4 157 Z" fill="url(#kraft)" />
-          <path d="M8 22 L112 20 L113 40 Q60 44 7 41 Z" fill="#000" opacity="0.14" />
-          <path d="M7 41 Q60 44 113 40" fill="none" stroke="#f4e6c8" stroke-opacity="0.35" stroke-width="1" />
-          <path d="M60 21 C 58 10, 70 6, 76 12 M60 21 C 62 10, 48 4, 44 11" fill="none" stroke="#e8dcc0" stroke-width="1.6" stroke-linecap="round" />
-        </svg>
-        <span class="label"><span class="pic"></span><b></b><i></i><kbd></kbd></span>
+      <button class="hold" type="button" aria-label="Active mushroom; tap to open the fungarium and pick another species">
+        <span class="kick"><span class="specimen"><span class="pic"></span></span></span>
+        <span class="caption"><b></b><span class="range"><kbd>1</kbd><span class="dash">-</span><kbd>9</kbd></span></span>
       </button>`;
     this.hold = this.el.querySelector('.hold')!;
+    this.kickEl = this.el.querySelector('.kick')!;
     this.pic = this.el.querySelector('.pic')!;
-    this.label = this.el.querySelector('.label')!;
-    this.hold.addEventListener('click', () => this.onOpen()); // the packet opens the fungarium, to pick another
+    this.nameEl = this.el.querySelector('.caption b')!;
+    this.hold.addEventListener('click', () => this.onOpen());
     document.body.appendChild(this.el);
     this.paint();
 
@@ -55,13 +43,6 @@ export class Pouch {
       if (e.shiftKey) this.onPlant(s);
       else this.pick(s.kind, true);
     });
-    addEventListener('wheel', (e) => {
-      if (this.blocked() || Math.abs(e.deltaY) < 4) return;
-      const now = performance.now();
-      if (now - this.wheelAt < 140) return; // one notch, one swap
-      this.wheelAt = now;
-      this.cycle(e.deltaY > 0 ? 1 : -1);
-    }, { passive: true });
   }
 
   /** The specimens, once the fungarium has drawn them. */
@@ -70,19 +51,13 @@ export class Pouch {
     this.paint();
   }
 
-  private cycle(dir: number) {
-    const n = SPECIES.length;
-    const i = SPECIES.findIndex((s) => s.kind === this.selected);
-    this.pick(SPECIES[(i + dir + n) % n].kind, true);
-  }
-
   /** Take another kind in hand; `tell` passes it on (not when the fungarium is the one telling us). */
   pick(kind: FungusKind, tell: boolean) {
     this.selected = kind;
     if (tell) this.onSelect(kind);
   }
 
-  /** A throw: the packet jerks up. */
+  /** A throw: the mushroom kicks up. */
   kick() { this.kickT = 1; }
 
   private paint() {
@@ -90,24 +65,25 @@ export class Pouch {
     const s = SPECIES[i];
     const url = this.thumbs.get(s.kind);
     this.pic.style.backgroundImage = url ? `url(${url})` : '';
-    (this.label.querySelector('b') as HTMLElement).textContent = s.sv;
-    (this.label.querySelector('i') as HTMLElement).textContent = s.latin;
-    (this.label.querySelector('kbd') as HTMLElement).textContent = String((i + 1) % 10);
+    this.pic.classList.toggle('ready', !!url);
+    this.nameEl.textContent = `${i + 1} - ${s.en}`;
   }
 
-  /** Every frame: the swap, the bob while crawling (`phase` the gait, `walking` 0..1), the throw's jerk. */
-  update(dt: number, phase: number, walking: number) {
-    // swap: down while what shows is not what is selected, the label changes out of view, then up
+  /** Every frame: instant swap in place (gentle pop, never disappears off-screen) and throw kick. */
+  update(dt: number, _phase = 0, _walking = 0) {
     if (this.shown !== this.selected) {
-      this.drop = Math.min(1, this.drop + dt / DOWN);
-      if (this.drop >= 1) { this.shown = this.selected; this.paint(); }
-    } else this.drop = Math.max(0, this.drop - dt / UP);
-    const d = this.shown !== this.selected ? this.drop * this.drop : this.drop ** 3; // falls away, pops up and settles
+      this.shown = this.selected;
+      this.paint();
+      this.kickT = Math.max(this.kickT, 0.55);
+    }
     this.kickT = Math.max(0, this.kickT - dt * 3.2);
     const k = Math.sin(Math.min(1, this.kickT) * Math.PI) * this.kickT;
-    // the bob of a hand carried by six quick legs: a small figure eight
-    const bx = Math.sin(phase) * 3 * walking, by = Math.abs(Math.cos(phase)) * 3 * walking;
-    this.hold.style.transform =
-      `translate(${bx.toFixed(2)}px, calc(${(d * 115).toFixed(2)}% + ${(by - k * 18).toFixed(2)}px)) rotate(${(-4 + k * 5 + bx * 0.4).toFixed(2)}deg)`;
+    const tf = k === 0
+      ? 'translate3d(0,0,0)'
+      : `translate3d(0, ${(-k * 14).toFixed(2)}px, 0) rotate(${(k * 4).toFixed(2)}deg)`;
+    if (tf !== this.lastTransform) {
+      this.lastTransform = tf;
+      this.kickEl.style.transform = tf;
+    }
   }
 }

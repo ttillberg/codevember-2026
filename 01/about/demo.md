@@ -1,12 +1,9 @@
 ---
-query:
-warmup: 8000
+query: ?water=1
+warmup: 120000
 seconds: 10
+xseconds: 30
 ---
-# 01 / Fold, demo
+# 01 / Fold
 
-How to show this day off in ten seconds: what the clip on the index plays. `pnpm grab 01 --clip` reads this file (see `scripts/clip.mjs`). Coordinates are in a 1200 × 1200 viewport.
-
-```steps
-wait 1000
-```
+Paper houses spiral down and fold into a growing town. Let the town build for two minutes before capturing the daylight preview.

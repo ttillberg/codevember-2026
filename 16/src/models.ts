@@ -21,6 +21,86 @@ const params = new URLSearchParams(location.search);
 const procedural = (k: ModelKind) => params.has('procfungi') || params.has(`proc${k}`);
 
 const loading = new Map<ModelKind, Promise<THREE.BufferGeometry | null>>();
+const loadingLods = new Map<ModelKind, Promise<[THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] | null>>();
+
+/**
+ * Spatial vertex-cluster decimation that preserves EVERY vertex attribute (`_part`, `uv`, `uv1`, `normal`)
+ * AND all 6 morph target position/normal arrays identically, keeping silhouettes, seams, and growth blends intact.
+ */
+function decimateModel(src: THREE.BufferGeometry, cellScale: number): THREE.BufferGeometry {
+  const posAttr = src.getAttribute('position') as THREE.BufferAttribute;
+  const partAttr = src.getAttribute('_part') as THREE.BufferAttribute | undefined;
+  const uvAttr = src.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  src.computeBoundingBox();
+  const bb = src.boundingBox!;
+  const extent = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z, 1e-4);
+  const invEps = 1 / (extent * cellScale);
+  const vCount = posAttr.count;
+
+  const cellToRep = new Map<string, number>();
+  const oldToNew = new Int32Array(vCount);
+  const keptOld: number[] = [];
+
+  for (let i = 0; i < vCount; i++) {
+    const qx = Math.round(posAttr.getX(i) * invEps);
+    const qy = Math.round(posAttr.getY(i) * invEps);
+    const qz = Math.round(posAttr.getZ(i) * invEps);
+    const qp = partAttr ? Math.round(partAttr.getX(i) * 20) : 0;
+    // Keep UV wrap seam separate so `around` never interpolates backward across 0..1
+    const v = uvAttr ? uvAttr.getY(i) : 0.5;
+    const seam = v > 0.94 ? 2 : v < 0.06 ? 1 : 0;
+    const key = `${qx},${qy},${qz},${qp},${seam}`;
+    let rep = cellToRep.get(key);
+    if (rep === undefined) {
+      rep = keptOld.length;
+      cellToRep.set(key, rep);
+      keptOld.push(i);
+    }
+    oldToNew[i] = rep;
+  }
+
+  const srcIdx = src.index;
+  const triCount = srcIdx ? Math.floor(srcIdx.count / 3) : Math.floor(vCount / 3);
+  const outIdx: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    const i0 = srcIdx ? srcIdx.getX(t * 3) : t * 3;
+    const i1 = srcIdx ? srcIdx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = srcIdx ? srcIdx.getX(t * 3 + 2) : t * 3 + 2;
+    const a = oldToNew[i0], b = oldToNew[i1], c = oldToNew[i2];
+    if (a === b || b === c || c === a) continue;
+    outIdx.push(a, b, c);
+  }
+
+  // Fallback if cellScale collapsed everything (never expected with our scales)
+  if (outIdx.length === 0) return src;
+
+  const remapAttr = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+    const itemSize = attr.itemSize;
+    const dst = new Float32Array(keptOld.length * itemSize);
+    for (let k = 0; k < keptOld.length; k++) {
+      const oi = keptOld[k];
+      const base = k * itemSize;
+      dst[base] = attr.getX(oi);
+      if (itemSize > 1) dst[base + 1] = attr.getY(oi);
+      if (itemSize > 2) dst[base + 2] = attr.getZ(oi);
+      if (itemSize > 3) dst[base + 3] = attr.getW(oi);
+    }
+    return new THREE.BufferAttribute(dst, itemSize, attr.normalized);
+  };
+
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(src.attributes)) {
+    out.setAttribute(name, remapAttr(attr));
+  }
+  out.morphTargetsRelative = src.morphTargetsRelative;
+  if (src.morphAttributes.position) out.morphAttributes.position = src.morphAttributes.position.map((a) => remapAttr(a));
+  if (src.morphAttributes.normal) out.morphAttributes.normal = src.morphAttributes.normal.map((a) => remapAttr(a));
+  if (src.morphAttributes.color) out.morphAttributes.color = src.morphAttributes.color.map((a) => remapAttr(a));
+  out.setIndex(outIdx);
+  out.computeBoundingSphere();
+  return out;
+}
+
 /** A model's geometry, loaded once and shared (null if it could not be had: the procedural one stays). */
 export function loadModel(kind: ModelKind) {
   if (procedural(kind)) return Promise.resolve(null);
@@ -35,8 +115,26 @@ export function loadModel(kind: ModelKind) {
   }
   return p;
 }
+
+/** Load and cache a 3-tier LOD triplet [Close, Mid, Far] for a GLB mushroom model (preserving all 6 morph targets). */
+export function loadModelLods(kind: ModelKind) {
+  let p = loadingLods.get(kind);
+  if (!p) {
+    p = loadModel(kind).then((src) => {
+      if (!src) return null;
+      return [src, decimateModel(src, 0.022), decimateModel(src, 0.056)] as [
+        THREE.BufferGeometry,
+        THREE.BufferGeometry,
+        THREE.BufferGeometry,
+      ];
+    });
+    loadingLods.set(kind, p);
+  }
+  return p;
+}
+
 /** all of them, in */
-export const loadModels = () => Promise.all(MODEL_KINDS.map(loadModel));
+export const loadModels = () => Promise.all(MODEL_KINDS.map(loadModelLods));
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
