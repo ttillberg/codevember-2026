@@ -1017,7 +1017,7 @@ renderer.setAnimationLoop(now => {
   if (waterEnabled) ground.position.y = water.level - 6;
   water.update(time, night, view, waterEnabled, centerY, inspect.active);
   if (!paused && !inspect.active) craft.advanceThrows(dt);
-  craft.update(time, waterEnabled, water.heightAt, centerY, d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), camera.aspect);
+  craft.update(time, waterEnabled, water.heightAt, centerY, d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), camera.aspect, dusk);
   // Reuse transforms and
   // visibility only while both the town and the camera remain stationary.
   const dynamic = inspect.active || waterEnabled || dusk !== Number(night);
