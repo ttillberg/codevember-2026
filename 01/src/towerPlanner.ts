@@ -7,10 +7,13 @@ export const towerSpin = 0.0475; // radians per second
 
 // Share the opening move with the worker so sheets enter above the wider frame.
 export const horizon = THREE.MathUtils.degToRad(.7);
-const openingDuration = 24;
+function openingDuration(mobile = false) { return mobile ? 3 : 5; }
+export function openingProgress(seconds: number, mobile = false) {
+  return THREE.MathUtils.smoothstep(seconds, 0, openingDuration(mobile));
+}
 export function frontDistance(seconds: number, mobile = false) {
   const townView = 46;
-  return THREE.MathUtils.lerp(mobile ? 94 : 98, townView, THREE.MathUtils.smoothstep(seconds, 0, openingDuration));
+  return THREE.MathUtils.lerp(mobile ? 94 : 98, townView, openingProgress(seconds, mobile));
 }
 
 export type Template = {
@@ -85,7 +88,7 @@ export function towerPlanner(seed: number, houses: Template[], emit: (index: num
       const { path, radius } = h.routesInFlight[foldIndex];
       glide.entry = topEntry(yaw, approach, d, plannedFocus,
         camera.fov, camera.aspect, radius, lane, depth);
-      if (camera.pitch === undefined && planned < openingDuration) {
+      if (camera.pitch === undefined && planned < openingDuration(camera.mobile)) {
         const opening = frontDistance(planned, camera.mobile) * camera.zoom / Math.min(1, camera.aspect);
         // The tilted approach puts the sheet farther back than its lane.
         const actualDepth = glide.entry.x * Math.sin(yaw) + glide.entry.z * Math.cos(yaw);
