@@ -27,7 +27,6 @@ import { buildOrigamiHouseRig, createOrigamiMaterials, PAPER_THICK, type Origami
 
 // Choose once at launch so rotation never rebuilds the town.
 const mobile = matchMedia('(pointer: coarse), (max-width: 700px)').matches;
-document.body.classList.toggle('mobile-town', mobile);
 const params = new URLSearchParams(location.search);
 const debug = params.has('debug') && !['0', 'false', 'off'].includes(params.get('debug')!);
 document.body.classList.toggle('debug', debug);
@@ -56,7 +55,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.25, 350);
 const theme = document.querySelector<HTMLButtonElement>('#theme')!;
-let night = options.get('day') === '0';
+let night = params.get('day') === '0';
 const lampStrength = { value: 1 };
 const lampClock = { value: new THREE.Vector2() }; // current time, last nightfall
 // Render straight to the antialiased canvas with fixed exposure.
