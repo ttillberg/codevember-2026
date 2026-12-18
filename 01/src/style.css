@@ -35,7 +35,7 @@ body {
   height: 100%;
   display: block;
   touch-action: none;
-  cursor: grab;
+  cursor: pointer;
 }
 
 #c.orbiting {
@@ -97,6 +97,11 @@ body {
 }
 
 .plate i {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+  gap: 0.4em;
   margin-top: 6px;
   font-style: normal;
   font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -106,6 +111,7 @@ body {
   text-transform: uppercase;
   color: var(--ink);
 }
+
 
 .plate a.home {
   pointer-events: auto;
@@ -301,6 +307,59 @@ body {
   flex-shrink: 0;
 }
 
+.sound-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(28, 28, 28, 0.48);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin-right: -4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.sound-btn:hover {
+  color: var(--ink);
+  background: rgba(28, 28, 28, 0.06);
+}
+
+.sound-btn:active {
+  transform: scale(0.92);
+}
+
+.sound-btn[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.sound-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound-btn .sound-icon-on {
+  display: none;
+}
+
+.sound-btn[aria-pressed='true'] .sound-icon-off {
+  display: none;
+}
+
+.sound-btn[aria-pressed='true'] .sound-icon-on {
+  display: block;
+}
+
 .swatch-group {
   display: flex;
   align-items: center;
@@ -477,6 +536,10 @@ body {
   background: rgba(28, 28, 28, 0.05);
 }
 
+.debug-seg-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .debug-seg-3 {
   grid-template-columns: repeat(3, 1fr);
 }
@@ -514,6 +577,106 @@ body {
   height: 1px;
   background: var(--border);
   margin: 1px 0;
+}
+
+.debug-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.debug-section-head em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.debug-curve-box {
+  width: 100%;
+  height: 58px;
+  border-radius: 8px;
+  border: 1px solid rgba(28, 28, 28, 0.12);
+  background: rgba(245, 244, 240, 0.72);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.debug-curve-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.debug-curve-box .curve-overlap {
+  fill: rgba(28, 28, 28, 0.065);
+}
+
+.debug-curve-box .curve-ref {
+  stroke: rgba(28, 28, 28, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.debug-curve-box .curve-handoff {
+  stroke: rgba(28, 28, 28, 0.42);
+  stroke-width: 1.1;
+  stroke-dasharray: 2.5 2;
+}
+
+.debug-curve-box .curve-cutout {
+  stroke: rgba(180, 92, 62, 0.72);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.debug-curve-box .curve-stroke {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+
+.debug-curve-box .curve-stroke-next {
+  fill: none;
+  stroke: rgba(28, 28, 28, 0.36);
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+
+.debug-curve-box.editing-next .curve-stroke {
+  stroke: rgba(28, 28, 28, 0.36);
+  stroke-width: 1.45;
+}
+
+.debug-curve-box.editing-next .curve-stroke-next {
+  stroke: var(--ink);
+  stroke-width: 1.9;
+}
+
+.debug-curve-box .curve-dot {
+  fill: var(--ink);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.debug-curve-box .curve-dot-next {
+  fill: rgba(28, 28, 28, 0.48);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.debug-curve-box .curve-dot.active,
+.debug-curve-box .curve-dot-next.active {
+  opacity: 1;
 }
 
 .debug-seed-ctrl {
@@ -581,6 +744,7 @@ body {
   font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-transform: none;
   color: var(--ink-muted);
 }
 

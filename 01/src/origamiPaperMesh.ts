@@ -4,6 +4,7 @@ import {
   computeDoorCenterU,
   computeNetOuterPerimeter,
   resolveFacadeForPanel,
+  type ArchitecturalColorScheme,
   type BuiltHouseNet,
   type FoldablePanelId,
   type HouseNetSpec,
@@ -28,7 +29,7 @@ import {
  * completely different size, roof, window layout, and orientation!
  */
 
-export const PAPER_THICK = 0.056; // 0.56 mm cotton-rag paper casting crisp minimal ridge shadows
+export const PAPER_THICK = 0.020; // 0.20 mm crisp fine origami paper with razor-thin edges
 
 export interface ProjectionUniforms {
   uHasProj: { value: number };
@@ -39,6 +40,10 @@ export interface ProjectionUniforms {
   uProjFade: { value: number };
   /** `+1` when Camera B projects onto top (`inside`) face; `-1` when Camera B projects from underneath onto bottom (`outside`) face */
   uProjSide: { value: number };
+  /** Subtle watercolor/dyed-paper gradient intensity (`0` in White mode, `1` in Color mode) */
+  uColorGrad: { value: number };
+  /** Reference folded house height in world units for vertical paper gradient scaling */
+  uGradHeight: { value: number };
 }
 
 export interface OrigamiMaterials {
@@ -50,8 +55,47 @@ export interface OrigamiMaterials {
     THREE.MeshStandardMaterial,
     THREE.MeshStandardMaterial,
   ];
+  /** Dedicated roof exterior materials (roof slopes, caps, dormers & chimneys) */
+  roofSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  /** Dedicated window pane/shutter/sill materials (exterior + interior leaf faces) */
+  windowSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  windowInsideSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  /** Dedicated door & entrance awning materials (exterior + interior leaf faces) */
+  doorSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  doorInsideSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
   /** Single-pass duplex paper materials (`normal.y` switches white inside / edge / colored outside in 1 draw call!) */
   duplexSlots?: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ];
+  roofDuplexSlots?: [
     THREE.MeshStandardMaterial,
     THREE.MeshStandardMaterial,
     THREE.MeshStandardMaterial,
@@ -73,6 +117,7 @@ export interface OrigamiMaterials {
   setCutoutOpacity(opacity: number): void;
   setOutsideColor(hex: string): void;
   setOutsideColors(hexes: readonly string[]): void;
+  setColorSchemes(schemes: readonly ArchitecturalColorScheme[], gradHeightWorld?: number): void;
   dispose(): void;
 }
 
@@ -158,6 +203,64 @@ interface ProjectiveShaderOpts {
   clipToSilhouette?: boolean;
   /** Which face receives the projected print: `+1` top (`inside`), `-1` bottom (`outside`), `0` edges (both sides) */
   face?: 1 | -1 | 0;
+  /** Apply subtle artisanal watercolor/dyed-paper gradient in Color mode (`uColorGrad > 0`) */
+  gradientMode?: 'none' | 'wall' | 'roof';
+}
+
+function buildPaperGradientSnippet(mode: 'none' | 'wall' | 'roof'): string {
+  if (mode === 'none') return '';
+  const hExpr =
+    mode === 'roof'
+      ? `clamp((vLiveWorldPos.y / max(3.5, uGradHeight) - 0.34) / 0.66, 0.0, 1.0)`
+      : `clamp(vLiveWorldPos.y / max(3.5, uGradHeight), 0.0, 1.0)`;
+  return `
+if (uColorGrad > 0.001) {
+  float gH = ${hExpr};
+  float gSheet = clamp(0.5 + (vProjWorldPos.x * 0.024 + vProjWorldPos.z * 0.020), 0.0, 1.0);
+  float gT = smoothstep(0.0, 1.0, clamp(mix(gH, gSheet, 0.20), 0.0, 1.0));
+  vec3 gradBot = diffuseColor.rgb * vec3(0.72, 0.69, 0.68);
+  vec3 gradTop = mix(diffuseColor.rgb * vec3(1.13, 1.12, 1.10), vec3(0.96, 0.93, 0.87), 0.14);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(gradBot, gradTop, gT), uColorGrad);
+}`;
+}
+
+function attachGradientOnlyShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: ProjectionUniforms,
+  mode: 'wall' | 'roof',
+): void {
+  mat.customProgramCacheKey = () => `origami-paper-grad-v1-${mode}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uColorGrad = uniforms.uColorGrad;
+    shader.uniforms.uGradHeight = uniforms.uGradHeight;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec3 aFlatPos;
+varying vec3 vProjWorldPos;
+varying vec3 vLiveWorldPos;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vProjWorldPos = aFlatPos;
+vLiveWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uColorGrad;
+uniform float uGradHeight;
+varying vec3 vProjWorldPos;
+varying vec3 vLiveWorldPos;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>${buildPaperGradientSnippet(mode)}`,
+      );
+  };
 }
 
 function attachProjectiveShader(
@@ -167,8 +270,9 @@ function attachProjectiveShader(
 ): void {
   const clip = Boolean(opts.clipToSilhouette);
   const face = opts.face ?? 1;
+  const gradMode = opts.gradientMode ?? 'none';
   const sideExpr = face === 0 ? '1.0' : face > 0 ? 'step(0.0, uProjSide)' : 'step(0.0, -uProjSide)';
-  mat.customProgramCacheKey = () => `origami-cam-proj-v10-${clip ? 'clip' : 'full'}-f${face}`;
+  mat.customProgramCacheKey = () => `origami-cam-proj-v15-${clip ? 'clip' : 'full'}-f${face}-g${gradMode}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uHasProj = uniforms.uHasProj;
     shader.uniforms.uProjTex = uniforms.uProjTex;
@@ -177,6 +281,8 @@ function attachProjectiveShader(
     shader.uniforms.uProjGain = uniforms.uProjGain;
     shader.uniforms.uProjFade = uniforms.uProjFade;
     shader.uniforms.uProjSide = uniforms.uProjSide;
+    shader.uniforms.uColorGrad = uniforms.uColorGrad;
+    shader.uniforms.uGradHeight = uniforms.uGradHeight;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -213,14 +319,18 @@ uniform float uPaperReveal;
 uniform float uProjGain;
 uniform float uProjFade;
 uniform float uProjSide;
+uniform float uColorGrad;
+uniform float uGradHeight;
 varying vec3 vProjWorldPos;
 varying vec3 vLiveWorldPos;`,
       )
       .replace(
         '#include <map_fragment>',
-        `#include <map_fragment>
+        `#include <map_fragment>${buildPaperGradientSnippet(gradMode)}
 float projSideMatch = ${sideExpr};
 float projIsBlank = 0.0;
+float projHasCaptured = 0.0;
+vec3 projCapturedLinear = vec3(0.0);
 if (uHasProj > 0.5) {
   vec4 pClip = uProjMatrix * vec4(vProjWorldPos, 1.0);
   if (pClip.w > 0.0001) {
@@ -233,6 +343,8 @@ if (uHasProj > 0.5) {
       vec3 groundRef = max(vec3(0.05), max(max(c0, c1), max(c2, c3)));
       vec3 captured = texture2D(uProjTex, pUv).rgb;${clipBlock}
       if (projSideMatch > 0.5) {
+        projCapturedLinear = captured;
+        projHasCaptured = 1.0;
         vec3 projAlbedo = clamp((captured / groundRef) * uProjGain, vec3(0.0), vec3(1.65));
         float fx = smoothstep(0.002, 0.035, pUv.x) * smoothstep(0.002, 0.035, 1.0 - pUv.x);
         float fy = smoothstep(0.002, 0.035, pUv.y) * smoothstep(0.002, 0.035, 1.0 - pUv.y);
@@ -241,20 +353,38 @@ if (uHasProj > 0.5) {
     }${clipOutside}
   }${clipOutside}
 }${clip ? ' else { discard; }' : ''}`,
-      );
-
-    if (!clip) {
-      shader.fragmentShader = shader.fragmentShader.replace(
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+// Exact pre-tonemap linear pixel lock while resting flat on the sheet -> 0/255 color shift on fold swap!
+// Smoothly eases into live 3D PBR lighting & shadows as each wall lifts or cutout falls.
+float projSheetLift = max(0.0, abs(vLiveWorldPos.y - ${(PAPER_THICK * 0.5).toFixed(4)}) - ${(PAPER_THICK * 0.75 + 0.005).toFixed(4)});
+float projFlatLock = 0.0;
+if (uHasProj > 0.5 && projSideMatch > 0.5 && projHasCaptured > 0.5) {
+  float flatReliefGate = 1.0 - smoothstep(0.0, 0.85, uPaperReveal);
+  projFlatLock = (1.0 - smoothstep(0.015, 0.48, projSheetLift)) * uProjFade * flatReliefGate;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, projCapturedLinear, projFlatLock);
+}`,
+      )
+      .replace(
         '#include <fog_fragment>',
-        `#include <fog_fragment>
+        `vec3 projPreFogRgb = gl_FragColor.rgb;
+#include <fog_fragment>
+if (projFlatLock > 0.001) {
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, projPreFogRgb, projFlatLock);
+}${
+          !clip
+            ? `
 if (uHasProj > 0.5 && projSideMatch > 0.5 && projIsBlank > 0.001 && uPaperReveal < 0.999) {
   vec3 studioBg = vec3(0.960784, 0.956863, 0.941176);
-  float liftReveal = smoothstep(0.14, 1.25, abs(vLiveWorldPos.y));
+  float liftReveal = smoothstep(0.06, 0.85, projSheetLift);
   float localReveal = clamp(max(uPaperReveal, liftReveal), 0.0, 1.0);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, studioBg, projIsBlank * (1.0 - localReveal));
-}`,
+}`
+            : ''
+        }`,
       );
-    }
   };
 }
 
@@ -275,6 +405,8 @@ export function createOrigamiMaterials(
     uProjGain: { value: 1 },
     uProjFade: { value: 1 },
     uProjSide: { value: 1 },
+    uColorGrad: { value: 0 },
+    uGradHeight: { value: 7.5 },
   };
 
   const inside = new THREE.MeshStandardMaterial({
@@ -304,6 +436,41 @@ export function createOrigamiMaterials(
     THREE.MeshStandardMaterial,
   ] = [outside, outside.clone(), outside.clone(), outside.clone()];
 
+  const roofSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ] = [outside.clone(), outside.clone(), outside.clone(), outside.clone()];
+
+  const windowSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ] = [outside.clone(), outside.clone(), outside.clone(), outside.clone()];
+
+  const windowInsideSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ] = [inside.clone(), inside.clone(), inside.clone(), inside.clone()];
+
+  const doorSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ] = [outside.clone(), outside.clone(), outside.clone(), outside.clone()];
+
+  const doorInsideSlots: [
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial,
+  ] = [inside.clone(), inside.clone(), inside.clone(), inside.clone()];
+
   const edge = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#fbfaf7'),
     roughness: 0.95,
@@ -313,6 +480,14 @@ export function createOrigamiMaterials(
   // Optional single-pass duplex paper material for City LOD0 rigs: switches white inside / paper edge /
   // colored exterior directly from flat-extruded object `normal.y`, cutting panel draw calls 3×!
   let duplexSlots:
+    | [
+        THREE.MeshStandardMaterial,
+        THREE.MeshStandardMaterial,
+        THREE.MeshStandardMaterial,
+        THREE.MeshStandardMaterial,
+      ]
+    | undefined;
+  let roofDuplexSlots:
     | [
         THREE.MeshStandardMaterial,
         THREE.MeshStandardMaterial,
@@ -350,7 +525,11 @@ varying float vPanelAngle;`,
             '#include <beginnormal_vertex>',
             `#include <beginnormal_vertex>
 vPaperFaceY = objectNormal.y;
-vec3 panelWorldUp = normalize((modelMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+vec4 panelUp = vec4(0.0, 1.0, 0.0, 0.0);
+#ifdef USE_INSTANCING
+  panelUp = instanceMatrix * panelUp;
+#endif
+vec3 panelWorldUp = normalize((modelMatrix * panelUp).xyz);
 vPanelAngle = acos(clamp(panelWorldUp.y, -1.0, 1.0));`,
           )
           .replace(
@@ -386,6 +565,7 @@ if (vPaperFaceY > 0.5) {
       return m;
     };
     duplexSlots = [makeDuplexMat(), makeDuplexMat(), makeDuplexMat(), makeDuplexMat()];
+    roofDuplexSlots = [makeDuplexMat(), makeDuplexMat(), makeDuplexMat(), makeDuplexMat()];
   }
 
   // Outer falling cutout shards: silhouette-clipped strictly to the sliced-off previous house
@@ -401,16 +581,29 @@ if (vPaperFaceY > 0.5) {
 
   if (enableProjection) {
     attachProjectiveShader(inside, projUniforms, { face: 1 });
-    for (const m of outsideSlots) {
-      attachProjectiveShader(m, projUniforms, { face: -1 });
+    for (const m of [...outsideSlots, ...windowSlots, ...doorSlots]) {
+      attachProjectiveShader(m, projUniforms, { face: -1, gradientMode: 'wall' });
+    }
+    for (const m of roofSlots) {
+      attachProjectiveShader(m, projUniforms, { face: -1, gradientMode: 'roof' });
+    }
+    for (const m of [...windowInsideSlots, ...doorInsideSlots]) {
+      attachProjectiveShader(m, projUniforms, { face: 1, gradientMode: 'wall' });
     }
     attachProjectiveShader(edge, projUniforms, { face: 0 });
     attachProjectiveShader(cutoutInside, projUniforms, { clipToSilhouette: true, face: 1 });
     attachProjectiveShader(cutoutEdge, projUniforms, { clipToSilhouette: true, face: 0 });
-    attachProjectiveShader(cutoutOutside, projUniforms, { clipToSilhouette: true, face: -1 });
+    attachProjectiveShader(cutoutOutside, projUniforms, { clipToSilhouette: true, face: -1, gradientMode: 'wall' });
     attachProjectiveShader(chadInside, projUniforms, { face: 1 });
     attachProjectiveShader(chadEdge, projUniforms, { face: 0 });
-    attachProjectiveShader(chadOutside, projUniforms, { face: -1 });
+    attachProjectiveShader(chadOutside, projUniforms, { face: -1, gradientMode: 'wall' });
+  } else {
+    for (const m of [...outsideSlots, ...windowSlots, ...windowInsideSlots, ...doorSlots, ...doorInsideSlots]) {
+      attachGradientOnlyShader(m, projUniforms, 'wall');
+    }
+    for (const m of roofSlots) {
+      attachGradientOnlyShader(m, projUniforms, 'roof');
+    }
   }
 
   const foldLine = new THREE.LineDashedMaterial({
@@ -435,9 +628,10 @@ if (vPaperFaceY > 0.5) {
     opacity: 0.45,
   });
 
-  const fadeGroup = [cutoutInside, cutoutOutside, cutoutEdge, chadInside, chadOutside, chadEdge];
-  // Keep `transparent = true` permanently on cutout & chad materials so Three.js compiles ONE
-  // shader variant upfront (never toggling `#define OPAQUE` or setting `needsUpdate = true` mid-fall!).
+  const fadeGroup = [cutoutInside, cutoutOutside, cutoutEdge];
+  const allCutoutMats = [cutoutInside, cutoutOutside, cutoutEdge, chadInside, chadOutside, chadEdge];
+  // Keep `transparent = true` permanently on outer cutout materials so Three.js compiles ONE
+  // shader variant upfront; window chads stay opaque while seated on still-flat walls and fall per-wall!
   for (const m of fadeGroup) {
     m.transparent = true;
     m.depthWrite = true;
@@ -457,7 +651,13 @@ if (vPaperFaceY > 0.5) {
     inside,
     outside,
     outsideSlots,
+    roofSlots,
+    windowSlots,
+    windowInsideSlots,
+    doorSlots,
+    doorInsideSlots,
     duplexSlots,
+    roofDuplexSlots,
     edge,
     cutoutInside,
     cutoutOutside,
@@ -488,22 +688,63 @@ if (vPaperFaceY > 0.5) {
     },
     setCutoutOpacity,
     setOutsideColor(hex: string) {
-      for (const m of outsideSlots) m.color.set(hex);
+      projUniforms.uColorGrad.value = 0;
+      for (const m of [...outsideSlots, ...roofSlots, ...windowSlots, ...doorSlots]) {
+        m.color.set(hex);
+      }
+      for (const m of [...windowInsideSlots, ...doorInsideSlots]) {
+        m.color.copy(inside.color);
+      }
       if (duplexSlots) {
         for (const m of duplexSlots) m.color.set(hex);
+      }
+      if (roofDuplexSlots) {
+        for (const m of roofDuplexSlots) m.color.set(hex);
       }
       cutoutOutside.color.set(hex);
       chadOutside.color.set(hex);
     },
     setOutsideColors(hexes: readonly string[]) {
+      projUniforms.uColorGrad.value = 0;
       const primary = hexes[0] ?? '#9bb7cc';
       for (let i = 0; i < outsideSlots.length; i++) {
         const col = hexes[i] ?? primary;
         outsideSlots[i].color.set(col);
+        roofSlots[i].color.set(col);
+        windowSlots[i].color.set(col);
+        doorSlots[i].color.set(col);
+        windowInsideSlots[i].color.copy(inside.color);
+        doorInsideSlots[i].color.copy(inside.color);
         if (duplexSlots) duplexSlots[i].color.set(col);
+        if (roofDuplexSlots) roofDuplexSlots[i].color.set(col);
       }
       cutoutOutside.color.set(primary);
       chadOutside.color.set(primary);
+    },
+    setColorSchemes(schemes: readonly ArchitecturalColorScheme[], gradHeightWorld?: number) {
+      projUniforms.uColorGrad.value = 1;
+      if (gradHeightWorld !== undefined && Number.isFinite(gradHeightWorld)) {
+        projUniforms.uGradHeight.value = Math.max(3.5, gradHeightWorld);
+      }
+      const primary = schemes[0] ?? {
+        wall: '#9bb7cc',
+        roof: '#c47c67',
+        window: '#ebe5d8',
+        door: '#3b536b',
+      };
+      for (let i = 0; i < outsideSlots.length; i++) {
+        const sc = schemes[i] ?? primary;
+        outsideSlots[i].color.set(sc.wall);
+        roofSlots[i].color.set(sc.roof);
+        windowSlots[i].color.set(sc.window);
+        windowInsideSlots[i].color.set(sc.window);
+        doorSlots[i].color.set(sc.door);
+        doorInsideSlots[i].color.set(sc.door);
+        if (duplexSlots) duplexSlots[i].color.set(sc.wall);
+        if (roofDuplexSlots) roofDuplexSlots[i].color.set(sc.roof);
+      }
+      cutoutOutside.color.set(primary.wall);
+      chadOutside.color.set(primary.wall);
     },
     dispose() {
       if (ownsTextures) {
@@ -511,12 +752,24 @@ if (vPaperFaceY > 0.5) {
         tex.bumpMap.dispose();
       }
       inside.dispose();
-      for (const m of outsideSlots) m.dispose();
+      for (const m of [
+        ...outsideSlots,
+        ...roofSlots,
+        ...windowSlots,
+        ...windowInsideSlots,
+        ...doorSlots,
+        ...doorInsideSlots,
+      ]) {
+        m.dispose();
+      }
       if (duplexSlots) {
         for (const m of duplexSlots) m.dispose();
       }
+      if (roofDuplexSlots) {
+        for (const m of roofDuplexSlots) m.dispose();
+      }
       edge.dispose();
-      for (const m of fadeGroup) m.dispose();
+      for (const m of allCutoutMats) m.dispose();
       foldLine.dispose();
       foldLineMountain.dispose();
       foldLineActive.dispose();
@@ -794,6 +1047,17 @@ interface WallHingedFeature {
   h: number;
 }
 
+export interface WallOpening {
+  windowType?: string;
+  bayWidth?: number;
+  panel: PanelId;
+  level: number;
+  u: number;
+  bottom: number;
+  width: number;
+  door: boolean;
+}
+
 interface PunchedWallResult {
   features: WallHingedFeature[];
   /** Hole indices in `shape.holes` covered by hinged paper flaps (not dropped as loose chads!) */
@@ -811,6 +1075,7 @@ function punchWallOpenings(
   fallbackSpec: HouseNetSpec,
   fallbackRoofRise: number,
   embedMuntinsInWall = false,
+  openings?: WallOpening[],
 ): PunchedWallResult {
   const features: WallHingedFeature[] = [];
   const hingedHoleIndices = new Set<number>();
@@ -934,6 +1199,7 @@ function punchWallOpenings(
       if (b === doorIdx && doorParam) {
         const dw = Math.min(cellW * 0.68, (doorParam.style === 'double' ? 9.6 : 7.8) * doorParam.widthRatio);
         const dh = Math.min(storyH * doorParam.heightRatio, 13.8);
+        openings?.push({ panel: def.id, level: li, u, bottom: 0.6, width: dw, door: true });
         if (allowHingedDoor) {
           markNextHoleHinged();
           features.push({
@@ -978,6 +1244,7 @@ function punchWallOpenings(
         const ph = Math.min(storyH * 0.48 * slot.heightScale, 8.6);
         const gap = Math.max(1.3, pw * 0.30);
         if (pw >= 1.8 && ph >= 2.8) {
+          openings?.push({ panel: def.id, level: li, u, bottom: vh - ph / 2, width: pw * 2 + gap, windowType: `pair-${style}`, bayWidth: cellW, door: false });
           for (const sgn of [-1, 1]) {
             const pu = u + sgn * (pw * 0.5 + gap * 0.5);
             if (openingMode === 'awning' || openingMode === 'casement') {
@@ -1040,6 +1307,8 @@ function punchWallOpenings(
       const clampedW = Math.min(ww, cellW * 0.84);
       const clampedH = Math.min(wh, storyH * 0.72);
       if (clampedW < 2.4 || clampedH < 2.8) continue;
+
+      openings?.push({ panel: def.id, level: li, u, bottom: vh - clampedH / 2, width: clampedW, windowType: `${style}-${detail}`, bayWidth: cellW, door: false });
 
       // 1. Hinged kirigami windows (`awning` top-hung from above, `shutters`, `casement`, `louver`)!
       // In City mode (`embedMuntinsInWall`), punch multi-pane muntin grids directly into the wall mesh (0 extra draw calls!)
@@ -1264,19 +1533,104 @@ export interface KirigamiDetailRig {
   openRank?: number;
   /** Classification for window kinematics (`top-hung` capped to 20-30%, `side-hung`, or `door`) */
   windowType?: 'top-hung' | 'side-hung' | 'door';
+  /** Architectural role for gentle breeze stiffness tuning on non-window pop-up parts */
+  windRole?: 'awning' | 'dormer' | 'chimney' | 'sill';
+  /** Deterministic phase offset so leaves & detached parts breathe organically out of phase */
+  windPhase?: number;
+}
+
+export type FoldAnchorKind = 'floor' | 'wall' | 'roof';
+export type FoldAnchorMode = 'rest' | 'subtle' | 'floor';
+
+export interface FoldAnchorSelection {
+  panelId: PanelId;
+  kind: FoldAnchorKind;
+}
+
+function classifyAnchorKind(def: PanelNetDef | undefined): FoldAnchorKind {
+  if (!def || def.parent === null || def.stage === 'base') return 'floor';
+  if (def.stage === 'roof' || def.stage === 'cap') return 'roof';
+  return 'wall';
+}
+
+function mixAnchorHash(x: number): number {
+  let h = x >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/**
+ * Deterministically picks a varied fold anchor panel (floor `base`, a ground wall, or a main roof slope)
+ * so houses fold up off walls and roofs instead of always hinging from the base floor!
+ */
+export function chooseFoldAnchorPanel(
+  net: BuiltHouseNet,
+  generation: number,
+  seed: number,
+): FoldAnchorSelection {
+  const baseDef = net.panels.find((p) => p.parent === null) ?? net.panels[0];
+  const baseId: PanelId = baseDef?.id ?? 'base';
+
+  // Multi-house compound villages stay anchored on their shared floor so their sequential
+  // curl-in-then-stand choreography keeps every adjacent wall strictly collision-free!
+  if (net.spec.topology === 'village') {
+    return { panelId: baseId, kind: 'floor' };
+  }
+
+  const wallCandidates = net.panels.filter((p) => p.parent !== null && p.stage === 'wall' && !p.isMountain);
+  const directRoofCandidates = net.panels.filter(
+    (p) =>
+      p.parent !== null &&
+      p.stage === 'roof' &&
+      !p.isMountain &&
+      net.panelMap.get(p.parent)?.stage === 'wall',
+  );
+  const roofCandidates =
+    directRoofCandidates.length > 0
+      ? directRoofCandidates
+      : net.panels.filter((p) => p.parent !== null && p.stage === 'roof' && !p.isMountain);
+
+  const h1 = mixAnchorHash(
+    Math.imul(generation + 17, 0x9e3779b1) ^
+      Math.imul((seed | 0) + 31, 0x85ebca77) ^
+      Math.imul(net.panels.length + 7, 0xc2b2ae3d),
+  );
+  const h2 = mixAnchorHash(h1 ^ 0x27d4eb2d);
+  const r = h1 / 4294967296;
+
+  // ~22% floor, ~46% wall, ~32% roof (with clean fallbacks if a net lacks a category)
+  if (r < 0.22 || (wallCandidates.length === 0 && roofCandidates.length === 0)) {
+    return { panelId: baseId, kind: 'floor' };
+  }
+  if ((r < 0.68 && wallCandidates.length > 0) || roofCandidates.length === 0) {
+    const picked = wallCandidates[h2 % wallCandidates.length];
+    return { panelId: picked.id, kind: 'wall' };
+  }
+  const picked = roofCandidates[h2 % roofCandidates.length];
+  return { panelId: picked.id, kind: 'roof' };
 }
 
 export interface OrigamiHouseRig {
   net: BuiltHouseNet;
   root: THREE.Group;
+  houseGroup: THREE.Group;
   baseMesh: THREE.Mesh;
   panelIds: FoldablePanelId[];
   panels: Map<FoldablePanelId, PanelVisual>;
   details: KirigamiDetailRig[];
   hasCutout: boolean;
+  readonly anchorPanelId: PanelId;
+  readonly anchorKind: FoldAnchorKind;
+  readonly anchorMode: FoldAnchorMode;
+  setFoldAnchor(panelId: PanelId, mode?: FoldAnchorMode): void;
+  setAnchorMode(mode: FoldAnchorMode): void;
+  syncAnchorPose(foldProg: number): void;
   updatePanelVisual(id: FoldablePanelId, fold01: number, peekRad: number, hovered: boolean): void;
   setWindowOpen(mode: WindowOpenMode, ratio?: number): void;
-  updateCutoutDrop(elapsedSec: number): boolean;
+  setWind(timeSec: number, strength?: number, applyNow?: boolean): void;
+  updateCutoutDrop(outerElapsedSec: number, dtSec?: number): boolean;
+  updateCutoutReassemble(remainSec: number, arrivePadSec?: number): void;
   setFoldLinesVisible(visible: boolean): void;
   setPaperRelief(relief01: number, forceFlatShadow?: boolean): void;
   dispose(): void;
@@ -1289,6 +1643,7 @@ export function buildOrigamiHouseRig(
   mats: OrigamiMaterials,
   includeCutout = false,
   detailLevel: RigDetailLevel = 'full',
+  openings?: WallOpening[],
 ): OrigamiHouseRig {
   const isCityDetail = detailLevel === 'city';
   const useSingleGroup = isCityDetail && Boolean(mats.duplexSlots);
@@ -1297,31 +1652,62 @@ export function buildOrigamiHouseRig(
   const root = new THREE.Group();
   root.position.y = PAPER_THICK;
   root.rotation.y = spec.yawOffset;
+  // Intermediate rigid-body frame so ANY wall, floor, or roof slope can be pinned flat at `y = 0`
+  // during folding while the outer cutout remains strictly locked on `root`!
+  const houseGroup = new THREE.Group();
+  root.add(houseGroup);
 
   const cutoutMats = [mats.cutoutInside, mats.cutoutEdge, mats.cutoutOutside];
   const chadMats = [mats.chadInside, mats.chadEdge, mats.chadOutside];
   const triMatsForSlot = (slot: 0 | 1 | 2 | 3 = 0) => [mats.inside, mats.edge, mats.outsideSlots[slot]];
-  const panelMatForSlot = (slot: 0 | 1 | 2 | 3 = 0): THREE.Material | THREE.Material[] =>
-    useSingleGroup ? mats.duplexSlots![slot] : triMatsForSlot(slot);
-  const detailMatsForSlot = (slot: 0 | 1 | 2 | 3 = 0): THREE.Material | THREE.Material[] =>
-    useSingleGroup ? mats.outsideSlots[slot] : [mats.outsideSlots[slot], mats.edge, mats.outsideSlots[slot]];
+  const roofTriMatsForSlot = (slot: 0 | 1 | 2 | 3 = 0) => [mats.inside, mats.edge, mats.roofSlots[slot]];
+  const panelMatForSlot = (slot: 0 | 1 | 2 | 3 = 0, isRoof = false): THREE.Material | THREE.Material[] =>
+    useSingleGroup
+      ? isRoof
+        ? mats.roofDuplexSlots![slot]
+        : mats.duplexSlots![slot]
+      : isRoof
+        ? roofTriMatsForSlot(slot)
+        : triMatsForSlot(slot);
+  const roofDetailMatsForSlot = (slot: 0 | 1 | 2 | 3 = 0): THREE.Material | THREE.Material[] =>
+    useSingleGroup ? mats.roofSlots[slot] : [mats.roofSlots[slot], mats.edge, mats.roofSlots[slot]];
+  const doorDetailMatsForSlot = (slot: 0 | 1 | 2 | 3 = 0): THREE.Material | THREE.Material[] =>
+    useSingleGroup ? mats.doorSlots[slot] : [mats.doorSlots[slot], mats.edge, mats.doorSlots[slot]];
   const groupByPanel = new Map<PanelId, THREE.Group>();
   const panels = new Map<FoldablePanelId, PanelVisual>();
   const details: KirigamiDetailRig[] = [];
 
   // Optional physical cutout group: complementary outer paper sheet + punched window/door/skylight chads!
-  // Sits 100% flush with the house net on the JIT swap frame, then breaks free and falls into the void just before folding!
+  // Each window chad mounts INSIDE its host wall panel so it lifts seamlessly WITH the wall through
+  // initial ease-in, then detaches in world space and tumbles cleanly out of the moving wall!
   interface FallingChad {
     mesh: THREE.Mesh;
-    baseX: number;
-    baseZ: number;
-    delay: number;
+    hostGroup: THREE.Group;
+    hostPanelId: PanelId;
+    localX: number;
+    localZ: number;
+    releaseThreshold: number;
+    detached: boolean;
+    dropElapsed: number;
     grav: number;
     driftX: number;
     driftZ: number;
+    outDirX: number;
+    outDirZ: number;
     spinX: number;
+    spinY: number;
     spinZ: number;
+    detachPos: THREE.Vector3;
+    detachQuat: THREE.Quaternion;
   }
+  const tmpSpinEuler = new THREE.Euler();
+  const tmpSpinQuat = new THREE.Quaternion();
+  const tmpInvRootMat = new THREE.Matrix4();
+  const tmpInvRootQuat = new THREE.Quaternion();
+  const tmpHostWorldPos = new THREE.Vector3();
+  const tmpHostWorldQuat = new THREE.Quaternion();
+  const tmpSeatPos = new THREE.Vector3();
+  const tmpSeatQuat = new THREE.Quaternion();
   let cutoutRoot: THREE.Group | null = null;
   let outerCutoutMesh: THREE.Mesh | null = null;
   const fallingChads: FallingChad[] = [];
@@ -1347,7 +1733,7 @@ export function buildOrigamiHouseRig(
   const wallHingedByPanel = new Map<PanelId, WallHingedFeature[]>();
   for (const def of net.panels) {
     const shape = makeLocalShape(def.poly, def.hingeOrigin[0], def.hingeOrigin[1]);
-    const punched = punchWallOpenings(shape, def, spec, roofRise, isCityDetail);
+    const punched = punchWallOpenings(shape, def, spec, roofRise, isCityDetail, openings);
     if (punched.features.length > 0) {
       wallHingedByPanel.set(def.id, punched.features);
     }
@@ -1406,10 +1792,80 @@ export function buildOrigamiHouseRig(
     const flatOriginX = def.hingeOrigin[0] * MM;
     const flatOriginZ = -def.hingeOrigin[1] * MM;
 
-    // Collect every genuinely punched window/door/oculus/skylight opening (skipping hinged flaps!) as a real falling chad!
+    const geo = buildDualSidedPaperGeometry(
+      shape,
+      flatOriginX,
+      flatOriginZ,
+      spec.yawOffset,
+      PAPER_THICK,
+      PAPER_THICK,
+      curveSegs,
+      useSingleGroup,
+    );
+    const isRoofPanel = def.stage === 'roof' || def.stage === 'cap';
+    const mesh = new THREE.Mesh(geo, panelMatForSlot(def.colorSlot ?? 0, isRoofPanel));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData = { kind: 'panel', id: def.id };
+    allMeshes.push(mesh);
+
+    let hostGroup: THREE.Group;
+    if (def.parent === null) {
+      const baseGroup = new THREE.Group();
+      baseGroup.position.set(flatOriginX, 0, flatOriginZ);
+      baseGroup.add(mesh);
+      houseGroup.add(baseGroup);
+      groupByPanel.set(def.id, baseGroup);
+      if (!baseMesh || def.id === 'base') baseMesh = mesh;
+      hostGroup = baseGroup;
+    } else {
+      const parentDef = net.panelMap.get(def.parent!)!;
+      const parentGroup = groupByPanel.get(def.parent!)!;
+
+      const pivot = new THREE.Group();
+      pivot.position.set(
+        (def.hingeOrigin[0] - parentDef.hingeOrigin[0]) * MM,
+        0,
+        -(def.hingeOrigin[1] - parentDef.hingeOrigin[1]) * MM,
+      );
+      parentGroup.add(pivot);
+      pivot.add(mesh);
+
+      const isMountain = Boolean(def.isMountain);
+      let foldLine: THREE.Line | undefined;
+      if (!isCityDetail) {
+        if (def.crease) {
+          const [ca, cb] = def.crease;
+          foldLine = makeFoldLine(
+            [(ca[0] - def.hingeOrigin[0]) * MM, 0.002, -(ca[1] - def.hingeOrigin[1]) * MM],
+            [(cb[0] - def.hingeOrigin[0]) * MM, 0.002, -(cb[1] - def.hingeOrigin[1]) * MM],
+            isMountain,
+          );
+        } else {
+          foldLine = makeFoldLine([0, 0.002, 0], [0, 0.002, 0], isMountain);
+        }
+        pivot.add(foldLine);
+      }
+
+      groupByPanel.set(def.id, pivot);
+      const hingeAxis3D = new THREE.Vector3(def.hingeAxis[0], 0, -def.hingeAxis[1]).normalize();
+      panels.set(def.id, {
+        id: def.id,
+        stage: def.stage,
+        isMountain,
+        pivot,
+        mesh,
+        foldLine,
+        hingeAxis3D,
+        targetAngle: def.targetAngle,
+      });
+      hostGroup = pivot;
+    }
+
+    // Seal EVERY punched & hinged window/door/oculus/skylight opening seamlessly INSIDE its host panel!
+    // Each chad rides seamlessly WITH its wall through the initial lift, then pops loose and tumbles out!
     if (cutoutRoot && shape.holes.length > 0) {
       for (let hi = 0; hi < shape.holes.length; hi++) {
-        if (punched.hingedHoleIndices.has(hi)) continue;
         const holePath = shape.holes[hi];
         const pts = holePath.getPoints(10);
         if (pts.length < 3) continue;
@@ -1422,10 +1878,14 @@ export function buildOrigamiHouseRig(
         cx /= pts.length;
         cy /= pts.length;
 
+        // Subtle +0.004 in-plane overlap eliminates MSAA hairline cracks while keeping crisp edges!
         const chadShape = new THREE.Shape();
         pts.forEach((pt, idx) => {
-          const x = pt.x - cx;
-          const y = pt.y - cy;
+          const dx = pt.x - cx;
+          const dy = pt.y - cy;
+          const dist = Math.hypot(dx, dy) || 1;
+          const x = dx + (dx / dist) * 0.004;
+          const y = dy + (dy / dist) * 0.004;
           if (idx === 0) chadShape.moveTo(x, y);
           else chadShape.lineTo(x, y);
         });
@@ -1435,94 +1895,38 @@ export function buildOrigamiHouseRig(
         const chadFlatZ = flatOriginZ - cy;
         const chadGeo = buildDualSidedPaperGeometry(chadShape, chadFlatX, chadFlatZ, spec.yawOffset);
         const chadMesh = new THREE.Mesh(chadGeo, chadMats);
-        chadMesh.position.set(chadFlatX, 0, chadFlatZ);
+        chadMesh.position.set(cx, 0.001, -cy);
         chadMesh.castShadow = false;
         chadMesh.receiveShadow = false;
-        cutoutRoot.add(chadMesh);
+        hostGroup.add(chadMesh);
 
         const idx = fallingChads.length;
         const hash = Math.sin((idx + 1) * 127.1 + spec.generation * 31.7);
         const hash2 = Math.cos((idx + 1) * 269.5 + spec.generation * 17.3);
+        const radLen = Math.hypot(chadFlatX, chadFlatZ) || 1;
+        const kickSpeed = 1.6 + (idx % 4) * 0.45;
         fallingChads.push({
           mesh: chadMesh,
-          baseX: chadFlatX,
-          baseZ: chadFlatZ,
-          delay: 0.02 + (idx % 7) * 0.018,
-          grav: 34 + (idx % 5) * 3.5,
+          hostGroup,
+          hostPanelId: def.id,
+          localX: cx,
+          localZ: -cy,
+          releaseThreshold: 0.12 + (idx % 5) * 0.018,
+          detached: false,
+          dropElapsed: -1,
+          grav: 28 + (idx % 5) * 3.5,
           driftX: hash * 1.1,
           driftZ: hash2 * 1.1,
-          spinX: hash * 2.6,
-          spinZ: hash2 * 2.4,
+          outDirX: (chadFlatX / radLen) * kickSpeed,
+          outDirZ: (chadFlatZ / radLen) * kickSpeed,
+          spinX: hash * 3.1,
+          spinY: (hash + hash2) * 1.2,
+          spinZ: hash2 * 2.8,
+          detachPos: new THREE.Vector3(),
+          detachQuat: new THREE.Quaternion(),
         });
       }
     }
-
-    const geo = buildDualSidedPaperGeometry(
-      shape,
-      flatOriginX,
-      flatOriginZ,
-      spec.yawOffset,
-      PAPER_THICK,
-      PAPER_THICK,
-      curveSegs,
-      useSingleGroup,
-    );
-    const mesh = new THREE.Mesh(geo, panelMatForSlot(def.colorSlot ?? 0));
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.userData = { kind: 'panel', id: def.id };
-    allMeshes.push(mesh);
-
-    if (def.parent === null) {
-      const baseGroup = new THREE.Group();
-      baseGroup.position.set(flatOriginX, 0, flatOriginZ);
-      baseGroup.add(mesh);
-      root.add(baseGroup);
-      groupByPanel.set(def.id, baseGroup);
-      if (!baseMesh || def.id === 'base') baseMesh = mesh;
-      continue;
-    }
-
-    const parentDef = net.panelMap.get(def.parent!)!;
-    const parentGroup = groupByPanel.get(def.parent!)!;
-
-    const pivot = new THREE.Group();
-    pivot.position.set(
-      (def.hingeOrigin[0] - parentDef.hingeOrigin[0]) * MM,
-      0,
-      -(def.hingeOrigin[1] - parentDef.hingeOrigin[1]) * MM,
-    );
-    parentGroup.add(pivot);
-    pivot.add(mesh);
-
-    const isMountain = Boolean(def.isMountain);
-    let foldLine: THREE.Line | undefined;
-    if (!isCityDetail) {
-      if (def.crease) {
-        const [ca, cb] = def.crease;
-        foldLine = makeFoldLine(
-          [(ca[0] - def.hingeOrigin[0]) * MM, 0.004, -(ca[1] - def.hingeOrigin[1]) * MM],
-          [(cb[0] - def.hingeOrigin[0]) * MM, 0.004, -(cb[1] - def.hingeOrigin[1]) * MM],
-          isMountain,
-        );
-      } else {
-        foldLine = makeFoldLine([0, 0.004, 0], [0, 0.004, 0], isMountain);
-      }
-      pivot.add(foldLine);
-    }
-
-    groupByPanel.set(def.id, pivot);
-    const hingeAxis3D = new THREE.Vector3(def.hingeAxis[0], 0, -def.hingeAxis[1]).normalize();
-    panels.set(def.id, {
-      id: def.id,
-      stage: def.stage,
-      isMountain,
-      pivot,
-      mesh,
-      foldLine,
-      hingeAxis3D,
-      targetAngle: def.targetAngle,
-    });
   }
 
   // Build exact complementary outer cutout carrier (shader silhouette-clips strictly to the previous house,
@@ -1933,8 +2337,10 @@ export function buildOrigamiHouseRig(
     const pv = panels.get(panelId);
     if (!def || !pv || !def.wallFrame) continue;
     const wf = def.wallFrame;
-    const wallTriMats = triMatsForSlot(def.colorSlot ?? 0);
-    const wallDetailMats = [mats.outsideSlots[def.colorSlot ?? 0], mats.edge, mats.outsideSlots[def.colorSlot ?? 0]];
+    const slotIdx = def.colorSlot ?? 0;
+    const windowTriMats = [mats.windowInsideSlots[slotIdx], mats.edge, mats.windowSlots[slotIdx]];
+    const windowDetailMats = [mats.windowSlots[slotIdx], mats.edge, mats.windowSlots[slotIdx]];
+    const doorTriMats = [mats.doorInsideSlots[slotIdx], mats.edge, mats.doorSlots[slotIdx]];
     const rotY = Math.atan2(wf.vAxis[0], -wf.vAxis[1]);
     const kerf = 0.24; // Crisp 0.24 mm laser-cut paper clearance
 
@@ -1965,6 +2371,7 @@ export function buildOrigamiHouseRig(
         kind: 'fixed' | 'window',
         matsArr: THREE.Material[],
         windowType?: 'top-hung' | 'side-hung' | 'door',
+        windRole?: 'awning' | 'dormer' | 'chimney' | 'sill',
       ): KirigamiDetailRig => {
         const lPivot = new THREE.Group();
         lPivot.position.set(px, py, pz);
@@ -1982,6 +2389,8 @@ export function buildOrigamiHouseRig(
           driverPanel: panelId,
           kind,
           windowType,
+          windRole,
+          windPhase: details.length * 1.6180339 + (spec.generation ?? 1) * 0.73,
         };
         details.push(entry);
         return entry;
@@ -1990,7 +2399,7 @@ export function buildOrigamiHouseRig(
       if (f.mode === 'sill') {
         const sillD = Math.min(2.6, Math.max(1.5, f.w * 0.24)) * MM;
         const sShape = makeLeafShape(-hw, hw, -sillD, 0, 'rect');
-        mountLeaf(0, -PAPER_THICK, -hh, sShape, 'x', 1.57, 'fixed', wallDetailMats);
+        mountLeaf(0, -PAPER_THICK, -hh, sShape, 'x', 1.57, 'fixed', windowDetailMats, undefined, 'sill');
         continue;
       }
 
@@ -1999,7 +2408,7 @@ export function buildOrigamiHouseRig(
         const aShape = makeLeafShape(-kw * 0.5, kw * 0.5, 0, kh, 'rect');
         punchLeafFrameCutouts(aShape, -kw * 0.5, kw * 0.5, 0, kh, 'rect', f.detail, false, false);
         const tiltRad = -(0.20 + nextWinRand() * 0.10) * (Math.PI * 0.5);
-        const det = mountLeaf(0, 0, hh, aShape, 'x', tiltRad, 'window', wallTriMats, 'top-hung');
+        const det = mountLeaf(0, 0, hh, aShape, 'x', tiltRad, 'window', windowTriMats, 'top-hung');
         windowDetailGroups.push([det]);
         continue;
       }
@@ -2012,8 +2421,8 @@ export function buildOrigamiHouseRig(
         punchLeafFrameCutouts(sShape1, -kw * 0.5, kw * 0.5, 0, slatH, 'rect', f.detail, false, false, true);
         punchLeafFrameCutouts(sShape2, -kw * 0.5, kw * 0.5, 0, slatH, 'rect', f.detail, false, false, true);
         const tiltRad = -(0.20 + nextWinRand() * 0.10) * (Math.PI * 0.5);
-        const d1 = mountLeaf(0, 0, hh, sShape1, 'x', tiltRad, 'window', wallTriMats, 'top-hung');
-        const d2 = mountLeaf(0, 0, 0.01 * MM, sShape2, 'x', tiltRad, 'window', wallTriMats, 'top-hung');
+        const d1 = mountLeaf(0, 0, hh, sShape1, 'x', tiltRad, 'window', windowTriMats, 'top-hung');
+        const d2 = mountLeaf(0, 0, 0.01 * MM, sShape2, 'x', tiltRad, 'window', windowTriMats, 'top-hung');
         windowDetailGroups.push([d1, d2]);
         continue;
       }
@@ -2031,8 +2440,9 @@ export function buildOrigamiHouseRig(
         punchLeafFrameCutouts(rShape, -leafW, 0, -kh * 0.5, kh * 0.5, rightKind, f.detail, true, isDoor);
         const maxAng = isDoor ? 0.52 + nextWinRand() * 0.34 : 1.42 + nextWinRand() * 0.42;
         const wType = isDoor ? 'door' : 'side-hung';
-        const dL = mountLeaf(-hw, 0, 0, lShape, 'z', -maxAng, 'window', wallTriMats, wType);
-        const dR = mountLeaf(hw, 0, 0, rShape, 'z', maxAng, 'window', wallTriMats, wType);
+        const leafMats = isDoor ? doorTriMats : windowTriMats;
+        const dL = mountLeaf(-hw, 0, 0, lShape, 'z', -maxAng, 'window', leafMats, wType);
+        const dR = mountLeaf(hw, 0, 0, rShape, 'z', maxAng, 'window', leafMats, wType);
         if (isDoor) doorDetailGroups.push([dL, dR]);
         else windowDetailGroups.push([dL, dR]);
         continue;
@@ -2046,7 +2456,7 @@ export function buildOrigamiHouseRig(
         punchLeafFrameCutouts(cShape, 0, kw, -kh * 0.5, kh * 0.5, fullKind, f.detail, false, isDoor);
         const maxAng = isDoor ? 0.48 + nextWinRand() * 0.32 : 0.52 + nextWinRand() * 0.36;
         const wType = isDoor ? 'door' : 'side-hung';
-        const det = mountLeaf(-hw, 0, 0, cShape, 'z', -maxAng, 'window', wallTriMats, wType);
+        const det = mountLeaf(-hw, 0, 0, cShape, 'z', -maxAng, 'window', isDoor ? doorTriMats : windowTriMats, wType);
         if (isDoor) doorDetailGroups.push([det]);
         else windowDetailGroups.push([det]);
       }
@@ -2129,7 +2539,7 @@ export function buildOrigamiHouseRig(
       curveSegs,
       useSingleGroup,
     );
-    const aMesh = new THREE.Mesh(aGeo, detailMatsForSlot(frontDef.colorSlot ?? 0));
+    const aMesh = new THREE.Mesh(aGeo, doorDetailMatsForSlot(frontDef.colorSlot ?? 0));
     aMesh.castShadow = true;
     aMesh.receiveShadow = true;
     allMeshes.push(aMesh);
@@ -2140,6 +2550,8 @@ export function buildOrigamiHouseRig(
       axis: 'x',
       targetAngle: 1.72,
       driverPanel: frontDef.id,
+      windRole: 'awning',
+      windPhase: details.length * 1.41 + 0.5,
     });
   }
 
@@ -2157,7 +2569,7 @@ export function buildOrigamiHouseRig(
     const roofRDef = bList.find((p) => (p.localId ?? p.id) === 'roofR');
     const bSpec = roofLDef?.panelSpec ?? roofRDef?.panelSpec ?? spec;
     const bSlot = roofLDef?.colorSlot ?? roofRDef?.colorSlot ?? 0;
-    const bDetailMats = detailMatsForSlot(bSlot);
+    const bDetailMats = roofDetailMatsForSlot(bSlot);
 
     // B. Kirigami folded L-corner 3D chimney stack on roof
     const wantsDormersOnR =
@@ -2250,12 +2662,16 @@ export function buildOrigamiHouseRig(
         axis: 'z',
         targetAngle: bSpec.roofType === 'flat' ? -Math.PI * 0.5 : -(Math.PI * 0.5 - bSpec.pitch),
         driverPanel: chimneyDef.id,
+        windRole: 'chimney',
+        windPhase: details.length * 1.27 + 1.1,
       });
       details.push({
         pivot: cheekPivot,
         axis: 'x',
         targetAngle: -Math.PI * 0.5,
         driverPanel: chimneyDef.id,
+        windRole: 'chimney',
+        windPhase: details.length * 1.27 + 1.4,
       });
     }
 
@@ -2322,6 +2738,8 @@ export function buildOrigamiHouseRig(
           axis: 'z',
           targetAngle: -(Math.PI * 0.5 - bSpec.pitch),
           driverPanel: roofRDef.id,
+          windRole: 'dormer',
+          windPhase: details.length * 1.53 + 2.0,
         });
       }
     }
@@ -2334,24 +2752,210 @@ export function buildOrigamiHouseRig(
   let windowOpenRatio = 0.35;
   const lastPanelFold = new Map<FoldablePanelId, number>();
 
+  // Rigid-body fold anchor state (allows pinning any wall, floor, or roof slope flat at `y = 0`
+  // while the rest of the house peels up off it, then smoothly righting upright onto the base!)
+  const rootBaseId: PanelId = net.panels.find((p) => p.parent === null)?.id ?? 'base';
+  let anchorPanelId: PanelId = rootBaseId;
+  let anchorKind: FoldAnchorKind = 'floor';
+  let anchorMode: FoldAnchorMode = 'subtle';
+  let anchorChain: THREE.Group[] = [];
+  let anchorFlatX = 0;
+  let anchorFlatZ = 0;
+  let anchorPoseSynced = false;
+  const panelRootMat = new Map<PanelId, THREE.Matrix4>();
+  const panelPhysicalLift = new Map<PanelId, number>();
+  for (const def of net.panels) {
+    panelRootMat.set(def.id, new THREE.Matrix4());
+    panelPhysicalLift.set(def.id, 0);
+  }
+  const tmpAnchorMat = new THREE.Matrix4();
+  const tmpAnchorInv = new THREE.Matrix4();
+  const tmpPinMat = new THREE.Matrix4();
+  const tmpPinPos = new THREE.Vector3();
+  const tmpPinQuat = new THREE.Quaternion();
+  const tmpPinScale = new THREE.Vector3();
+  const tmpCenter = new THREE.Vector3();
+  const anchorRockAxis = new THREE.Vector3(1, 0, 0);
+  let anchorRockSign = 1;
+  const houseCenterY = net.foldedHeightMm * MM * 0.42;
+
+  const setAnchorMode = (mode: FoldAnchorMode) => {
+    anchorMode = mode;
+    if (anchorMode === 'floor' || anchorPanelId === rootBaseId) {
+      houseGroup.position.set(0, 0, 0);
+      houseGroup.quaternion.identity();
+    }
+  };
+
+  const setFoldAnchor = (panelId: PanelId, mode?: FoldAnchorMode) => {
+    if (mode !== undefined) anchorMode = mode;
+    const def = net.panelMap.get(panelId);
+    const resolvedId = def && groupByPanel.has(panelId) ? panelId : rootBaseId;
+    const resolvedDef = net.panelMap.get(resolvedId);
+    anchorPanelId = resolvedId;
+    anchorKind = classifyAnchorKind(resolvedDef);
+    anchorFlatX = (resolvedDef?.hingeOrigin[0] ?? 0) * MM;
+    anchorFlatZ = -(resolvedDef?.hingeOrigin[1] ?? 0) * MM;
+
+    // Constant single rock axis for `subtle` mode (derived from the anchor panel's own hinge axis
+    // so the rock NEVER changes axis or kinks mid-fold as child hinges move!)
+    if (resolvedDef && resolvedDef.parent !== null) {
+      const len = Math.hypot(resolvedDef.hingeAxis[0], resolvedDef.hingeAxis[1]) || 1;
+      anchorRockAxis.set(resolvedDef.hingeAxis[0] / len, 0, -resolvedDef.hingeAxis[1] / len).normalize();
+      anchorRockSign = resolvedDef.targetAngle >= 0 ? -1 : 1;
+    } else {
+      anchorRockAxis.set(1, 0, 0);
+      anchorRockSign = 1;
+    }
+
+    const chain: THREE.Group[] = [];
+    let cur: PanelId | null = resolvedId;
+    while (cur !== null) {
+      const grp = groupByPanel.get(cur);
+      if (grp) chain.push(grp);
+      cur = net.panelMap.get(cur)?.parent ?? null;
+    }
+    chain.reverse();
+    anchorChain = chain;
+
+    if (anchorPanelId === rootBaseId || anchorMode === 'floor') {
+      houseGroup.position.set(0, 0, 0);
+      houseGroup.quaternion.identity();
+    }
+  };
+  setFoldAnchor(rootBaseId);
+
+  const getPanelLiftForGating = (pid: PanelId): number => {
+    if (anchorPoseSynced) {
+      return panelPhysicalLift.get(pid) ?? 0;
+    }
+    let cur: PanelId | null = pid;
+    let maxF = 0;
+    while (cur) {
+      const f = lastPanelFold.get(cur) ?? 0;
+      if (f > maxF) maxF = f;
+      cur = net.panelMap.get(cur)?.parent ?? null;
+    }
+    return maxF;
+  };
+
+  // Index once. Tower flights override castShadow, so always write the flag.
+  const detailsByPanel = new Map<FoldablePanelId, KirigamiDetailRig[]>();
+  const detailMeshes = new Map<KirigamiDetailRig, THREE.Mesh[]>();
+  for (const detail of details) {
+    const group = detailsByPanel.get(detail.driverPanel) ?? [];
+    group.push(detail);
+    detailsByPanel.set(detail.driverPanel, group);
+    const meshes: THREE.Mesh[] = [];
+    detail.pivot.traverse(obj => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
+    detailMeshes.set(detail, meshes);
+  }
   const syncShadowsForPanels = () => {
     let anyRaised = false;
     panels.forEach((pv, pid) => {
-      const f = lastPanelFold.get(pid) ?? 0;
-      const raised = forceFlatShadows || f > 0.065;
+      const lift = getPanelLiftForGating(pid);
+      const raised = forceFlatShadows || lift > 0.065;
       if (raised) anyRaised = true;
       pv.mesh.castShadow = raised;
     });
     for (const det of details) {
-      const f = lastPanelFold.get(det.driverPanel) ?? 0;
-      const raised = forceFlatShadows || f > 0.065;
-      det.pivot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) obj.castShadow = raised;
-      });
+      const lift = getPanelLiftForGating(det.driverPanel);
+      const raised = forceFlatShadows || lift > 0.065;
+      for (const mesh of detailMeshes.get(det)!) mesh.castShadow = raised;
     }
     if (baseMesh) {
-      baseMesh.castShadow = forceFlatShadows || (anyRaised && curRelief > 0.45);
+      const baseLift = anchorPoseSynced ? (panelPhysicalLift.get(rootBaseId) ?? 0) : 0;
+      baseMesh.castShadow = forceFlatShadows || baseLift > 0.065 || (anyRaised && curRelief > 0.45);
     }
+  };
+
+  const syncAnchorPose = (foldProg: number) => {
+    const fp = Math.max(0, Math.min(1, foldProg));
+    if (anchorPanelId === rootBaseId || anchorChain.length <= 1 || anchorMode === 'floor' || fp <= 0.0001) {
+      houseGroup.position.set(0, 0, 0);
+      houseGroup.quaternion.identity();
+    } else {
+      if (anchorMode === 'rest') {
+        // Option 1: stay resting flat on the anchored wall/roof through the ENTIRE fold (`0 -> 1`)!
+        // ZERO flip-back, ZERO direction reversal — just one silky cosine glide keeping the resting house centered.
+        tmpAnchorMat.identity();
+        for (const grp of anchorChain) {
+          grp.updateMatrix();
+          tmpAnchorMat.multiply(grp.matrix);
+        }
+        tmpAnchorInv.copy(tmpAnchorMat).invert();
+        tmpPinMat.makeTranslation(anchorFlatX, 0, anchorFlatZ).multiply(tmpAnchorInv);
+        tmpPinMat.decompose(tmpPinPos, tmpPinQuat, tmpPinScale);
+        tmpCenter.set(0, houseCenterY, 0).applyQuaternion(tmpPinQuat).add(tmpPinPos);
+        const centerEase = 0.5 - 0.5 * Math.cos(Math.PI * fp);
+        houseGroup.position.set(
+          tmpPinPos.x - tmpCenter.x * centerEase,
+          tmpPinPos.y,
+          tmpPinPos.z - tmpCenter.z * centerEase,
+        );
+        houseGroup.quaternion.copy(tmpPinQuat);
+      } else {
+        // Option 3 (`subtle`): single C∞ smooth bell (`sin²(π·fp)`) around the anchor panel's FIXED
+        // hinge axis — zero axis wobble, zero `Math.min` kink, always lands 100% upright on the floor!
+        const s = Math.sin(Math.PI * fp);
+        const bell = s * s;
+        const rockRad = (anchorKind === 'roof' ? 0.16 : 0.20) * bell * anchorRockSign;
+        houseGroup.quaternion.setFromAxisAngle(anchorRockAxis, rockRad);
+        houseGroup.position.set(0, 0.18 * bell, 0);
+      }
+    }
+
+    // Single topological pass computes real physical lift (tilt + elevation in `root` space) for every panel!
+    houseGroup.updateMatrix();
+    for (const def of net.panels) {
+      const grp = groupByPanel.get(def.id);
+      const m = panelRootMat.get(def.id);
+      if (!grp || !m) continue;
+      grp.updateMatrix();
+      if (def.parent === null) {
+        m.multiplyMatrices(houseGroup.matrix, grp.matrix);
+      } else {
+        const pm = panelRootMat.get(def.parent);
+        if (pm) m.multiplyMatrices(pm, grp.matrix);
+        else m.copy(grp.matrix);
+      }
+      const ny = Math.max(-1, Math.min(1, m.elements[5]));
+      const tiltLift = Math.acos(ny) / (Math.PI * 0.5);
+      const heightLift = Math.abs(m.elements[13]) / 1.4;
+      panelPhysicalLift.set(def.id, Math.min(1, Math.max(tiltLift, heightLift)));
+    }
+    anchorPoseSynced = true;
+    syncShadowsForPanels();
+  };
+
+  let windTimeSec = 0;
+  let windStrength = 0;
+  const panelWindPhase = new Map<FoldablePanelId, number>();
+  net.foldableIds.forEach((pid, idx) => {
+    panelWindPhase.set(pid, idx * 1.73205 + (spec.generation ?? 1) * 0.61);
+  });
+
+  // Gentle organic paper breeze: slow gust envelope modulating dual-harmonic drift (never twitchy!)
+  const sampleWindWave = (t: number, phase: number, speed = 1): number => {
+    const gust = 0.56 + 0.44 * Math.sin(t * 0.42 + 0.7);
+    const sway =
+      0.62 * Math.sin(t * (1.08 * speed) + phase) +
+      0.38 * Math.sin(t * (1.78 * speed) + phase * 1.67 + 0.85);
+    return gust * sway;
+  };
+
+  const computePanelWindOffset = (pv: PanelVisual, fold01: number): number => {
+    if (windStrength <= 0.001 || fold01 <= 0.88 || pv.isMountain) return 0;
+    if (pv.stage !== 'roof' && pv.stage !== 'cap') return 0;
+    const u = Math.max(0, Math.min(1, (fold01 - 0.88) / 0.12));
+    const gate = u * u * (3 - 2 * u) * windStrength;
+    const phase = panelWindPhase.get(pv.id) ?? 0;
+    // Strictly outward/upward micro-lift (`0..maxLift`) so opposing paper roof slopes breathe softly
+    // apart in a breeze without ever clipping through each other!
+    const breath = 0.5 + 0.5 * sampleWindWave(windTimeSec, phase, pv.stage === 'cap' ? 0.75 : 0.62);
+    const maxLift = pv.stage === 'cap' ? 0.026 : 0.018;
+    const sign = pv.targetAngle >= 0 ? 1 : -1;
+    return -sign * breath * maxLift * gate;
   };
 
   const applyDetailAngle = (det: KirigamiDetailRig, fold01: number) => {
@@ -2368,7 +2972,31 @@ export function buildOrigamiHouseRig(
         scale = (det.openRank ?? 0) < windowOpenRatio ? 1 : 0;
       }
     }
-    const ang = det.targetAngle * eased * scale;
+    let ang = det.targetAngle * eased * scale;
+
+    // Gentle breeze flutter on open hinged windows/doors & detached kirigami pop-ups (awnings, dormers, chimneys, sills)
+    if (windStrength > 0.001 && eased > 0.05) {
+      const gate = windStrength * eased * eased;
+      const phase = det.windPhase ?? 0;
+      if (det.kind === 'window') {
+        if (scale > 0) {
+          const isDoor = det.windowType === 'door';
+          const amp = det.windowType === 'side-hung' ? 0.105 : isDoor ? 0.072 : 0.064;
+          const wave = sampleWindWave(windTimeSec, phase, isDoor ? 0.76 : 0.96);
+          ang += wave * amp * gate;
+          // Keep open leaves strictly on the exterior side of the wall opening (never clip inward!)
+          const minMag = Math.abs(det.targetAngle) * 0.08 * eased;
+          if (det.targetAngle > 0) ang = Math.max(minMag, ang);
+          else if (det.targetAngle < 0) ang = Math.min(-minMag, ang);
+        }
+      } else {
+        const role = det.windRole ?? 'awning';
+        const amp = role === 'awning' ? 0.056 : role === 'dormer' ? 0.036 : role === 'chimney' ? 0.024 : 0.018;
+        const speed = role === 'awning' ? 0.92 : 0.68;
+        ang += sampleWindWave(windTimeSec, phase, speed) * amp * gate;
+      }
+    }
+
     if (det.axis === 'x') det.pivot.rotation.x = ang;
     else det.pivot.rotation.z = ang;
   };
@@ -2382,8 +3010,10 @@ export function buildOrigamiHouseRig(
     const pv = panels.get(id);
     if (!pv) return;
     lastPanelFold.set(id, fold01);
-    const baseAngle = Math.max(0, Math.min(1, fold01)) * pv.targetAngle;
-    const effective = Math.max(0, Math.min(pv.targetAngle + 0.04, baseAngle + peekRad));
+    const clampedFold = Math.max(0, Math.min(1, fold01));
+    const baseAngle = clampedFold * pv.targetAngle;
+    const windOffset = computePanelWindOffset(pv, clampedFold);
+    const effective = Math.max(0, Math.min(pv.targetAngle + 0.04, baseAngle + peekRad + windOffset));
     pv.pivot.quaternion.setFromAxisAngle(pv.hingeAxis3D, effective);
 
     if (pv.foldLine) {
@@ -2392,8 +3022,8 @@ export function buildOrigamiHouseRig(
         : pv.isMountain
           ? mats.foldLineMountain
           : mats.foldLine;
-      // Keep fold lines hidden on untouched flat projected sheets until this panel actually begins raising!
-      const lineActive = curRelief > 0.38 ? fold01 < 0.96 : fold01 > 0.018 && fold01 < 0.96;
+      // Keep fold lines hidden on untouched flat projected sheets until THIS panel actually begins raising!
+      const lineActive = curRelief > 0.5 ? fold01 < 0.96 : fold01 > 0.025 && fold01 < 0.96;
       pv.foldLine.visible = linesAllowed && (lineActive || hovered);
     }
 
@@ -2402,12 +3032,11 @@ export function buildOrigamiHouseRig(
     pv.mesh.castShadow = raised;
 
     // Drive any attached kirigami pop-up details & hinged window leaves smoothly as their host panel folds shut!
-    for (const det of details) {
-      if (det.driverPanel !== id) continue;
+    const attached = detailsByPanel.get(id);
+    if (!attached) return;
+    for (const det of attached) {
       applyDetailAngle(det, fold01);
-      det.pivot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) obj.castShadow = raised;
-      });
+      for (const mesh of detailMeshes.get(det)!) mesh.castShadow = raised;
     }
   };
 
@@ -2416,6 +3045,22 @@ export function buildOrigamiHouseRig(
     windowOpenRatio = Math.max(0, Math.min(1, ratio));
     for (const det of details) {
       if (det.kind !== 'window') continue;
+      applyDetailAngle(det, lastPanelFold.get(det.driverPanel) ?? 0);
+    }
+  };
+
+  const setWind = (timeSec: number, strength = 1, applyNow = true) => {
+    windTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    windStrength = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 1));
+    if (!applyNow) return;
+    panels.forEach((pv, pid) => {
+      if (pv.stage !== 'roof' && pv.stage !== 'cap') return;
+      const f = Math.max(0, Math.min(1, lastPanelFold.get(pid) ?? 0));
+      if (f <= 0.88) return;
+      const effective = Math.max(0, Math.min(pv.targetAngle + 0.04, f * pv.targetAngle + computePanelWindOffset(pv, f)));
+      pv.pivot.quaternion.setFromAxisAngle(pv.hingeAxis3D, effective);
+    });
+    for (const det of details) {
       applyDetailAngle(det, lastPanelFold.get(det.driverPanel) ?? 0);
     }
   };
@@ -2435,82 +3080,307 @@ export function buildOrigamiHouseRig(
     curRelief = r;
     forceFlatShadows = forceFlatShadow;
     mats.projUniforms.uPaperReveal.value = r;
-    mats.foldLine.opacity = 0.14 * r;
-    mats.foldLineMountain.opacity = 0.22 * r;
+    mats.foldLine.opacity = 0.14;
+    mats.foldLineMountain.opacity = 0.22;
     root.scale.y = 1;
     root.position.y = PAPER_THICK;
     syncShadowsForPanels();
   };
 
-  // Animate the die-cut outer paper sheet + punched window chads falling cleanly down into the void!
-  // Returns `true` while still falling, `false` once completely faded & hidden below.
-  const updateCutoutDrop = (elapsedSec: number): boolean => {
+  const effectivePanelLift = (pid: PanelId): number => {
+    return getPanelLiftForGating(pid);
+  };
+
+  // Animate the die-cut outer paper sheet (driven by `outerElapsedSec` / Cutout timer) AND each
+  // wall's punched window chads (carried seamlessly inside their lifting wall, then detaching in 3D!).
+  // Returns `true` while either the outer sheet or any window chad is still seated/falling.
+  const updateCutoutDrop = (outerElapsedSec: number, dtSec = 0): boolean => {
     if (!cutoutRoot || !outerCutoutMesh) return false;
-    if (elapsedSec <= 0) {
+
+    const projSideSign = mats.projUniforms.uProjSide.value < 0 ? -1 : 1;
+    const seatY = 0.001 * projSideSign;
+
+    // Instant clear (e.g. scrub/debug jump to folded state)
+    if (outerElapsedSec >= 90) {
+      cutoutRoot.visible = false;
+      outerCutoutMesh.visible = false;
+      outerCutoutMesh.castShadow = false;
+      for (const ch of fallingChads) {
+        ch.dropElapsed = 99;
+        ch.mesh.visible = false;
+        ch.mesh.castShadow = false;
+      }
+      mats.setCutoutOpacity(0);
+      return false;
+    }
+
+    // Full reset on swap mount (outerElapsedSec <= 0 and dtSec === 0)
+    if (outerElapsedSec <= 0 && dtSec <= 0) {
       cutoutRoot.visible = true;
+      outerCutoutMesh.visible = true;
       outerCutoutMesh.position.set(0, 0, 0);
       outerCutoutMesh.rotation.set(0, 0, 0);
       outerCutoutMesh.castShadow = false;
       for (const ch of fallingChads) {
-        ch.mesh.position.set(ch.baseX, 0, ch.baseZ);
-        ch.mesh.rotation.set(0, 0, 0);
+        if (ch.detached) {
+          ch.hostGroup.add(ch.mesh);
+          ch.detached = false;
+        }
+        ch.dropElapsed = -1;
+        ch.mesh.visible = true;
+        ch.mesh.position.set(ch.localX, seatY, ch.localZ);
+        ch.mesh.quaternion.identity();
+        ch.mesh.scale.setScalar(1);
         ch.mesh.castShadow = false;
       }
       mats.setCutoutOpacity(1);
       return true;
     }
 
+    cutoutRoot.visible = true;
+    const dropDir = projSideSign < 0 ? 1 : -1;
+    const dropScale = projSideSign < 0 ? 22 : 30;
+
+    // 1. Outer silhouette paper sheet (obeys configurable Cutout drop timer!)
     const fadeStart = 0.42;
     const fadeEnd = 0.96;
-    if (elapsedSec >= fadeEnd) {
-      cutoutRoot.visible = false;
+    let outerAlive = false;
+    if (outerElapsedSec <= 0) {
+      outerCutoutMesh.visible = true;
+      outerCutoutMesh.position.set(0, 0, 0);
+      outerCutoutMesh.rotation.set(0, 0, 0);
       outerCutoutMesh.castShadow = false;
-      for (const ch of fallingChads) ch.mesh.castShadow = false;
+      mats.setCutoutOpacity(1);
+      outerAlive = true;
+    } else if (outerElapsedSec >= fadeEnd) {
+      outerCutoutMesh.visible = false;
+      outerCutoutMesh.castShadow = false;
       mats.setCutoutOpacity(0);
+    } else {
+      outerCutoutMesh.visible = true;
+      const ft = Math.max(0, outerElapsedSec - 0.05);
+      const ft2 = ft * ft;
+      outerCutoutMesh.castShadow = ft > 0.08;
+      outerCutoutMesh.position.set(0.65 * ft2, dropDir * dropScale * ft2, 0.45 * ft2);
+      outerCutoutMesh.rotation.set(0.14 * ft2, 0, -0.10 * ft2);
+      if (outerElapsedSec > fadeStart) {
+        const u = (outerElapsedSec - fadeStart) / (fadeEnd - fadeStart);
+        mats.setCutoutOpacity(1 - u * u * (3 - 2 * u));
+      } else {
+        mats.setCutoutOpacity(1);
+      }
+      outerAlive = true;
+    }
+
+    // 2. Per-wall punched window/door chads: ride flush inside their host wall until it clearly lifts,
+    //    then detach in exact 3D world pose and tumble cleanly out of the moving wall!
+    const chadEnd = 0.96;
+    let anyChadAlive = false;
+    let worldSynced = false;
+    for (const ch of fallingChads) {
+      if (!ch.detached) {
+        const lift = effectivePanelLift(ch.hostPanelId);
+        if (lift > ch.releaseThreshold) {
+          if (!worldSynced) {
+            root.updateMatrixWorld(true);
+            worldSynced = true;
+          }
+          cutoutRoot.attach(ch.mesh);
+          ch.detached = true;
+          ch.dropElapsed = 0;
+          ch.detachPos.copy(ch.mesh.position);
+          ch.detachQuat.copy(ch.mesh.quaternion);
+        } else {
+          // Still seated seamlessly inside its host wall (stays solid while flat & during initial ease-in!)
+          ch.mesh.visible = true;
+          ch.mesh.position.set(ch.localX, seatY, ch.localZ);
+          ch.mesh.quaternion.identity();
+          ch.mesh.scale.setScalar(1);
+          ch.mesh.castShadow = lift > 0.065;
+          anyChadAlive = true;
+          continue;
+        }
+      }
+
+      if (dtSec > 0) {
+        ch.dropElapsed += dtSec;
+      } else if (outerElapsedSec > 0) {
+        ch.dropElapsed = Math.max(ch.dropElapsed, outerElapsedSec);
+      }
+
+      if (ch.dropElapsed >= chadEnd) {
+        ch.mesh.visible = false;
+        ch.mesh.castShadow = false;
+        continue;
+      }
+
+      const ct = ch.dropElapsed;
+      const ct2 = ct * ct;
+      ch.mesh.visible = true;
+      ch.mesh.castShadow = true;
+      ch.mesh.position.set(
+        ch.detachPos.x + ch.outDirX * ct + ch.driftX * ct2,
+        ch.detachPos.y + dropDir * (1.6 * ct + 0.5 * ch.grav * (dropDir > 0 ? 0.75 : 1) * ct2),
+        ch.detachPos.z + ch.outDirZ * ct + ch.driftZ * ct2,
+      );
+      tmpSpinEuler.set(ch.spinX * ct, ch.spinY * ct, ch.spinZ * ct);
+      tmpSpinQuat.setFromEuler(tmpSpinEuler);
+      ch.mesh.quaternion.copy(ch.detachQuat).multiply(tmpSpinQuat);
+      if (ct > 0.58) {
+        const u = Math.min(1, (ct - 0.58) / (chadEnd - 0.58));
+        ch.mesh.scale.setScalar(Math.max(0.01, 1 - u * u));
+      } else {
+        ch.mesh.scale.setScalar(1);
+      }
+      anyChadAlive = true;
+    }
+
+    if (!outerAlive && !anyChadAlive) {
+      cutoutRoot.visible = false;
       return false;
     }
+    return true;
+  };
+
+  // Exact physical time-reversal for Reverse (Unfold) mode:
+  // As each wall unfolds down (`1 -> 0`), its punched window chads rise from below, untumble into
+  // the descending wall's exact 3D pose, and click flush into the wall at `~14°` so the final landing
+  // is 100% solid, while the outer silhouette cutout rises smoothly back into place before `remainSec = 0`!
+  const updateCutoutReassemble = (remainSec: number, arrivePadSec = 0.22): void => {
+    if (!cutoutRoot || !outerCutoutMesh) return;
+
+    const projSideSign = mats.projUniforms.uProjSide.value < 0 ? -1 : 1;
+    const seatY = 0.001 * projSideSign;
+    const dropDir = projSideSign < 0 ? 1 : -1;
+    const dropScale = projSideSign < 0 ? 22 : 30;
 
     cutoutRoot.visible = true;
-    const ft = Math.max(0, elapsedSec - 0.05);
-    const ft2 = ft * ft;
-    const dropDir = mats.projUniforms.uProjSide.value < 0 ? 1 : -1;
-    const dropScale = mats.projUniforms.uProjSide.value < 0 ? 22 : 30;
-    outerCutoutMesh.castShadow = ft > 0.08;
-    outerCutoutMesh.position.set(0.65 * ft2, dropDir * dropScale * ft2, 0.45 * ft2);
-    outerCutoutMesh.rotation.set(0.14 * ft2, 0, -0.10 * ft2);
 
-    for (const ch of fallingChads) {
-      const ct = Math.max(0, elapsedSec - ch.delay);
-      const ct2 = ct * ct;
-      ch.mesh.castShadow = ct > 0.08;
-      ch.mesh.position.set(
-        ch.baseX + ch.driftX * ct2,
-        dropDir * ch.grav * (dropDir > 0 ? 0.75 : 1) * ct2,
-        ch.baseZ + ch.driftZ * ct2,
-      );
-      ch.mesh.rotation.set(ch.spinX * ct, 0, ch.spinZ * ct);
-    }
-
-    if (elapsedSec > fadeStart) {
-      const u = (elapsedSec - fadeStart) / (fadeEnd - fadeStart);
-      mats.setCutoutOpacity(1 - u * u * (3 - 2 * u));
-    } else {
+    // 1. Outer silhouette paper sheet: rises up & fades in cleanly to land flush by `arrivePadSec` before swap!
+    const fadeStart = 0.42;
+    const fadeEnd = 0.96;
+    const outerT = Math.max(0, remainSec - arrivePadSec);
+    if (outerT >= fadeEnd) {
+      outerCutoutMesh.visible = false;
+      outerCutoutMesh.castShadow = false;
+      mats.setCutoutOpacity(0);
+    } else if (outerT <= 0.0001) {
+      outerCutoutMesh.visible = true;
+      outerCutoutMesh.position.set(0, 0, 0);
+      outerCutoutMesh.rotation.set(0, 0, 0);
+      outerCutoutMesh.castShadow = false;
       mats.setCutoutOpacity(1);
+    } else {
+      outerCutoutMesh.visible = true;
+      const ft = Math.max(0, outerT - 0.05);
+      const ft2 = ft * ft;
+      outerCutoutMesh.castShadow = ft > 0.08;
+      outerCutoutMesh.position.set(0.65 * ft2, dropDir * dropScale * ft2, 0.45 * ft2);
+      outerCutoutMesh.rotation.set(0.14 * ft2, 0, -0.10 * ft2);
+      if (outerT > fadeStart) {
+        const u = (outerT - fadeStart) / (fadeEnd - fadeStart);
+        mats.setCutoutOpacity(1 - u * u * (3 - 2 * u));
+      } else {
+        mats.setCutoutOpacity(1);
+      }
     }
-    return true;
+
+    // 2. Per-wall window/door chads: fly up into each descending wall and click flush before flat landing!
+    let worldSynced = false;
+    for (const ch of fallingChads) {
+      const lift = effectivePanelLift(ch.hostPanelId);
+      const seatLift = ch.releaseThreshold;
+      const startLift = Math.min(0.86, seatLift + 0.30);
+
+      if (lift <= seatLift || remainSec <= 0.02) {
+        if (ch.detached) {
+          ch.hostGroup.add(ch.mesh);
+          ch.detached = false;
+        }
+        ch.dropElapsed = -1;
+        ch.mesh.visible = true;
+        ch.mesh.position.set(ch.localX, seatY, ch.localZ);
+        ch.mesh.quaternion.identity();
+        ch.mesh.scale.setScalar(1);
+        ch.mesh.castShadow = lift > 0.065;
+        continue;
+      }
+
+      if (lift >= startLift) {
+        if (!ch.detached) {
+          cutoutRoot.add(ch.mesh);
+          ch.detached = true;
+        }
+        ch.mesh.visible = false;
+        ch.mesh.castShadow = false;
+        continue;
+      }
+
+      // Actively flying upward & untumbling toward the descending wall's live 3D window frame!
+      if (!worldSynced) {
+        root.updateMatrixWorld(true);
+        tmpInvRootMat.copy(root.matrixWorld).invert();
+        root.getWorldQuaternion(tmpInvRootQuat).invert();
+        worldSynced = true;
+      }
+      if (!ch.detached) {
+        cutoutRoot.add(ch.mesh);
+        ch.detached = true;
+      }
+
+      const u = (lift - seatLift) / Math.max(0.001, startLift - seatLift); // 1 -> 0 as wall lowers
+      const ct = u * 0.84;
+      const ct2 = ct * ct;
+
+      tmpSeatPos.set(ch.localX, seatY, ch.localZ).applyMatrix4(ch.hostGroup.matrixWorld).applyMatrix4(tmpInvRootMat);
+      ch.hostGroup.getWorldQuaternion(tmpHostWorldQuat);
+      tmpSeatQuat.copy(tmpInvRootQuat).multiply(tmpHostWorldQuat);
+
+      ch.mesh.visible = true;
+      ch.mesh.castShadow = ct < 0.68;
+      ch.mesh.position.set(
+        tmpSeatPos.x + ch.outDirX * ct + ch.driftX * ct2,
+        tmpSeatPos.y + dropDir * (1.6 * ct + 0.5 * ch.grav * (dropDir > 0 ? 0.75 : 1) * ct2),
+        tmpSeatPos.z + ch.outDirZ * ct + ch.driftZ * ct2,
+      );
+      tmpSpinEuler.set(ch.spinX * ct, ch.spinY * ct, ch.spinZ * ct);
+      tmpSpinQuat.setFromEuler(tmpSpinEuler);
+      ch.mesh.quaternion.copy(tmpSeatQuat).multiply(tmpSpinQuat);
+      if (ct > 0.50) {
+        const sU = Math.min(1, (ct - 0.50) / (0.84 - 0.50));
+        ch.mesh.scale.setScalar(Math.max(0.01, 1 - sU * sU));
+      } else {
+        ch.mesh.scale.setScalar(1);
+      }
+    }
   };
 
   return {
     net,
     root,
+    houseGroup,
     baseMesh,
     panelIds: net.foldableIds,
     panels,
     details,
     hasCutout: Boolean(cutoutRoot),
+    get anchorPanelId() {
+      return anchorPanelId;
+    },
+    get anchorKind() {
+      return anchorKind;
+    },
+    get anchorMode() {
+      return anchorMode;
+    },
+    setFoldAnchor,
+    setAnchorMode,
+    syncAnchorPose,
     updatePanelVisual,
     setWindowOpen,
+    setWind,
     updateCutoutDrop,
+    updateCutoutReassemble,
     setFoldLinesVisible,
     setPaperRelief,
     dispose() {

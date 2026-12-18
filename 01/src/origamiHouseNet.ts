@@ -24,6 +24,7 @@ import {
   computeDoorCenterU,
   resolveFacadeForPanel,
   type BuildingArchitecture,
+  type BuildingLevels,
   type DoorPosition,
   type DoorParams,
   type DoorStyle,
@@ -57,6 +58,7 @@ export {
   computeDoorCenterU,
   resolveFacadeForPanel,
   type BuildingArchitecture,
+  type BuildingLevels,
   type DoorPosition,
   type DoorParams,
   type DoorStyle,
@@ -96,7 +98,7 @@ export interface WallLocalFrame {
   widthMm: number;
   heightMm: number;
   /** Optional story-count override for multi-tier setback or lower side-wing walls */
-  wallLevels?: 1 | 2 | 3;
+  wallLevels?: BuildingLevels;
 }
 
 export interface RoofLocalFrame {
@@ -137,6 +139,8 @@ export interface HouseMixOptions extends GrammarOverrides {
 }
 
 export interface HouseNetSpec {
+  /** Extra paper beyond the cap seam on cross-net mansards, in mm. */
+  mansardLip?: number;
   generation: number;
   label: string;
   /** Unfolding net topology */
@@ -152,8 +156,8 @@ export interface HouseNetSpec {
   D: number;
   /** Wall height at low eave (mm) */
   H: number;
-  /** Number of window stories (1..3) */
-  levels: 1 | 2 | 3;
+  /** Number of window stories (1..6) */
+  levels: BuildingLevels;
   /** Roof architecture */
   roofType: RoofType;
   /** Ceiling cross-section profile for gable roofs (`classic`, `gambrel` 2×, `stepped` 3× ladder, `barrel` 3×, `saltbox`) */
@@ -200,6 +204,46 @@ export const ARCHITECTURAL_PAPER_PALETTE: readonly string[] = [
   '#93b8b4', // 7. Seafoam slate
   '#bbb4a7', // 8. Dove stone
 ];
+
+export interface ArchitecturalColorScheme {
+  wall: string;
+  roof: string;
+  window: string;
+  door: string;
+}
+
+/**
+ * Curated 4-part matte paper architectural color schemes (walls, roof, window panes/shutters, doors/awnings),
+ * paired 1:1 with `ARCHITECTURAL_PAPER_PALETTE` so every architectural element reads separately in Color mode.
+ */
+export const ARCHITECTURAL_COLOR_SCHEMES: readonly ArchitecturalColorScheme[] = [
+  { wall: '#9bb7cc', roof: '#c47c67', window: '#ebe5d8', door: '#3b536b' }, // 1. Powder blue + terracotta roof + ivory sashes + Prussian door
+  { wall: '#d8a49c', roof: '#6f7b87', window: '#f0eadf', door: '#4f6e62' }, // 2. Dusty rose + Parisian zinc roof + parchment sashes + pine door
+  { wall: '#9bb69f', roof: '#be7d65', window: '#eee8dc', door: '#b88848' }, // 3. Sage celadon + burnt clay roof + linen sashes + ochre door
+  { wall: '#dcc08a', roof: '#b96c59', window: '#5c7c77', door: '#6e433c' }, // 4. Butter ochre + sienna roof + teal shutters + walnut door
+  { wall: '#baa6c4', roof: '#5e6a7c', window: '#efe9de', door: '#c48f65' }, // 5. Misty lilac + blueberry slate roof + alabaster sashes + caramel door
+  { wall: '#dbb094', roof: '#7b8b7b', window: '#4e6a82', door: '#8e483c' }, // 6. Apricot peach + patina moss roof + indigo shutters + rust door
+  { wall: '#93b8b4', roof: '#c88b68', window: '#f1ebe0', door: '#7c5360' }, // 7. Seafoam slate + sandstone roof + shell sashes + dusty fig door
+  { wall: '#bbb4a7', roof: '#647687', window: '#5a7360', door: '#bc6a56' }, // 8. Dove stone + steel slate roof + sage shutters + coral door
+];
+
+export function getColorSchemesForHouse(
+  outsideColor: string,
+  isVillage: boolean,
+): ArchitecturalColorScheme[] {
+  const idx = Math.max(0, ARCHITECTURAL_PAPER_PALETTE.indexOf(outsideColor));
+  const len = ARCHITECTURAL_COLOR_SCHEMES.length;
+  if (isVillage) {
+    return [
+      ARCHITECTURAL_COLOR_SCHEMES[idx % len],
+      ARCHITECTURAL_COLOR_SCHEMES[(idx + 2) % len],
+      ARCHITECTURAL_COLOR_SCHEMES[(idx + 5) % len],
+      ARCHITECTURAL_COLOR_SCHEMES[(idx + 3) % len],
+    ];
+  }
+  const s = ARCHITECTURAL_COLOR_SCHEMES[idx % len];
+  return [s, s, s, s];
+}
 
 export interface PanelNetDef {
   id: PanelId;
@@ -413,12 +457,21 @@ export function generateHouseSpec(
   }
 
   // Apply explicit compositional overrides cleanly to single buildings
+  const levels: BuildingLevels = opts.levels ?? raw.levels;
   const heightMult =
     opts.heightScale !== undefined && opts.heightScale !== null
-      ? Math.max(0.72, Math.min(1.35, opts.heightScale))
+      ? Math.max(0.72, Math.min(2.6, opts.heightScale))
       : 1.0;
-  const H = raw.H * heightMult;
-  const levels: 1 | 2 | 3 = opts.levels ?? raw.levels;
+  let H = raw.H * heightMult;
+  if (levels >= 4) {
+    // Tall 4-6 level cliffside palazzi & towers scale wall height proportionally so every story
+    // maintains crisp, well-proportioned punched Italian windows (~12.4..15.2 mm/floor).
+    const floorScale =
+      opts.heightScale !== undefined && opts.heightScale !== null
+        ? Math.max(0.84, Math.min(1.18, opts.heightScale))
+        : 1.0;
+    H = Math.max(H, levels * 13.0 * floorScale);
+  }
   const windowGround: WindowStyle = opts.windowStyle ?? raw.windowGround;
   const windowUpper: WindowStyle = opts.windowStyle ?? raw.windowUpper;
   const door: DoorStyle = opts.doorStyle ?? raw.door;
@@ -1961,7 +2014,7 @@ function buildCrossPanels(
     label: 'Right wall',
   });
 
-  const lip = isMansard ? 1.8 : 0;
+  const lip = isMansard ? (spec.mansardLip ?? 1.8) : 0;
   const Llip = L + lip;
   const hwTopLip = isMansard ? Math.max(2, hwTop - (lip / Math.max(L, 1)) * (hw - hwTop)) : hwTop;
   const hdTopLip = isMansard ? Math.max(2, hdTop - (lip / Math.max(L, 1)) * (hd - hdTop)) : hdTop;
@@ -3602,7 +3655,9 @@ function buildVillageNet(
         ? Math.max(0.75, Math.min(1.25, vGrammar.heightScale))
         : 1.0;
     const H = sub.H * heightMult;
-    const levels: 1 | 2 | 3 = vGrammar.levels ?? sub.levels;
+    const levels: BuildingLevels = vGrammar.levels
+      ? (Math.min(3, vGrammar.levels) as BuildingLevels)
+      : sub.levels;
     const windowGround: WindowStyle = vGrammar.windowStyle ?? sharedWin ?? sub.windowGround;
     const windowUpper: WindowStyle = vGrammar.windowStyle ?? sharedWin ?? sub.windowUpper;
     const door: DoorStyle = vGrammar.doorStyle ?? sharedDoor ?? sub.door;
@@ -4656,4 +4711,113 @@ export function polygonsOverlap(A: V2[], B: V2[], eps = 1e-3): boolean {
     }
   }
   return false;
+}
+
+export interface FoldScheduleItem {
+  id: FoldablePanelId;
+  delaySec: number;
+  durationSec: number;
+  scrubStart: number;
+  scrubSpan: number;
+}
+
+/**
+ * Collision-free fold schedule for multi-house compound villages (`topology === 'village'`).
+ *
+ * Each ribbon building sits flush wall-to-wall against its neighbors (`[b2] | [b0] | [b1] | [b3]`).
+ * If `back` stood up first while `left`/`right`/`front` were still flat, those side wings would sweep
+ * straight through adjacent buildings. Instead, each house curls `front`, `right`, and `left` INWARD
+ * to 90° FIRST while `back` stays flat in its own disjoint half-space, forming a compact prism strictly
+ * inside `[xMin, xMax]` — and ONLY THEN lifts `back` upright and closes its roof, cascading sequentially
+ * across `b0 → b1 → b2 → b3`! Reversed unfolding naturally lays `back` flat before uncurling the wings.
+ */
+export function computeVillageFoldSchedule(net: BuiltHouseNet): FoldScheduleItem[] {
+  const panelDelay = new Map<FoldablePanelId, number>();
+  const panelScrub = new Map<FoldablePanelId, number>();
+  const items: FoldScheduleItem[] = [];
+
+  const pushItem = (
+    id: FoldablePanelId,
+    delaySec: number,
+    durationSec: number,
+    scrubStart: number,
+    scrubSpan: number,
+  ) => {
+    const sClamped = Math.min(scrubStart, Math.max(0.05, 1 - scrubSpan));
+    panelDelay.set(id, delaySec);
+    panelScrub.set(id, sClamped);
+    items.push({ id, delaySec, durationSec, scrubStart: sClamped, scrubSpan });
+  };
+
+  // Phase 1 & 2: per-building sequential curl-in (`front -> right -> left`), then stand upright (`back`)!
+  const localWallTiming: Record<string, { d: number; dur: number; s: number; span: number }> = {
+    front: { d: 0.0, dur: 0.56, s: 0.0, span: 0.18 },
+    right: { d: 0.05, dur: 0.56, s: 0.02, span: 0.18 },
+    left: { d: 0.07, dur: 0.56, s: 0.03, span: 0.18 },
+    back: { d: 0.65, dur: 0.78, s: 0.22, span: 0.26 },
+  };
+
+  for (const id of net.foldableIds) {
+    const def = net.panelMap.get(id)!;
+    if (def.stage !== 'wall') continue;
+    const idx = def.islandIndex ?? 0;
+    const t = localWallTiming[def.localId ?? 'back'] ?? localWallTiming.back;
+    pushItem(id, idx * 0.34 + t.d, t.dur, idx * 0.11 + t.s, t.span);
+  }
+
+  // Phase 3: roofs close smoothly as each building's compact prism lifts upright.
+  // Chained roof segments (sawtooth accordion, stepped 3x ladder, gambrel 2x, barrel 3x) pre-pleat
+  // slightly AHEAD of their root slope so they stay compacted strictly inside `[xMin, xMax]` and
+  // never poke across the flush seam into a neighboring house (and in Reverse, the root lifts up first!).
+  let maxRoofDelay = 0;
+  for (const id of net.foldableIds) {
+    const def = net.panelMap.get(id)!;
+    if (def.stage !== 'roof') continue;
+    const idx = def.islandIndex ?? 0;
+    const pId = (def.parent as FoldablePanelId) ?? id;
+    const parentIsRoof = net.panelMap.get(pId)?.stage === 'roof';
+    let d: number;
+    let s: number;
+    let dur: number;
+    let span: number;
+    if (parentIsRoof) {
+      const baseD = panelDelay.get(pId) ?? idx * 0.34 + 0.78;
+      const baseS = panelScrub.get(pId) ?? idx * 0.11 + 0.28;
+      d = Math.max(idx * 0.34 + 0.54, baseD - 0.12);
+      s = Math.max(idx * 0.11 + 0.19, baseS - 0.04);
+      dur = 0.64;
+      span = 0.20;
+    } else {
+      d = idx * 0.34 + 0.78;
+      s = idx * 0.11 + 0.28;
+      const localId = def.localId ?? id;
+      const bSpec = def.panelSpec ?? net.spec;
+      if (
+        ((bSpec.roofType === 'shed' || bSpec.roofType === 'flat') && localId === 'roofL') ||
+        (bSpec.roofType === 'sawtooth' && localId === 'roofS0')
+      ) {
+        const prefix = id.slice(0, id.length - localId.length);
+        const oppD = panelDelay.get(`${prefix}right`) ?? 0;
+        const oppS = panelScrub.get(`${prefix}right`) ?? 0;
+        d = Math.max(d, oppD + 0.68);
+        s = Math.max(s, oppS + 0.24);
+      }
+      dur = 0.72;
+      span = 0.24;
+    }
+    if (d > maxRoofDelay) maxRoofDelay = d;
+    pushItem(id, d, dur, s, span);
+  }
+
+  // Phase 4: mansard/pavilion roof caps settle right behind their parent roof slope
+  for (const id of net.foldableIds) {
+    const def = net.panelMap.get(id)!;
+    if (def.stage !== 'cap') continue;
+    const pId = def.parent as FoldablePanelId;
+    const pDelay = panelDelay.get(pId) ?? maxRoofDelay;
+    const pScrub = panelScrub.get(pId) ?? 0.56;
+    pushItem(id, pDelay + 0.22, 0.66, pScrub + 0.08, 0.20);
+  }
+
+  return items;
 }

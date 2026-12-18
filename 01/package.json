@@ -1,7 +1,7 @@
 {
   "name": "day-01",
   "private": true,
-  "description": "Cut and fold the simplest house from one square of origami paper",
+  "description": "Watch paper houses fold into a growing town",
   "type": "module",
   "scripts": {
     "dev": "vite",
