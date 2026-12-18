@@ -38,7 +38,7 @@ it('paces compact arrivals and keeps building beyond the first minute', () => {
 });
 
 it('starts closer on mobile and arrives at the same framing', () => {
-  expect(frontDistance(0)).toBe(108);
+  expect(frontDistance(0)).toBe(98);
   expect(frontDistance(0, true)).toBe(94);
   expect(frontDistance(12, true)).toBeLessThan(frontDistance(12));
   expect(frontDistance(24, true)).toBe(frontDistance(24));

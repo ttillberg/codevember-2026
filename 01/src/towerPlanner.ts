@@ -10,7 +10,7 @@ export const horizon = THREE.MathUtils.degToRad(.7);
 const openingDuration = 24;
 export function frontDistance(seconds: number, mobile = false) {
   const townView = 46;
-  return THREE.MathUtils.lerp(mobile ? 94 : 108, townView, THREE.MathUtils.smoothstep(seconds, 0, openingDuration));
+  return THREE.MathUtils.lerp(mobile ? 94 : 98, townView, THREE.MathUtils.smoothstep(seconds, 0, openingDuration));
 }
 
 export type Template = {
