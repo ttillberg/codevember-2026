@@ -46,7 +46,27 @@ export function paperCraft(tower: THREE.Group, halfRadius: boolean, cameraYaw: n
   const boats = [new THREE.Mesh(hull, paper), new THREE.Mesh(hull, paper)];
   boats[0].scale.setScalar(.78);
   boats[1].scale.setScalar(.61);
-  const plane = new THREE.Mesh(glider(), paper);
+  // Paint the windows directly on the two faces below the wing folds.
+  const cabin = paper.clone();
+  const cabinLight = { value: 0 };
+  cabin.onBeforeCompile = shader => {
+    shader.uniforms.cabinLight = cabinLight;
+    shader.vertexShader = 'varying vec2 cabinXY;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n cabinXY = position.xy;');
+    shader.fragmentShader = 'varying vec2 cabinXY; uniform float cabinLight;\n' +
+      shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (cabinLight > 0. && cabinXY.y < 0.) {
+          // Follow the taper of the paper toward the nose.
+          float x = clamp(floor(cabinXY.x / .24 + .5), -2., 2.) * .24;
+          vec2 offset = cabinXY - vec2(x, -.10 + .062 * x);
+          float r = length(offset / vec2(.052, .065));
+          float aa = clamp(.5 * fwidth(r), .01, .95);
+          float pane = 1. - smoothstep(1. - aa, 1. + aa, r);
+          float glow = .18 * exp(-.72 * r * r);
+          totalEmissiveRadiance += vec3(1.3, .64, .19) * (pane + glow) * cabinLight;
+        }`);
+  };
+  const plane = new THREE.Mesh(glider(), cabin);
   const flight = new THREE.Group();
   flight.add(plane);
   tower.add(...boats, flight);
@@ -101,7 +121,9 @@ export function paperCraft(tower: THREE.Group, halfRadius: boolean, cameraYaw: n
   }
 
   function update(time: number, water: boolean, heightAt: (radius: number) => number, centerY: number,
-    halfHeight: number, aspect: number) {
+    halfHeight: number, aspect: number, dusk: number) {
+    // Cloned planes share this material even between scheduled flybys.
+    cabinLight.value = THREE.MathUtils.smoothstep(dusk, .3, .9);
     boats.forEach((boat, i) => {
       boat.visible = water;
       if (!water) return;
