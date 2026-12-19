@@ -119,7 +119,7 @@ if (coast && soundButton) {
 
 const waterButton = document.querySelector<HTMLButtonElement>('#water')!;
 const starsButton = document.querySelector<HTMLButtonElement>('#stars')!;
-let waterRequested = params.get('water') === '1';
+let waterRequested = params.get('water') !== '0';
 let starsEnabled = params.get('stars') !== '0';
 let waterEnabled = false;
 const skyColor = new THREE.Color();
@@ -819,8 +819,8 @@ waterButton.onclick = event => {
   waterRequested = !waterRequested;
   applyTheme();
   const url = new URL(location.href);
-  if (waterRequested) url.searchParams.set('water', '1');
-  else url.searchParams.delete('water');
+  if (waterRequested) url.searchParams.delete('water');
+  else url.searchParams.set('water', '0');
   history.replaceState(history.state, '', url);
   if (event.detail) waterButton.blur();
 };
